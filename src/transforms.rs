@@ -905,8 +905,7 @@ mod simd_impl {
         use std::sync::OnceLock;
         static CACHED: OnceLock<bool> = OnceLock::new();
         *CACHED.get_or_init(|| {
-            std::is_x86_feature_detected!("avx2")
-                && std::is_x86_feature_detected!("fma")
+            std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma")
         })
     }
 
@@ -1050,12 +1049,7 @@ mod simd_impl {
         }
 
         #[target_feature(enable = "avx2,fma")]
-        pub(super) unsafe fn affine_into_avx2(
-            y: &[f64],
-            out: &mut [f64],
-            c: f64,
-            k: f64,
-        ) {
+        pub(super) unsafe fn affine_into_avx2(y: &[f64], out: &mut [f64], c: f64, k: f64) {
             let c_v = _mm256_set1_pd(c);
             let k_v = _mm256_set1_pd(k);
 
@@ -1074,12 +1068,7 @@ mod simd_impl {
         }
 
         #[target_feature(enable = "avx2,fma")]
-        pub(super) unsafe fn mul_add_into_avx2(
-            y: &[f64],
-            out: &mut [f64],
-            k: f64,
-            c: f64,
-        ) {
+        pub(super) unsafe fn mul_add_into_avx2(y: &[f64], out: &mut [f64], k: f64, c: f64) {
             let c_v = _mm256_set1_pd(c);
             let k_v = _mm256_set1_pd(k);
 
@@ -1198,12 +1187,7 @@ mod simd_impl {
         }
 
         #[target_feature(enable = "neon")]
-        pub(super) unsafe fn affine_into_neon(
-            y: &[f64],
-            out: &mut [f64],
-            c: f64,
-            k: f64,
-        ) {
+        pub(super) unsafe fn affine_into_neon(y: &[f64], out: &mut [f64], c: f64, k: f64) {
             let c_v = vdupq_n_f64(c);
             let k_v = vdupq_n_f64(k);
 
@@ -1222,12 +1206,7 @@ mod simd_impl {
         }
 
         #[target_feature(enable = "neon")]
-        pub(super) unsafe fn mul_add_into_neon(
-            y: &[f64],
-            out: &mut [f64],
-            k: f64,
-            c: f64,
-        ) {
+        pub(super) unsafe fn mul_add_into_neon(y: &[f64], out: &mut [f64], k: f64, c: f64) {
             let c_v = vdupq_n_f64(c);
             let k_v = vdupq_n_f64(k);
 

@@ -65,8 +65,10 @@ mod simd_kernel {
         degree: u8,
         out: &mut [Vec<f64>],
     ) -> Result<(), LoessError> {
-        let results: Result<Vec<Vec<f64>>, LoessError> =
-            cols.par_iter().map(|c| scalar_loess(c, span, degree)).collect();
+        let results: Result<Vec<Vec<f64>>, LoessError> = cols
+            .par_iter()
+            .map(|c| scalar_loess(c, span, degree))
+            .collect();
         let results = results?;
         for (slot, src) in out.iter_mut().zip(results) {
             *slot = src;
@@ -80,8 +82,7 @@ mod simd_kernel {
         use std::sync::OnceLock;
         static CACHED: OnceLock<bool> = OnceLock::new();
         *CACHED.get_or_init(|| {
-            std::is_x86_feature_detected!("avx2")
-                && std::is_x86_feature_detected!("fma")
+            std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma")
         })
     }
 
@@ -133,9 +134,8 @@ mod simd_kernel {
                 })
                 .collect();
 
-            for chunk_idx in 0..n_chunks {
+            for (chunk_idx, chunk) in chunk_outputs.iter().enumerate() {
                 let c0 = chunk_idx * LANES;
-                let chunk = &chunk_outputs[chunk_idx];
                 for lane in 0..LANES {
                     let j = c0 + lane;
                     if j >= p {
@@ -283,9 +283,8 @@ mod simd_kernel {
                 })
                 .collect();
 
-            for chunk_idx in 0..n_chunks {
+            for (chunk_idx, chunk) in chunk_outputs.iter().enumerate() {
                 let c0 = chunk_idx * LANES;
-                let chunk = &chunk_outputs[chunk_idx];
                 for lane in 0..LANES {
                     let j = c0 + lane;
                     if j >= p {
