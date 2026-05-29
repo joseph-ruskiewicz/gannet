@@ -3,6 +3,13 @@
 Pure-Rust statistical modeling, statsmodels-inspired. LOESS smoothing
 and Cleveland 1990 STL / classical seasonal decomposition.
 
+## Documentation
+
+- **API reference** — <https://docs.rs/rust-stats>
+- **User guide** — <https://twobitunicorn.github.io/rust-stats/>
+  (worked examples per module; the long-form companion to the API
+  reference)
+
 ## Quick start
 
 Add the dependency:

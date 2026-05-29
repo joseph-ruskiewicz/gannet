@@ -1,0 +1,134 @@
+# STL (Cleveland 1990)
+
+Seasonal-Trend decomposition by LOESS. Splits a series `y` into three
+components:
+
+```text
+additive:        y[i] = trend[i] + seasonal[i] + residual[i]
+multiplicative:  y[i] = trend[i] * seasonal[i] * residual[i]
+```
+
+The decomposition is exact (the reconstruction identity holds to
+floating-point precision) and finite everywhere — no NaN edges, unlike
+the [classical centered-MA decomposition](./seasonal_decompose.md).
+
+## Minimal example
+
+```rust,no_run
+use rust_stats::{stl, StlOpts};
+
+let y: Vec<f64> = monthly_observations();
+let d = stl(&y, StlOpts::new(12))?;
+
+// d.trend, d.seasonal, d.residual each have length y.len()
+let trend_now = *d.trend.last().unwrap();
+let december_pattern = d.seasonal[11];
+# fn monthly_observations() -> Vec<f64> { vec![0.0; 144] }
+# Ok::<(), rust_stats::StlError>(())
+```
+
+## Options
+
+`StlOpts` is a struct with public fields and an `::new(period)`
+constructor. Override individual fields with struct-update syntax:
+
+```rust,no_run
+use rust_stats::{stl, StlOpts, SeasonalWindow, DecomposeMode, Missing};
+
+let d = stl(&y, StlOpts {
+    seasonal_window: SeasonalWindow::Periodic, // exact-repeat seasonal pattern
+    outer_iters:     15,                        // robust outer loop (R's default)
+    mode:            DecomposeMode::Additive,
+    missing:         Missing::Interpolate,
+    ..StlOpts::new(12)
+})?;
+# Ok::<(), rust_stats::StlError>(())
+```
+
+### `period`
+
+Length of one seasonal cycle. Monthly data with annual seasonality is
+`12`; daily data with weekly seasonality is `7`; sub-daily data with a
+24-hour cycle is the number of samples in a day.
+
+### `seasonal_window`
+
+How the cycle-subseries are smoothed:
+
+- `SeasonalWindow::Window(n)` — LOESS span `n` (odd, `≥ 7`) within each
+  phase's subseries. Lets the seasonal pattern *evolve* across cycles.
+- `SeasonalWindow::Periodic` — each phase's seasonal value is the mean
+  of that phase's observations, repeated for every cycle. Equivalent to
+  R's `stl(s.window = "periodic")`. Use when seasonality is known to be
+  stationary.
+
+### `trend_window`
+
+LOESS span for the trend smoother. `None` (default) uses Cleveland's
+formula:
+
+```text
+smallest odd ≥ 1.5 × period / (1 − 1.5 / seasonal_window)
+```
+
+### `inner_iters` / `outer_iters`
+
+- `inner_iters` (default `2`) — Cleveland's recommendation for the
+  inner-loop iterations.
+- `outer_iters` (default `0`) — the robust outer loop. Set to `15`
+  to match R's `stl(robust = TRUE)` / statsmodels' `STL(robust = True)`.
+  Each outer iteration recomputes per-point bisquare weights from the
+  previous residuals and re-runs the inner loop.
+
+Use `outer_iters > 0` when the series has outliers you don't want the
+trend to chase.
+
+### `mode`
+
+- `DecomposeMode::Additive` — seasonal amplitude independent of level.
+- `DecomposeMode::Multiplicative` — seasonal amplitude proportional to
+  level. Internally `log → additive STL → exp`. Requires strictly
+  positive `y`; `trend` is the geometric trend in original units;
+  `seasonal` and `residual` are dimensionless ratios centred around 1.
+
+### `seasonal_jump` / `trend_jump` / `low_pass_jump`
+
+Cleveland's "jump" parameters. Fit LOESS at every `jump`-th point and
+linearly interpolate between fits. `1` (default) is exact. Cleveland
+recommends `round(period / 10)` for typical workloads — typically
+~3× speedup with imperceptible error.
+
+### `missing`
+
+- `Missing::Error` (default) — fail fast on `NaN` or `±Inf`.
+- `Missing::Interpolate` — linearly fill non-finite entries before the
+  decomposition runs. `trend` and `seasonal` come back finite
+  everywhere (they're the model's estimate at the imputed points);
+  `residual` is `NaN` at the originally-missing positions so callers
+  can still see which rows were imputed.
+
+## When to use STL over `seasonal_decompose`
+
+| Concern | STL | seasonal_decompose |
+| --- | --- | --- |
+| Evolving seasonality | yes (default) | no |
+| Robustness to outliers | yes (`outer_iters > 0`) | no |
+| Finite at edges | yes | no (`period/2` NaNs each end) |
+| Speed | ~10× faster than statsmodels | faster than STL |
+
+STL is the modern default. Reach for `seasonal_decompose` only when you
+specifically want classical-centered-MA semantics or want to compare
+against Python notebooks that use it.
+
+## Errors
+
+`StlError` covers `InvalidPeriod`, `SeriesTooShort`, `NonFinite`,
+`InvalidSeasonalWindow`, `NonPositiveForMultiplicative`, and
+internal LOESS errors.
+
+## Parity
+
+Reconstruction (`y = T + S + R` or `y = T·S·R`) is checked to `1e-10`.
+Component-wise drift vs `statsmodels.STL(robust=False)` is on the order
+of a few units on AirPassengers — STL shares Cleveland's algorithm with
+statsmodels but differs in low-level LOESS internals.

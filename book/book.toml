@@ -1,0 +1,25 @@
+[book]
+authors = ["rust-stats contributors"]
+language = "en"
+src = "src"
+title = "rust-stats"
+description = "User guide for the rust-stats crate"
+
+[output.html]
+default-theme = "rust"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/twobitunicorn/rust-stats"
+edit-url-template = "https://github.com/twobitunicorn/rust-stats/edit/main/book/{path}"
+site-url = "/rust-stats/"
+
+[output.html.search]
+enable = true
+limit-results = 30
+use-boolean-and = true
+
+[output.html.fold]
+enable = true
+level = 1
+
+[output.html.playground]
+runnable = false
