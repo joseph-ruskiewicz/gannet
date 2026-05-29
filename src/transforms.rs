@@ -6,10 +6,11 @@
 //! corresponding output positions, but do not contaminate the
 //! aggregates themselves.
 //!
-//! `center`, `z_score`, and `min_max_scale` dispatch through `pulp` for
-//! runtime SIMD acceleration (SSE2 / AVX2 / AVX-512 on x86_64, NEON on
-//! aarch64; scalar fallback elsewhere). `box_cox` is scalar — its
-//! transcendental kernel (`ln` / `powf`) isn't in pulp's f64 vocabulary.
+//! `center`, `z_score`, and `min_max_scale` dispatch through hand-rolled
+//! `core::arch` intrinsics for runtime SIMD acceleration: AVX2 + FMA on
+//! x86_64 (gated on CPUID detection), NEON on aarch64, scalar fallback
+//! elsewhere. `box_cox` is scalar — its transcendental kernel
+//! (`ln` / `powf`) has no SIMD analogue in `core::arch`.
 //!
 //! Edge cases:
 //!
@@ -27,7 +28,7 @@ use crate::error::BoxCoxError;
 /// `NaN` inputs propagate to the same positions in the output. An
 /// all-NaN input is treated as having a mean of zero.
 pub fn center(y: &[f64]) -> Vec<f64> {
-    pulp_impl::center(y)
+    simd_impl::center(y)
 }
 
 /// Z-score normalisation: `(x - mean) / std` with sample standard
@@ -37,7 +38,7 @@ pub fn center(y: &[f64]) -> Vec<f64> {
 /// propagate. Constant inputs (and inputs with fewer than two finite
 /// entries) produce an all-zero output at finite positions.
 pub fn z_score(y: &[f64]) -> Vec<f64> {
-    pulp_impl::z_score(y)
+    simd_impl::z_score(y)
 }
 
 /// Min-max rescaling into `[0, 1]`: `(x - min) / (max - min)`.
@@ -46,7 +47,7 @@ pub fn z_score(y: &[f64]) -> Vec<f64> {
 /// propagate. Constant inputs produce an all-zero output at finite
 /// positions.
 pub fn min_max_scale(y: &[f64]) -> Vec<f64> {
-    pulp_impl::min_max_scale(y)
+    simd_impl::min_max_scale(y)
 }
 
 /// Z-score (standard) scaler: subtracts mean, divides by sample
@@ -77,7 +78,7 @@ pub struct StandardScaler {
 impl StandardScaler {
     /// Compute mean + sample SD (ddof = 1) over the finite entries.
     pub fn fit(y: &[f64]) -> Self {
-        let (mean, std_dev) = pulp_impl::mean_std(y);
+        let (mean, std_dev) = simd_impl::mean_std(y);
         Self { mean, std_dev }
     }
 
@@ -85,7 +86,7 @@ impl StandardScaler {
     /// entries collapse to 0 (NaNs propagate).
     pub fn transform(&self, y: &[f64]) -> Vec<f64> {
         let inv = if self.std_dev == 0.0 { 0.0 } else { 1.0 / self.std_dev };
-        pulp_impl::affine(y, self.mean, inv)
+        simd_impl::affine(y, self.mean, inv)
     }
 
     /// Undo the forward transform: `z · std_dev + mean`. When
@@ -99,7 +100,7 @@ impl StandardScaler {
                 .map(|&v| if v.is_nan() { f64::NAN } else { m })
                 .collect();
         }
-        pulp_impl::mul_add(z, self.std_dev, self.mean)
+        simd_impl::mul_add(z, self.std_dev, self.mean)
     }
 
     /// Fitted mean.
@@ -138,7 +139,7 @@ pub struct MinMaxScaler {
 impl MinMaxScaler {
     /// Compute min + max over the finite entries.
     pub fn fit(y: &[f64]) -> Self {
-        let (min, max) = pulp_impl::finite_extrema(y);
+        let (min, max) = simd_impl::finite_extrema(y);
         Self { min, max }
     }
 
@@ -147,7 +148,7 @@ impl MinMaxScaler {
     pub fn transform(&self, y: &[f64]) -> Vec<f64> {
         let range = self.max - self.min;
         let inv = if range == 0.0 { 0.0 } else { 1.0 / range };
-        pulp_impl::affine(y, self.min, inv)
+        simd_impl::affine(y, self.min, inv)
     }
 
     /// Undo: `z · (max − min) + min`. Constant fits return `min` for
@@ -161,7 +162,7 @@ impl MinMaxScaler {
                 .map(|&v| if v.is_nan() { f64::NAN } else { m })
                 .collect();
         }
-        pulp_impl::mul_add(z, range, self.min)
+        simd_impl::mul_add(z, range, self.min)
     }
 
     /// Fitted minimum.
@@ -659,9 +660,9 @@ fn box_cox_apply(y: &[f64], lmbda: f64) -> Result<Vec<f64>, BoxCoxError> {
 // Scalar reference implementations.
 //
 // Kept private and compiled only under `cfg(test)`: they exist solely as
-// an oracle for the pulp parity tests below. External callers always go
-// through the public functions, which dispatch to the pulp-backed
-// kernels.
+// an oracle for the SIMD parity tests below. External callers always go
+// through the public functions, which dispatch to the `core::arch`
+// SIMD kernels.
 // ============================================================================
 
 #[cfg(test)]
@@ -750,11 +751,11 @@ mod scalar {
 }
 
 // ============================================================================
-// SIMD kernels — backed by `pulp` (stable Rust, runtime ISA dispatch).
+// SIMD kernels — hand-rolled `core::arch` intrinsics with runtime dispatch.
 //
-// `pulp::Arch::new()` selects the best SIMD level at runtime (SSE2 /
-// AVX2 / AVX-512 on x86_64, NEON on aarch64, scalar fallback elsewhere).
-// `S::F64_LANES` is the lane count of the chosen target.
+//   x86_64 → AVX2 + FMA (4 f64 lanes), gated on runtime CPUID detection.
+//   aarch64 → NEON       (2 f64 lanes), baseline on tier-1 aarch64 targets.
+//   elsewhere → scalar fallback.
 //
 // The kernels preserve the scalar contracts: NaN inputs propagate to the
 // same output positions, aggregates are computed over the finite entries
@@ -762,36 +763,222 @@ mod scalar {
 // values) produce the same zeros-or-NaN pattern as the scalar path.
 // ============================================================================
 
-mod pulp_impl {
-    use pulp::{Arch, Simd, WithSimd};
+mod simd_impl {
+    // ── Public entry points ─────────────────────────────────────────────
 
-    /// Lanewise `is_finite` mask: `abs(v) < +∞` is true for every finite
-    /// f64 and false for ±∞ and NaN (NaN < anything is always false).
-    #[inline(always)]
-    fn finite_mask<S: Simd>(simd: S, v: S::f64s) -> S::m64s {
-        simd.less_than_f64s(simd.abs_f64s(v), simd.splat_f64s(f64::INFINITY))
+    pub(super) fn center(y: &[f64]) -> Vec<f64> {
+        let (sum, cnt) = finite_sum_count(y);
+        let mean = if cnt == 0 { 0.0 } else { sum / cnt as f64 };
+        let mut out = vec![0.0; y.len()];
+        affine_into(y, &mut out, mean, 1.0);
+        out
     }
 
-    struct FiniteSumCount<'a> {
-        y: &'a [f64],
+    pub(super) fn z_score(y: &[f64]) -> Vec<f64> {
+        let (mean, std) = mean_std(y);
+        // std == 0 → multiplying by 0 inside `affine_into` preserves NaN
+        // (NaN * 0 = NaN) and zeros every finite position — the same as
+        // the scalar `(v - mean) * 0.0` contract.
+        let inv = if std == 0.0 { 0.0 } else { 1.0 / std };
+        let mut out = vec![0.0; y.len()];
+        affine_into(y, &mut out, mean, inv);
+        out
     }
-    impl<'a> WithSimd for FiniteSumCount<'a> {
-        type Output = (f64, usize);
+
+    pub(super) fn min_max_scale(y: &[f64]) -> Vec<f64> {
+        let (lo, hi) = finite_extrema(y);
+        let range = hi - lo;
+        let inv = if range == 0.0 { 0.0 } else { 1.0 / range };
+        let mut out = vec![0.0; y.len()];
+        affine_into(y, &mut out, lo, inv);
+        out
+    }
+
+    /// `(y − c) · k` per element — used by `StandardScaler` and
+    /// `MinMaxScaler` for the forward direction.
+    pub(super) fn affine(y: &[f64], c: f64, k: f64) -> Vec<f64> {
+        let mut out = vec![0.0; y.len()];
+        affine_into(y, &mut out, c, k);
+        out
+    }
+
+    /// `y · k + c` per element — used by the scaler `inverse_transform`
+    /// methods to undo a previously-applied affine.
+    pub(super) fn mul_add(y: &[f64], k: f64, c: f64) -> Vec<f64> {
+        let mut out = vec![0.0; y.len()];
+        mul_add_into(y, &mut out, k, c);
+        out
+    }
+
+    /// Fit-time mean + sample SD (ddof = 1) over the finite entries.
+    /// Used by `StandardScaler::fit`. Returns `(mean, std)`; either may
+    /// be `0.0` for degenerate inputs (empty / single finite value).
+    pub(super) fn mean_std(y: &[f64]) -> (f64, f64) {
+        let (sum, cnt) = finite_sum_count(y);
+        let mean = if cnt == 0 { 0.0 } else { sum / cnt as f64 };
+        let std = if cnt < 2 {
+            0.0
+        } else {
+            (finite_sum_sq(y, mean) / (cnt - 1) as f64).sqrt()
+        };
+        (mean, std)
+    }
+
+    /// Fit-time min + max over the finite entries. Returns `(0.0, 0.0)`
+    /// when no finite value is present.
+    pub(super) fn finite_extrema(y: &[f64]) -> (f64, f64) {
+        finite_min_max(y)
+    }
+
+    // ── Dispatch layer ──────────────────────────────────────────────────
+
+    fn finite_sum_count(y: &[f64]) -> (f64, usize) {
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2_fma() {
+            // SAFETY: feature gate verified at runtime.
+            return unsafe { x86::finite_sum_count_avx2(y) };
+        }
+        #[cfg(target_arch = "aarch64")]
+        // SAFETY: NEON is baseline on tier-1 aarch64 targets.
+        return unsafe { arm::finite_sum_count_neon(y) };
+        #[allow(unreachable_code)]
+        scalar::finite_sum_count(y)
+    }
+
+    fn finite_sum_sq(y: &[f64], mean: f64) -> f64 {
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2_fma() {
+            return unsafe { x86::finite_sum_sq_avx2(y, mean) };
+        }
+        #[cfg(target_arch = "aarch64")]
+        return unsafe { arm::finite_sum_sq_neon(y, mean) };
+        #[allow(unreachable_code)]
+        scalar::finite_sum_sq(y, mean)
+    }
+
+    fn finite_min_max(y: &[f64]) -> (f64, f64) {
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2_fma() {
+            return unsafe { x86::finite_min_max_avx2(y) };
+        }
+        #[cfg(target_arch = "aarch64")]
+        return unsafe { arm::finite_min_max_neon(y) };
+        #[allow(unreachable_code)]
+        scalar::finite_min_max(y)
+    }
+
+    fn affine_into(y: &[f64], out: &mut [f64], c: f64, k: f64) {
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2_fma() {
+            unsafe { x86::affine_into_avx2(y, out, c, k) };
+            return;
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            unsafe { arm::affine_into_neon(y, out, c, k) };
+            return;
+        }
+        #[allow(unreachable_code)]
+        scalar::affine_into(y, out, c, k);
+    }
+
+    fn mul_add_into(y: &[f64], out: &mut [f64], k: f64, c: f64) {
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2_fma() {
+            unsafe { x86::mul_add_into_avx2(y, out, k, c) };
+            return;
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            unsafe { arm::mul_add_into_neon(y, out, k, c) };
+            return;
+        }
+        #[allow(unreachable_code)]
+        scalar::mul_add_into(y, out, k, c);
+    }
+
+    // ── x86_64 feature detection (cached) ───────────────────────────────
+
+    #[cfg(target_arch = "x86_64")]
+    #[inline]
+    fn has_avx2_fma() -> bool {
+        use std::sync::OnceLock;
+        static CACHED: OnceLock<bool> = OnceLock::new();
+        *CACHED.get_or_init(|| {
+            std::is_x86_feature_detected!("avx2")
+                && std::is_x86_feature_detected!("fma")
+        })
+    }
+
+    // ── x86_64 AVX2 + FMA kernels (4 f64 lanes) ─────────────────────────
+
+    #[cfg(target_arch = "x86_64")]
+    mod x86 {
+        use core::arch::x86_64::*;
+
+        const LANES: usize = 4;
+
         #[inline(always)]
-        fn with_simd<S: Simd>(self, simd: S) -> Self::Output {
-            let (head, tail) = S::as_simd_f64s(self.y);
-            let zero = simd.splat_f64s(0.0);
-            let one = simd.splat_f64s(1.0);
+        unsafe fn abs_pd(v: __m256d) -> __m256d {
+            // andnot(sign_mask, v) clears bit 63 of every lane.
+            _mm256_andnot_pd(_mm256_set1_pd(-0.0_f64), v)
+        }
+
+        /// Lanewise finite mask: `abs(v) < +∞`. NaN propagates as false
+        /// because any comparison with NaN under `_CMP_LT_OQ` is false.
+        #[inline(always)]
+        unsafe fn finite_mask(v: __m256d) -> __m256d {
+            _mm256_cmp_pd::<_CMP_LT_OQ>(abs_pd(v), _mm256_set1_pd(f64::INFINITY))
+        }
+
+        #[inline]
+        #[target_feature(enable = "avx")]
+        unsafe fn reduce_sum(v: __m256d) -> f64 {
+            let hi = _mm256_extractf128_pd::<1>(v);
+            let lo = _mm256_castpd256_pd128(v);
+            let s = _mm_add_pd(lo, hi);
+            let s = _mm_add_sd(s, _mm_unpackhi_pd(s, s));
+            _mm_cvtsd_f64(s)
+        }
+
+        #[inline]
+        #[target_feature(enable = "avx")]
+        unsafe fn reduce_min(v: __m256d) -> f64 {
+            let hi = _mm256_extractf128_pd::<1>(v);
+            let lo = _mm256_castpd256_pd128(v);
+            let m = _mm_min_pd(lo, hi);
+            let m = _mm_min_sd(m, _mm_unpackhi_pd(m, m));
+            _mm_cvtsd_f64(m)
+        }
+
+        #[inline]
+        #[target_feature(enable = "avx")]
+        unsafe fn reduce_max(v: __m256d) -> f64 {
+            let hi = _mm256_extractf128_pd::<1>(v);
+            let lo = _mm256_castpd256_pd128(v);
+            let m = _mm_max_pd(lo, hi);
+            let m = _mm_max_sd(m, _mm_unpackhi_pd(m, m));
+            _mm_cvtsd_f64(m)
+        }
+
+        #[target_feature(enable = "avx2,fma")]
+        pub(super) unsafe fn finite_sum_count_avx2(y: &[f64]) -> (f64, usize) {
+            let zero = _mm256_setzero_pd();
+            let one = _mm256_set1_pd(1.0);
             let mut sum_v = zero;
             let mut cnt_v = zero;
-            for &v in head {
-                let m = finite_mask(simd, v);
-                sum_v = simd.add_f64s(sum_v, simd.select_f64s(m, v, zero));
-                cnt_v = simd.add_f64s(cnt_v, simd.select_f64s(m, one, zero));
+
+            let mut chunks = y.chunks_exact(LANES);
+            for chunk in &mut chunks {
+                let v = _mm256_loadu_pd(chunk.as_ptr());
+                let m = finite_mask(v);
+                sum_v = _mm256_add_pd(sum_v, _mm256_blendv_pd(zero, v, m));
+                cnt_v = _mm256_add_pd(cnt_v, _mm256_blendv_pd(zero, one, m));
             }
-            let mut sum = simd.reduce_sum_f64s(sum_v);
-            let mut cnt = simd.reduce_sum_f64s(cnt_v) as usize;
-            for &v in tail {
+
+            let mut sum = reduce_sum(sum_v);
+            let mut cnt = reduce_sum(cnt_v) as usize;
+            for &v in chunks.remainder() {
                 if v.is_finite() {
                     sum += v;
                     cnt += 1;
@@ -799,57 +986,52 @@ mod pulp_impl {
             }
             (sum, cnt)
         }
-    }
 
-    struct FiniteSumSq<'a> {
-        y: &'a [f64],
-        mean: f64,
-    }
-    impl<'a> WithSimd for FiniteSumSq<'a> {
-        type Output = f64;
-        #[inline(always)]
-        fn with_simd<S: Simd>(self, simd: S) -> Self::Output {
-            let (head, tail) = S::as_simd_f64s(self.y);
-            let mean_v = simd.splat_f64s(self.mean);
-            let zero = simd.splat_f64s(0.0);
+        #[target_feature(enable = "avx2,fma")]
+        pub(super) unsafe fn finite_sum_sq_avx2(y: &[f64], mean: f64) -> f64 {
+            let mean_v = _mm256_set1_pd(mean);
+            let zero = _mm256_setzero_pd();
             let mut acc = zero;
-            for &v in head {
-                let m = finite_mask(simd, v);
-                let d = simd.sub_f64s(v, mean_v);
-                let dd = simd.mul_f64s(d, d);
-                acc = simd.add_f64s(acc, simd.select_f64s(m, dd, zero));
+
+            let mut chunks = y.chunks_exact(LANES);
+            for chunk in &mut chunks {
+                let v = _mm256_loadu_pd(chunk.as_ptr());
+                let m = finite_mask(v);
+                let d = _mm256_sub_pd(v, mean_v);
+                let dd = _mm256_mul_pd(d, d);
+                acc = _mm256_add_pd(acc, _mm256_blendv_pd(zero, dd, m));
             }
-            let mut s = simd.reduce_sum_f64s(acc);
-            for &v in tail {
+
+            let mut s = reduce_sum(acc);
+            for &v in chunks.remainder() {
                 if v.is_finite() {
-                    let d = v - self.mean;
+                    let d = v - mean;
                     s += d * d;
                 }
             }
             s
         }
-    }
 
-    struct FiniteMinMax<'a> {
-        y: &'a [f64],
-    }
-    impl<'a> WithSimd for FiniteMinMax<'a> {
-        type Output = (f64, f64);
-        #[inline(always)]
-        fn with_simd<S: Simd>(self, simd: S) -> Self::Output {
-            let (head, tail) = S::as_simd_f64s(self.y);
-            let pos_inf = simd.splat_f64s(f64::INFINITY);
-            let neg_inf = simd.splat_f64s(f64::NEG_INFINITY);
+        #[target_feature(enable = "avx2,fma")]
+        pub(super) unsafe fn finite_min_max_avx2(y: &[f64]) -> (f64, f64) {
+            let pos_inf = _mm256_set1_pd(f64::INFINITY);
+            let neg_inf = _mm256_set1_pd(f64::NEG_INFINITY);
             let mut lo_v = pos_inf;
             let mut hi_v = neg_inf;
-            for &v in head {
-                let m = finite_mask(simd, v);
-                lo_v = simd.min_f64s(lo_v, simd.select_f64s(m, v, pos_inf));
-                hi_v = simd.max_f64s(hi_v, simd.select_f64s(m, v, neg_inf));
+
+            let mut chunks = y.chunks_exact(LANES);
+            for chunk in &mut chunks {
+                let v = _mm256_loadu_pd(chunk.as_ptr());
+                let m = finite_mask(v);
+                // Non-finite lanes become the losing sentinel before each
+                // reduce so they can't poison the min/max.
+                lo_v = _mm256_min_pd(lo_v, _mm256_blendv_pd(pos_inf, v, m));
+                hi_v = _mm256_max_pd(hi_v, _mm256_blendv_pd(neg_inf, v, m));
             }
-            let mut lo = simd.reduce_min_f64s(lo_v);
-            let mut hi = simd.reduce_max_f64s(hi_v);
-            for &v in tail {
+
+            let mut lo = reduce_min(lo_v);
+            let mut hi = reduce_max(hi_v);
+            for &v in chunks.remainder() {
                 if v.is_finite() {
                     if v < lo {
                         lo = v;
@@ -859,139 +1041,269 @@ mod pulp_impl {
                     }
                 }
             }
-            // If no finite value was seen at all, both extremes are still
-            // their initialisers — collapse to (0, 0) to match the scalar
-            // contract.
+            // No finite value at all → collapse to (0, 0).
             if lo == f64::INFINITY && hi == f64::NEG_INFINITY {
                 (0.0, 0.0)
             } else {
                 (lo, hi)
             }
         }
-    }
 
-    struct AffineInto<'a> {
-        y: &'a [f64],
-        out: &'a mut [f64],
-        c: f64,
-        k: f64,
-    }
-    impl<'a> WithSimd for AffineInto<'a> {
-        type Output = ();
-        #[inline(always)]
-        fn with_simd<S: Simd>(self, simd: S) {
-            let Self { y, out, c, k } = self;
-            let c_v = simd.splat_f64s(c);
-            let k_v = simd.splat_f64s(k);
-            let (y_head, y_tail) = S::as_simd_f64s(y);
-            let (o_head, o_tail) = S::as_mut_simd_f64s(out);
-            for (yv, ov) in y_head.iter().zip(o_head.iter_mut()) {
-                *ov = simd.mul_f64s(simd.sub_f64s(*yv, c_v), k_v);
+        #[target_feature(enable = "avx2,fma")]
+        pub(super) unsafe fn affine_into_avx2(
+            y: &[f64],
+            out: &mut [f64],
+            c: f64,
+            k: f64,
+        ) {
+            let c_v = _mm256_set1_pd(c);
+            let k_v = _mm256_set1_pd(k);
+
+            let mut y_iter = y.chunks_exact(LANES);
+            let mut o_iter = out.chunks_exact_mut(LANES);
+            for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
+                let v = _mm256_loadu_pd(yc.as_ptr());
+                let r = _mm256_mul_pd(_mm256_sub_pd(v, c_v), k_v);
+                _mm256_storeu_pd(oc.as_mut_ptr(), r);
             }
+            let y_tail = y_iter.remainder();
+            let o_tail = o_iter.into_remainder();
             for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
                 *ov = (*yv - c) * k;
             }
         }
-    }
 
-    pub(super) fn center(y: &[f64]) -> Vec<f64> {
-        let arch = Arch::new();
-        let (sum, cnt) = arch.dispatch(FiniteSumCount { y });
-        let mean = if cnt == 0 { 0.0 } else { sum / cnt as f64 };
-        let mut out = vec![0.0; y.len()];
-        arch.dispatch(AffineInto { y, out: &mut out, c: mean, k: 1.0 });
-        out
-    }
+        #[target_feature(enable = "avx2,fma")]
+        pub(super) unsafe fn mul_add_into_avx2(
+            y: &[f64],
+            out: &mut [f64],
+            k: f64,
+            c: f64,
+        ) {
+            let c_v = _mm256_set1_pd(c);
+            let k_v = _mm256_set1_pd(k);
 
-    pub(super) fn z_score(y: &[f64]) -> Vec<f64> {
-        let arch = Arch::new();
-        let (sum, cnt) = arch.dispatch(FiniteSumCount { y });
-        let mean = if cnt == 0 { 0.0 } else { sum / cnt as f64 };
-        let std = if cnt < 2 {
-            0.0
-        } else {
-            (arch.dispatch(FiniteSumSq { y, mean }) / (cnt - 1) as f64).sqrt()
-        };
-        // std == 0 → multiplying by 0 inside `AffineInto` preserves NaN
-        // (NaN * 0 = NaN) and zeros every finite position — the same as
-        // the scalar `(v - mean) * 0.0` contract.
-        let inv = if std == 0.0 { 0.0 } else { 1.0 / std };
-        let mut out = vec![0.0; y.len()];
-        arch.dispatch(AffineInto { y, out: &mut out, c: mean, k: inv });
-        out
-    }
-
-    pub(super) fn min_max_scale(y: &[f64]) -> Vec<f64> {
-        let arch = Arch::new();
-        let (lo, hi) = arch.dispatch(FiniteMinMax { y });
-        let range = hi - lo;
-        let inv = if range == 0.0 { 0.0 } else { 1.0 / range };
-        let mut out = vec![0.0; y.len()];
-        arch.dispatch(AffineInto { y, out: &mut out, c: lo, k: inv });
-        out
-    }
-
-    /// `(y − c) · k` lifted to a free helper — used by `StandardScaler`
-    /// and `MinMaxScaler` for the forward direction.
-    pub(super) fn affine(y: &[f64], c: f64, k: f64) -> Vec<f64> {
-        let arch = Arch::new();
-        let mut out = vec![0.0; y.len()];
-        arch.dispatch(AffineInto { y, out: &mut out, c, k });
-        out
-    }
-
-    struct MulAddInto<'a> {
-        y: &'a [f64],
-        out: &'a mut [f64],
-        k: f64,
-        c: f64,
-    }
-    impl<'a> WithSimd for MulAddInto<'a> {
-        type Output = ();
-        #[inline(always)]
-        fn with_simd<S: Simd>(self, simd: S) {
-            let Self { y, out, k, c } = self;
-            let c_v = simd.splat_f64s(c);
-            let k_v = simd.splat_f64s(k);
-            let (y_head, y_tail) = S::as_simd_f64s(y);
-            let (o_head, o_tail) = S::as_mut_simd_f64s(out);
-            for (yv, ov) in y_head.iter().zip(o_head.iter_mut()) {
-                *ov = simd.add_f64s(simd.mul_f64s(*yv, k_v), c_v);
+            let mut y_iter = y.chunks_exact(LANES);
+            let mut o_iter = out.chunks_exact_mut(LANES);
+            for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
+                let v = _mm256_loadu_pd(yc.as_ptr());
+                // y * k + c — one fused multiply-add per chunk.
+                let r = _mm256_fmadd_pd(v, k_v, c_v);
+                _mm256_storeu_pd(oc.as_mut_ptr(), r);
             }
+            let y_tail = y_iter.remainder();
+            let o_tail = o_iter.into_remainder();
             for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
                 *ov = *yv * k + c;
             }
         }
     }
 
-    /// `y · k + c` per element — used by the scaler `inverse_transform`
-    /// methods to undo a previously-applied affine.
-    pub(super) fn mul_add(y: &[f64], k: f64, c: f64) -> Vec<f64> {
-        let arch = Arch::new();
-        let mut out = vec![0.0; y.len()];
-        arch.dispatch(MulAddInto { y, out: &mut out, k, c });
-        out
+    // ── aarch64 NEON kernels (2 f64 lanes) ──────────────────────────────
+
+    #[cfg(target_arch = "aarch64")]
+    mod arm {
+        use core::arch::aarch64::*;
+
+        const LANES: usize = 2;
+
+        #[inline(always)]
+        unsafe fn finite_mask(v: float64x2_t) -> uint64x2_t {
+            vcltq_f64(vabsq_f64(v), vdupq_n_f64(f64::INFINITY))
+        }
+
+        #[target_feature(enable = "neon")]
+        pub(super) unsafe fn finite_sum_count_neon(y: &[f64]) -> (f64, usize) {
+            let zero = vdupq_n_f64(0.0);
+            let one = vdupq_n_f64(1.0);
+            let mut sum_v = zero;
+            let mut cnt_v = zero;
+
+            let mut chunks = y.chunks_exact(LANES);
+            for chunk in &mut chunks {
+                let v = vld1q_f64(chunk.as_ptr());
+                let m = finite_mask(v);
+                sum_v = vaddq_f64(sum_v, vbslq_f64(m, v, zero));
+                cnt_v = vaddq_f64(cnt_v, vbslq_f64(m, one, zero));
+            }
+
+            let mut sum = vaddvq_f64(sum_v);
+            let mut cnt = vaddvq_f64(cnt_v) as usize;
+            for &v in chunks.remainder() {
+                if v.is_finite() {
+                    sum += v;
+                    cnt += 1;
+                }
+            }
+            (sum, cnt)
+        }
+
+        #[target_feature(enable = "neon")]
+        pub(super) unsafe fn finite_sum_sq_neon(y: &[f64], mean: f64) -> f64 {
+            let mean_v = vdupq_n_f64(mean);
+            let zero = vdupq_n_f64(0.0);
+            let mut acc = zero;
+
+            let mut chunks = y.chunks_exact(LANES);
+            for chunk in &mut chunks {
+                let v = vld1q_f64(chunk.as_ptr());
+                let m = finite_mask(v);
+                let d = vsubq_f64(v, mean_v);
+                let dd = vmulq_f64(d, d);
+                acc = vaddq_f64(acc, vbslq_f64(m, dd, zero));
+            }
+
+            let mut s = vaddvq_f64(acc);
+            for &v in chunks.remainder() {
+                if v.is_finite() {
+                    let d = v - mean;
+                    s += d * d;
+                }
+            }
+            s
+        }
+
+        #[target_feature(enable = "neon")]
+        pub(super) unsafe fn finite_min_max_neon(y: &[f64]) -> (f64, f64) {
+            let pos_inf = vdupq_n_f64(f64::INFINITY);
+            let neg_inf = vdupq_n_f64(f64::NEG_INFINITY);
+            let mut lo_v = pos_inf;
+            let mut hi_v = neg_inf;
+
+            let mut chunks = y.chunks_exact(LANES);
+            for chunk in &mut chunks {
+                let v = vld1q_f64(chunk.as_ptr());
+                let m = finite_mask(v);
+                lo_v = vminq_f64(lo_v, vbslq_f64(m, v, pos_inf));
+                hi_v = vmaxq_f64(hi_v, vbslq_f64(m, v, neg_inf));
+            }
+
+            let mut lo = vminvq_f64(lo_v);
+            let mut hi = vmaxvq_f64(hi_v);
+            for &v in chunks.remainder() {
+                if v.is_finite() {
+                    if v < lo {
+                        lo = v;
+                    }
+                    if v > hi {
+                        hi = v;
+                    }
+                }
+            }
+            if lo == f64::INFINITY && hi == f64::NEG_INFINITY {
+                (0.0, 0.0)
+            } else {
+                (lo, hi)
+            }
+        }
+
+        #[target_feature(enable = "neon")]
+        pub(super) unsafe fn affine_into_neon(
+            y: &[f64],
+            out: &mut [f64],
+            c: f64,
+            k: f64,
+        ) {
+            let c_v = vdupq_n_f64(c);
+            let k_v = vdupq_n_f64(k);
+
+            let mut y_iter = y.chunks_exact(LANES);
+            let mut o_iter = out.chunks_exact_mut(LANES);
+            for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
+                let v = vld1q_f64(yc.as_ptr());
+                let r = vmulq_f64(vsubq_f64(v, c_v), k_v);
+                vst1q_f64(oc.as_mut_ptr(), r);
+            }
+            let y_tail = y_iter.remainder();
+            let o_tail = o_iter.into_remainder();
+            for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
+                *ov = (*yv - c) * k;
+            }
+        }
+
+        #[target_feature(enable = "neon")]
+        pub(super) unsafe fn mul_add_into_neon(
+            y: &[f64],
+            out: &mut [f64],
+            k: f64,
+            c: f64,
+        ) {
+            let c_v = vdupq_n_f64(c);
+            let k_v = vdupq_n_f64(k);
+
+            let mut y_iter = y.chunks_exact(LANES);
+            let mut o_iter = out.chunks_exact_mut(LANES);
+            for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
+                let v = vld1q_f64(yc.as_ptr());
+                // vfmaq_f64(a, b, c) = a + b*c — i.e. addend, factor_a, factor_b.
+                let r = vfmaq_f64(c_v, v, k_v);
+                vst1q_f64(oc.as_mut_ptr(), r);
+            }
+            let y_tail = y_iter.remainder();
+            let o_tail = o_iter.into_remainder();
+            for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
+                *ov = *yv * k + c;
+            }
+        }
     }
 
-    /// Fit-time mean + sample SD (ddof = 1) over the finite entries.
-    /// Used by `StandardScaler::fit`. Returns `(mean, std)`; either may
-    /// be `0.0` for degenerate inputs (empty / single finite value).
-    pub(super) fn mean_std(y: &[f64]) -> (f64, f64) {
-        let arch = Arch::new();
-        let (sum, cnt) = arch.dispatch(FiniteSumCount { y });
-        let mean = if cnt == 0 { 0.0 } else { sum / cnt as f64 };
-        let std = if cnt < 2 {
-            0.0
-        } else {
-            (arch.dispatch(FiniteSumSq { y, mean }) / (cnt - 1) as f64).sqrt()
-        };
-        (mean, std)
-    }
+    // ── Scalar fallback ─────────────────────────────────────────────────
 
-    /// Fit-time min + max over the finite entries. Returns `(0.0, 0.0)`
-    /// when no finite value is present.
-    pub(super) fn finite_extrema(y: &[f64]) -> (f64, f64) {
-        Arch::new().dispatch(FiniteMinMax { y })
+    mod scalar {
+        pub(super) fn finite_sum_count(y: &[f64]) -> (f64, usize) {
+            let mut sum = 0.0;
+            let mut cnt = 0;
+            for &v in y {
+                if v.is_finite() {
+                    sum += v;
+                    cnt += 1;
+                }
+            }
+            (sum, cnt)
+        }
+
+        pub(super) fn finite_sum_sq(y: &[f64], mean: f64) -> f64 {
+            let mut s = 0.0;
+            for &v in y {
+                if v.is_finite() {
+                    let d = v - mean;
+                    s += d * d;
+                }
+            }
+            s
+        }
+
+        pub(super) fn finite_min_max(y: &[f64]) -> (f64, f64) {
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            for &v in y {
+                if v.is_finite() {
+                    if v < lo {
+                        lo = v;
+                    }
+                    if v > hi {
+                        hi = v;
+                    }
+                }
+            }
+            if lo == f64::INFINITY && hi == f64::NEG_INFINITY {
+                (0.0, 0.0)
+            } else {
+                (lo, hi)
+            }
+        }
+
+        pub(super) fn affine_into(y: &[f64], out: &mut [f64], c: f64, k: f64) {
+            for (yv, ov) in y.iter().zip(out.iter_mut()) {
+                *ov = (*yv - c) * k;
+            }
+        }
+
+        pub(super) fn mul_add_into(y: &[f64], out: &mut [f64], k: f64, c: f64) {
+            for (yv, ov) in y.iter().zip(out.iter_mut()) {
+                *ov = *yv * k + c;
+            }
+        }
     }
 }
 
@@ -1480,11 +1792,12 @@ mod tests {
         );
     }
 
-    // --- Pulp vs. scalar parity ---
+    // --- SIMD vs. scalar parity ---
     //
-    // The public functions go through pulp; the private `scalar` module
-    // is the oracle. Outputs must agree to ~1e-12 on a mixed-size input
-    // that crosses the SIMD lane boundary and includes NaN.
+    // The public functions go through `core::arch` SIMD; the private
+    // `scalar` module is the oracle. Outputs must agree to ~1e-12 on a
+    // mixed-size input that crosses the SIMD lane boundary and includes
+    // NaN.
 
     fn parity_check(scalar_out: &[f64], simd_out: &[f64], ctx: &str) {
         assert_eq!(scalar_out.len(), simd_out.len(), "{ctx}: length mismatch");
@@ -1510,17 +1823,17 @@ mod tests {
     }
 
     #[test]
-    fn pulp_center_matches_scalar() {
+    fn simd_center_matches_scalar() {
         let y = make_fixture();
         parity_check(&super::scalar::center(&y), &center(&y), "center");
     }
 
     #[test]
-    fn pulp_z_score_matches_scalar() {
+    fn simd_z_score_matches_scalar() {
         let y = make_fixture();
         parity_check(&super::scalar::z_score(&y), &z_score(&y), "z_score");
 
-        // Constant path: pulp must also collapse to zeros.
+        // Constant path: SIMD must also collapse to zeros.
         let constant = vec![4.2; 9];
         parity_check(
             &super::scalar::z_score(&constant),
@@ -1530,7 +1843,7 @@ mod tests {
     }
 
     #[test]
-    fn pulp_min_max_matches_scalar() {
+    fn simd_min_max_matches_scalar() {
         let y = make_fixture();
         parity_check(
             &super::scalar::min_max_scale(&y),
@@ -1540,7 +1853,7 @@ mod tests {
     }
 
     #[test]
-    fn pulp_handles_empty_and_short_inputs() {
+    fn simd_handles_empty_and_short_inputs() {
         assert!(center(&[]).is_empty());
         assert!(z_score(&[]).is_empty());
         assert!(min_max_scale(&[]).is_empty());

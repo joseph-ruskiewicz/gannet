@@ -10,8 +10,9 @@
 //!   cargo run --release --example bench_transforms
 //!
 //! `center`, `z_score`, and `min_max_scale` always go through the
-//! `pulp` SIMD kernels; Box-Cox and Holt-Winters are scalar (powf / ln
-//! aren't part of `pulp`'s f64 vocabulary, and Holt-Winters' recurrence
+//! hand-rolled `core::arch` SIMD kernels (AVX2+FMA on x86_64, NEON on
+//! aarch64); Box-Cox and Holt-Winters are scalar (`powf` / `ln` have
+//! no SIMD intrinsics in `core::arch`, and Holt-Winters' recurrence
 //! has a hard data dependency between steps).
 
 use rust_stats::transforms::{box_cox, center, min_max_scale, z_score};
@@ -204,7 +205,7 @@ fn bench_holt_winters() {
 
 fn main() {
     println!("# rust-stats transforms + Holt-Winters benchmark");
-    println!("# (pulp runtime ISA dispatch for center / z_score / min_max_scale)");
+    println!("# (core::arch runtime ISA dispatch for center / z_score / min_max_scale)");
     println!();
     bench_center();
     println!();

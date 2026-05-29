@@ -101,13 +101,14 @@ pub fn seasonal_decompose(
 // front for the whole batch, so a malformed column fails fast before
 // any compute starts.
 //
-// `loess_batch` for degree 0/1 runs through a `pulp`-dispatched
+// `loess_batch` for degree 0/1 runs through a hand-rolled `core::arch`
 // cross-column SIMD kernel — see `crate::smoothing::loess_batch`. The
 // tricube weights and `Σw·dx^r` moments depend only on the shared
 // x-grid, so one scalar pass per output point feeds an L-wide SIMD
 // accumulator for the per-column `Σw·y` and `Σw·dx·y`, with the 2×2
-// normal-equation solve broadcast across lanes. The scalar fallback is
-// the same kernel via `pulp`'s `f64s = f64` impl — one source.
+// normal-equation solve broadcast across lanes. AVX2+FMA on x86_64
+// (4 f64 lanes, runtime CPUID-gated), NEON on aarch64 (2 f64 lanes);
+// elsewhere we fall back to per-column scalar LOESS via rayon.
 // `stl_batch` and `seasonal_decompose_batch` still parallelise
 // per-column with rayon; STL's inner LOESS is the natural next
 // candidate but isn't done yet.
@@ -145,9 +146,9 @@ fn batch_from_columns(schema: SchemaRef, cols: Vec<Vec<f64>>) -> RecordBatch {
 /// LOESS over every column of `batch`. Returns a `RecordBatch` with the
 /// same schema, where each column is the smoothed input.
 ///
-/// For `degree` 0 and 1 this uses a `pulp`-dispatched cross-column SIMD
-/// kernel (`crate::smoothing::loess_batch::loess_batch_simd`); for
-/// `degree=2` it falls back to per-column scalar LOESS parallelised
+/// For `degree` 0 and 1 this uses a hand-rolled `core::arch`
+/// cross-column SIMD kernel (`crate::smoothing::loess_batch::loess_batch_simd`);
+/// for `degree=2` it falls back to per-column scalar LOESS parallelised
 /// across columns with rayon.
 pub fn loess_batch(
     batch: &RecordBatch,
