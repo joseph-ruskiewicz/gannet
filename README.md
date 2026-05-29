@@ -102,8 +102,8 @@ batched variants (`stl_batch`, `loess_batch`, `seasonal_decompose_batch`)
 - **Holt-Winters** — additive and multiplicative exponential smoothing
   with caller-supplied α, β, γ.
 - **Transforms** — `center`, `z_score`, `min_max_scale`, `box_cox`;
-  the three reductions go through a `pulp` runtime-dispatched SIMD
-  kernel on stable Rust.
+  the three reductions go through hand-rolled `core::arch` SIMD with
+  runtime ISA dispatch (AVX2 + FMA on x86_64, NEON on aarch64).
 - **catch22 / catch24** — the 22-feature canonical time-series feature
   set of Lubba et al. 2019 (`catch22`), plus the two `catch24` extras
   (`DN_Mean`, `DN_Spread_Std`). Verified bit-for-bit against
@@ -521,9 +521,10 @@ python3 tests/golden/bench_scaling_statsmodels.py
 
 Decomposing 50 independent series at once. rust-stats parallelises over
 columns with rayon (`arrow_compat::*_batch`, `arrow` feature enabled);
-`loess_batch` (degree 0/1) additionally runs through a `pulp`-backed
-cross-column SIMD kernel — `pulp` selects SSE2 / AVX2 / AVX-512 on
-x86_64 or NEON on aarch64 at runtime, with a scalar fallback elsewhere.
+`loess_batch` (degree 0/1) additionally runs through a hand-rolled
+`core::arch` cross-column SIMD kernel — AVX2 + FMA on x86_64 (gated on
+runtime CPUID detection) or NEON on aarch64, with a per-column scalar
+fallback elsewhere.
 statsmodels has no native batched form, so the Python column is a
 straight Python loop over the same 50 series.
 
@@ -542,7 +543,7 @@ Reproduce with:
 
 ```sh
 cargo run --release --example bench                  # core benches
-cargo run --release --features arrow --example bench # + batched (uses pulp SIMD)
+cargo run --release --features arrow --example bench # + batched (uses core::arch SIMD)
 python3 tests/golden/bench_statsmodels.py
 Rscript tests/golden/bench_r.R
 ```
@@ -610,8 +611,9 @@ code, roughly ordered by user-visible impact:
 
 - **Vectorised transcendentals for `box_cox`.** The SIMD kernels
   cover `center` / `z_score` / `min_max_scale`; `box_cox` stays
-  scalar because `pulp` doesn't ship `pow` / `ln`. A `sleef`-bound
-  variant would unlock another ~3× on the lambda ≠ 0 path.
+  scalar because `core::arch` has no `pow` / `ln` intrinsics. A
+  `sleef`-bound variant would unlock another ~3× on the lambda ≠ 0
+  path.
 
 ### Time-series
 

@@ -1,8 +1,8 @@
 //! Batched LOESS for multi-column inputs.
 //!
-//! Dispatches to a `pulp`-backed kernel that vectorises across columns
-//! at the best SIMD width available at runtime (SSE2 / AVX2 / AVX-512 on
-//! x86_64, NEON on aarch64; scalar fallback elsewhere). The entry point
+//! Vectorises across columns at the best SIMD width available at runtime:
+//! AVX2 + FMA on x86_64 (4 f64 lanes), NEON on aarch64 (2 f64 lanes), or
+//! a per-column rayon scalar fallback elsewhere. The entry point
 //! `loess_batch_simd` is what `arrow_compat::loess_batch` calls.
 //!
 //! Correctness is guarded by the column-by-column equivalence test in
@@ -12,7 +12,6 @@
 mod simd_kernel {
     use crate::error::LoessError;
     use crate::smoothing::loess::loess as scalar_loess;
-    use pulp::{Arch, Simd, WithSimd};
     use rayon::prelude::*;
 
     pub(crate) fn loess_batch_simd(
@@ -23,13 +22,7 @@ mod simd_kernel {
     ) -> Result<(), LoessError> {
         if degree > 1 {
             // Degree 2 is rare; fall back to per-column scalar LOESS.
-            let results: Result<Vec<Vec<f64>>, LoessError> =
-                cols.par_iter().map(|c| scalar_loess(c, span, degree)).collect();
-            let results = results?;
-            for (slot, src) in out.iter_mut().zip(results) {
-                *slot = src;
-            }
-            return Ok(());
+            return scalar_fallback(cols, span, degree, out);
         }
         if cols.is_empty() {
             return Ok(());
@@ -50,46 +43,77 @@ mod simd_kernel {
             }
         }
 
-        Arch::new().dispatch(LoessBatchInner { cols, span, degree, out })
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2_fma() {
+            // SAFETY: feature gate verified at runtime above.
+            return unsafe { x86::run(cols, span, degree, out) };
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            // SAFETY: NEON is baseline on tier-1 aarch64 targets.
+            return unsafe { arm::run(cols, span, degree, out) };
+        }
+        #[allow(unreachable_code)]
+        scalar_fallback(cols, span, degree, out)
     }
 
-    /// Load exactly `S::F64_LANES` consecutive `f64`s as one SIMD vector.
-    /// Cleaner than `partial_load_f64s` for full-width loads: the latter
-    /// uses a masked load.
-    #[inline(always)]
-    fn load_f64s<S: Simd>(slice: &[f64]) -> S::f64s {
-        debug_assert_eq!(slice.len(), S::F64_LANES);
-        let (head, _tail) = S::as_simd_f64s(slice);
-        head[0]
-    }
-
-    struct LoessBatchInner<'a> {
-        cols: &'a [&'a [f64]],
+    /// Per-column scalar LOESS via rayon. Used for `degree > 1` and as
+    /// the fallback when neither AVX2+FMA nor NEON is available.
+    fn scalar_fallback(
+        cols: &[&[f64]],
         span: f64,
         degree: u8,
-        out: &'a mut [Vec<f64>],
+        out: &mut [Vec<f64>],
+    ) -> Result<(), LoessError> {
+        let results: Result<Vec<Vec<f64>>, LoessError> =
+            cols.par_iter().map(|c| scalar_loess(c, span, degree)).collect();
+        let results = results?;
+        for (slot, src) in out.iter_mut().zip(results) {
+            *slot = src;
+        }
+        Ok(())
     }
 
-    impl<'a> WithSimd for LoessBatchInner<'a> {
-        type Output = Result<(), LoessError>;
-        #[inline(always)]
-        fn with_simd<S: Simd>(self, simd: S) -> Self::Output {
-            let Self { cols, span, degree, out } = self;
-            // F64_LANES is a compile-time constant for the chosen ISA
-            // (e.g. 4 on AVX2, 8 on AVX-512, 2 on NEON).
-            let lanes = S::F64_LANES;
-            let n = cols[0].len();
+    #[cfg(target_arch = "x86_64")]
+    #[inline]
+    fn has_avx2_fma() -> bool {
+        use std::sync::OnceLock;
+        static CACHED: OnceLock<bool> = OnceLock::new();
+        *CACHED.get_or_init(|| {
+            std::is_x86_feature_detected!("avx2")
+                && std::is_x86_feature_detected!("fma")
+        })
+    }
 
+    // ── x86_64 AVX2 + FMA implementation (4 f64 lanes) ──────────────────
+
+    #[cfg(target_arch = "x86_64")]
+    mod x86 {
+        use core::arch::x86_64::*;
+        use rayon::prelude::*;
+
+        use crate::error::LoessError;
+
+        const LANES: usize = 4;
+
+        /// SAFETY: caller has verified AVX2 + FMA at runtime.
+        #[target_feature(enable = "avx2,fma")]
+        pub(super) unsafe fn run(
+            cols: &[&[f64]],
+            span: f64,
+            degree: u8,
+            out: &mut [Vec<f64>],
+        ) -> Result<(), LoessError> {
+            let n = cols[0].len();
+            let p = cols.len();
             let window = ((span * n as f64).ceil() as usize)
                 .max((degree as usize) + 2)
                 .min(n);
+            let p_padded = p.div_ceil(LANES) * LANES;
+            let n_chunks = p_padded / LANES;
 
-            let p = cols.len();
-            let p_padded = p.div_ceil(lanes) * lanes;
-            let n_chunks = p_padded / lanes;
-
-            // Row-major transpose so each row's `lanes` columns are
-            // contiguous and can be loaded as one SIMD vector.
+            // Row-major pack: each row has `p_padded` f64s so a chunk of
+            // `LANES` columns can be loaded as one __m256d.
             let mut packed = vec![0.0f64; n * p_padded];
             for j in 0..p {
                 let col = cols[j];
@@ -98,116 +122,271 @@ mod simd_kernel {
                 }
             }
 
-            // Independent output buffers per chunk → safe under rayon.
-            // `simd: S` is `Copy + Send + Sync + 'static`, so it can be
-            // captured by the parallel closure.
+            let packed_ref: &[f64] = &packed;
             let chunk_outputs: Vec<Vec<f64>> = (0..n_chunks)
                 .into_par_iter()
                 .map(|chunk_idx| {
-                    let c0 = chunk_idx * lanes;
-                    let mut out_chunk = vec![0.0f64; n * lanes];
-                    for i in 0..n {
-                        let alpha = fit_point(
-                            simd, &packed, n, p_padded, c0, i, window, degree,
-                        );
-                        let dst = &mut out_chunk[i * lanes..(i + 1) * lanes];
-                        let (head, _tail) = S::as_mut_simd_f64s(dst);
-                        head[0] = alpha;
-                    }
-                    out_chunk
+                    // SAFETY: outer `run` is target_feature-gated, and
+                    // process_chunk's gate matches, so the AVX2 path is
+                    // available on this CPU.
+                    unsafe { process_chunk(packed_ref, n, p_padded, chunk_idx, window, degree) }
                 })
                 .collect();
 
-            // Scatter back into the caller's per-column Vecs.
             for chunk_idx in 0..n_chunks {
-                let c0 = chunk_idx * lanes;
+                let c0 = chunk_idx * LANES;
                 let chunk = &chunk_outputs[chunk_idx];
-                for lane in 0..lanes {
+                for lane in 0..LANES {
                     let j = c0 + lane;
                     if j >= p {
                         break;
                     }
                     let dst = &mut out[j];
                     for i in 0..n {
-                        dst[i] = chunk[i * lanes + lane];
+                        dst[i] = chunk[i * LANES + lane];
                     }
                 }
             }
             Ok(())
         }
+
+        #[target_feature(enable = "avx2,fma")]
+        unsafe fn process_chunk(
+            packed: &[f64],
+            n: usize,
+            p_padded: usize,
+            chunk_idx: usize,
+            window: usize,
+            degree: u8,
+        ) -> Vec<f64> {
+            let c0 = chunk_idx * LANES;
+            let mut out_chunk = vec![0.0f64; n * LANES];
+            for i in 0..n {
+                let alpha = fit_point(packed, n, p_padded, c0, i, window, degree);
+                _mm256_storeu_pd(out_chunk[i * LANES..].as_mut_ptr(), alpha);
+            }
+            out_chunk
+        }
+
+        #[inline]
+        #[target_feature(enable = "avx2,fma")]
+        unsafe fn fit_point(
+            packed: &[f64],
+            n: usize,
+            p_padded: usize,
+            c0: usize,
+            i: usize,
+            window: usize,
+            degree: u8,
+        ) -> __m256d {
+            let half = window / 2;
+            let lo_unclamped = (i as isize) - (half as isize);
+            let lo = (lo_unclamped.max(0) as usize).min(n.saturating_sub(window));
+            let hi = (lo + window).min(n);
+
+            let left = (i as f64 - lo as f64).abs();
+            let right = ((hi - 1) as f64 - i as f64).abs();
+            let max_dist = left.max(right).max(1.0) + 1.0;
+
+            let mut wsum = 0.0f64;
+            let mut swdx = 0.0f64;
+            let mut swdx2 = 0.0f64;
+            let mut wy = _mm256_setzero_pd();
+            let mut swdxy = _mm256_setzero_pd();
+
+            for k in lo..hi {
+                let dx = k as f64 - i as f64;
+                let abs_d = dx.abs() / max_dist;
+                let w = if abs_d >= 1.0 {
+                    0.0
+                } else {
+                    let u = 1.0 - abs_d * abs_d * abs_d;
+                    u * u * u
+                };
+                if w == 0.0 {
+                    continue;
+                }
+                wsum += w;
+                swdx += w * dx;
+                swdx2 += w * dx * dx;
+
+                let yvec = _mm256_loadu_pd(packed[k * p_padded + c0..].as_ptr());
+                let wv = _mm256_set1_pd(w);
+                // wy += w * yvec
+                wy = _mm256_fmadd_pd(wv, yvec, wy);
+                if degree >= 1 {
+                    let wdv = _mm256_set1_pd(w * dx);
+                    swdxy = _mm256_fmadd_pd(wdv, yvec, swdxy);
+                }
+            }
+
+            if wsum == 0.0 {
+                let nearest = i.min(n - 1);
+                return _mm256_loadu_pd(packed[nearest * p_padded + c0..].as_ptr());
+            }
+            if degree == 0 {
+                return _mm256_div_pd(wy, _mm256_set1_pd(wsum));
+            }
+            let det = wsum * swdx2 - swdx * swdx;
+            if det.abs() < 1e-12 {
+                return _mm256_div_pd(wy, _mm256_set1_pd(wsum));
+            }
+            // (swdx2 * wy − swdx * swdxy) / det
+            let numer = _mm256_sub_pd(
+                _mm256_mul_pd(_mm256_set1_pd(swdx2), wy),
+                _mm256_mul_pd(_mm256_set1_pd(swdx), swdxy),
+            );
+            _mm256_div_pd(numer, _mm256_set1_pd(det))
+        }
     }
 
-    #[inline(always)]
-    fn fit_point<S: Simd>(
-        simd: S,
-        packed: &[f64],
-        n: usize,
-        p_padded: usize,
-        c0: usize,
-        i: usize,
-        window: usize,
-        degree: u8,
-    ) -> S::f64s {
-        let lanes = S::F64_LANES;
-        let half = window / 2;
-        let lo_unclamped = (i as isize) - (half as isize);
-        let lo = (lo_unclamped.max(0) as usize).min(n.saturating_sub(window));
-        let hi = (lo + window).min(n);
+    // ── aarch64 NEON implementation (2 f64 lanes) ───────────────────────
 
-        let left = (i as f64 - lo as f64).abs();
-        let right = ((hi - 1) as f64 - i as f64).abs();
-        let max_dist = left.max(right).max(1.0) + 1.0;
+    #[cfg(target_arch = "aarch64")]
+    mod arm {
+        use core::arch::aarch64::*;
+        use rayon::prelude::*;
 
-        let mut wsum = 0.0f64;
-        let mut swdx = 0.0f64;
-        let mut swdx2 = 0.0f64;
-        let mut wy = simd.splat_f64s(0.0);
-        let mut swdxy = simd.splat_f64s(0.0);
+        use crate::error::LoessError;
 
-        for k in lo..hi {
-            let dx = k as f64 - i as f64;
-            let abs_d = dx.abs() / max_dist;
-            let w = if abs_d >= 1.0 {
-                0.0
-            } else {
-                let u = 1.0 - abs_d * abs_d * abs_d;
-                u * u * u
-            };
-            if w == 0.0 {
-                continue;
+        const LANES: usize = 2;
+
+        /// SAFETY: NEON is baseline on tier-1 aarch64 targets.
+        #[target_feature(enable = "neon")]
+        pub(super) unsafe fn run(
+            cols: &[&[f64]],
+            span: f64,
+            degree: u8,
+            out: &mut [Vec<f64>],
+        ) -> Result<(), LoessError> {
+            let n = cols[0].len();
+            let p = cols.len();
+            let window = ((span * n as f64).ceil() as usize)
+                .max((degree as usize) + 2)
+                .min(n);
+            let p_padded = p.div_ceil(LANES) * LANES;
+            let n_chunks = p_padded / LANES;
+
+            let mut packed = vec![0.0f64; n * p_padded];
+            for j in 0..p {
+                let col = cols[j];
+                for k in 0..n {
+                    packed[k * p_padded + j] = col[k];
+                }
             }
-            wsum += w;
-            swdx += w * dx;
-            swdx2 += w * dx * dx;
 
-            let slice = &packed[k * p_padded + c0..k * p_padded + c0 + lanes];
-            let yvec = load_f64s::<S>(slice);
-            let wv = simd.splat_f64s(w);
-            wy = simd.add_f64s(wy, simd.mul_f64s(wv, yvec));
-            if degree >= 1 {
-                let wdv = simd.splat_f64s(w * dx);
-                swdxy = simd.add_f64s(swdxy, simd.mul_f64s(wdv, yvec));
+            let packed_ref: &[f64] = &packed;
+            let chunk_outputs: Vec<Vec<f64>> = (0..n_chunks)
+                .into_par_iter()
+                .map(|chunk_idx| unsafe {
+                    process_chunk(packed_ref, n, p_padded, chunk_idx, window, degree)
+                })
+                .collect();
+
+            for chunk_idx in 0..n_chunks {
+                let c0 = chunk_idx * LANES;
+                let chunk = &chunk_outputs[chunk_idx];
+                for lane in 0..LANES {
+                    let j = c0 + lane;
+                    if j >= p {
+                        break;
+                    }
+                    let dst = &mut out[j];
+                    for i in 0..n {
+                        dst[i] = chunk[i * LANES + lane];
+                    }
+                }
             }
+            Ok(())
         }
 
-        if wsum == 0.0 {
-            let nearest = i.min(n - 1);
-            let slice = &packed[nearest * p_padded + c0..nearest * p_padded + c0 + lanes];
-            return load_f64s::<S>(slice);
+        #[target_feature(enable = "neon")]
+        unsafe fn process_chunk(
+            packed: &[f64],
+            n: usize,
+            p_padded: usize,
+            chunk_idx: usize,
+            window: usize,
+            degree: u8,
+        ) -> Vec<f64> {
+            let c0 = chunk_idx * LANES;
+            let mut out_chunk = vec![0.0f64; n * LANES];
+            for i in 0..n {
+                let alpha = fit_point(packed, n, p_padded, c0, i, window, degree);
+                vst1q_f64(out_chunk[i * LANES..].as_mut_ptr(), alpha);
+            }
+            out_chunk
         }
-        if degree == 0 {
-            return simd.div_f64s(wy, simd.splat_f64s(wsum));
+
+        #[inline]
+        #[target_feature(enable = "neon")]
+        unsafe fn fit_point(
+            packed: &[f64],
+            n: usize,
+            p_padded: usize,
+            c0: usize,
+            i: usize,
+            window: usize,
+            degree: u8,
+        ) -> float64x2_t {
+            let half = window / 2;
+            let lo_unclamped = (i as isize) - (half as isize);
+            let lo = (lo_unclamped.max(0) as usize).min(n.saturating_sub(window));
+            let hi = (lo + window).min(n);
+
+            let left = (i as f64 - lo as f64).abs();
+            let right = ((hi - 1) as f64 - i as f64).abs();
+            let max_dist = left.max(right).max(1.0) + 1.0;
+
+            let mut wsum = 0.0f64;
+            let mut swdx = 0.0f64;
+            let mut swdx2 = 0.0f64;
+            let mut wy = vdupq_n_f64(0.0);
+            let mut swdxy = vdupq_n_f64(0.0);
+
+            for k in lo..hi {
+                let dx = k as f64 - i as f64;
+                let abs_d = dx.abs() / max_dist;
+                let w = if abs_d >= 1.0 {
+                    0.0
+                } else {
+                    let u = 1.0 - abs_d * abs_d * abs_d;
+                    u * u * u
+                };
+                if w == 0.0 {
+                    continue;
+                }
+                wsum += w;
+                swdx += w * dx;
+                swdx2 += w * dx * dx;
+
+                let yvec = vld1q_f64(packed[k * p_padded + c0..].as_ptr());
+                let wv = vdupq_n_f64(w);
+                // vfmaq_f64(addend, factor_a, factor_b) = addend + a*b
+                wy = vfmaq_f64(wy, wv, yvec);
+                if degree >= 1 {
+                    let wdv = vdupq_n_f64(w * dx);
+                    swdxy = vfmaq_f64(swdxy, wdv, yvec);
+                }
+            }
+
+            if wsum == 0.0 {
+                let nearest = i.min(n - 1);
+                return vld1q_f64(packed[nearest * p_padded + c0..].as_ptr());
+            }
+            if degree == 0 {
+                return vdivq_f64(wy, vdupq_n_f64(wsum));
+            }
+            let det = wsum * swdx2 - swdx * swdx;
+            if det.abs() < 1e-12 {
+                return vdivq_f64(wy, vdupq_n_f64(wsum));
+            }
+            let numer = vsubq_f64(
+                vmulq_f64(vdupq_n_f64(swdx2), wy),
+                vmulq_f64(vdupq_n_f64(swdx), swdxy),
+            );
+            vdivq_f64(numer, vdupq_n_f64(det))
         }
-        let det = wsum * swdx2 - swdx * swdx;
-        if det.abs() < 1e-12 {
-            return simd.div_f64s(wy, simd.splat_f64s(wsum));
-        }
-        // (swdx2 * wy − swdx * swdxy) / det
-        let numer = simd.sub_f64s(
-            simd.mul_f64s(simd.splat_f64s(swdx2), wy),
-            simd.mul_f64s(simd.splat_f64s(swdx), swdxy),
-        );
-        simd.div_f64s(numer, simd.splat_f64s(det))
     }
 }
 
