@@ -16,7 +16,9 @@ use std::time::Instant;
 // xorshift64 — same RNG style as examples/bench.rs.
 struct Rng(u64);
 impl Rng {
-    fn new(seed: u64) -> Self { Self(seed) }
+    fn new(seed: u64) -> Self {
+        Self(seed)
+    }
     fn next_u64(&mut self) -> u64 {
         let mut x = self.0;
         x ^= x << 13;
