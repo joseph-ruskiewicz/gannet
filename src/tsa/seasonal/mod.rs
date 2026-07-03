@@ -31,8 +31,11 @@ pub use stl::stl;
 /// where the input was originally non-finite.
 #[derive(Debug, Clone)]
 pub struct Decomposition {
+    /// The estimated trend-cycle component, same length as the input.
     pub trend: Vec<f64>,
+    /// The estimated seasonal component, same length as the input.
     pub seasonal: Vec<f64>,
+    /// The remainder left after removing trend and seasonal, same length as the input.
     pub residual: Vec<f64>,
 }
 
@@ -72,7 +75,9 @@ pub struct Decomposition {
 /// one period is 1). No log transform. Matches statsmodels bitwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecomposeMode {
+    /// `y = T + S + R`: seasonal amplitude is independent of the level.
     Additive,
+    /// `y = T · S · R`: seasonal amplitude scales proportionally with the level.
     Multiplicative,
 }
 
@@ -89,7 +94,9 @@ pub enum DecomposeMode {
 /// seasonality is known to be stationary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SeasonalWindow {
+    /// LOESS smoother of the given odd span (`n >= 7`) per cycle-subseries; the standard Cleveland 1990 setup.
     Window(u32),
+    /// Constrain the seasonal pattern to be exactly periodic (Cleveland's `s.window = "periodic"`).
     Periodic,
 }
 
@@ -104,8 +111,10 @@ pub enum SeasonalWindow {
 /// everywhere — they are the model's estimates at the imputed points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Missing {
+    /// Return `NonFinite` if the input contains any non-finite value (the default).
     #[default]
     Error,
+    /// Linearly interpolate non-finite entries, decompose, then propagate `NaN` back into the residual at those positions.
     Interpolate,
 }
 
@@ -157,6 +166,7 @@ pub(crate) fn interpolate_missing(y: &[f64]) -> Option<Vec<f64>> {
 /// defaults and override individual fields with struct-update syntax.
 #[derive(Debug, Clone)]
 pub struct StlOpts {
+    /// The seasonal period (number of observations per cycle).
     pub period: u32,
     /// Cycle-subseries smoothing policy. `Window(n)` (default) uses a
     /// LOESS of the given odd span (`n >= 7`); `Periodic` forces an
@@ -176,6 +186,7 @@ pub struct StlOpts {
     /// bisquare (Tukey biweight) function, then re-runs the inner loop with
     /// those weights folded into the cycle-subseries and trend LOESS fits.
     pub outer_iters: u32,
+    /// Additive or multiplicative decomposition model.
     pub mode: DecomposeMode,
     /// Cleveland 1990 "jump" parameter for the cycle-subseries smoother:
     /// fit LOESS at every `seasonal_jump`-th point in each subseries and
@@ -191,6 +202,7 @@ pub struct StlOpts {
 }
 
 impl StlOpts {
+    /// Build `StlOpts` for the given seasonal `period` with Cleveland's default parameters.
     pub fn new(period: u32) -> Self {
         Self {
             period,
@@ -211,13 +223,16 @@ impl StlOpts {
 /// `SeasonalDecomposeOpts::new(period)` for additive defaults.
 #[derive(Debug, Clone)]
 pub struct SeasonalDecomposeOpts {
+    /// The seasonal period (number of observations per cycle).
     pub period: u32,
+    /// Additive or multiplicative decomposition model.
     pub mode: DecomposeMode,
     /// How to handle non-finite values in the input. Defaults to `Error`.
     pub missing: Missing,
 }
 
 impl SeasonalDecomposeOpts {
+    /// Build `SeasonalDecomposeOpts` for the given seasonal `period` with additive defaults.
     pub fn new(period: u32) -> Self {
         Self {
             period,

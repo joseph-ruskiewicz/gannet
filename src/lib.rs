@@ -58,6 +58,7 @@
 //! longer worked examples.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![deny(missing_docs)]
 
 pub mod catch22;
 pub mod error;

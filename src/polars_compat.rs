@@ -19,18 +19,30 @@ use crate::tsa::{
     seasonal_decompose as core_sd, stl as core_stl, Missing, SeasonalDecomposeOpts, StlOpts,
 };
 
+/// Errors returned by the Polars adapters.
 #[derive(Debug, thiserror::Error)]
 pub enum PolarsCompatError {
+    /// The named column is not a Float64 series.
     #[error("column '{0}' is not Float64")]
     NotFloat64(String),
+    /// The named column contains nulls, which rust-stats does not accept.
     #[error("column '{col}' has {nulls} null(s); rust-stats requires non-null inputs")]
-    HasNulls { col: String, nulls: usize },
+    HasNulls {
+        /// Name of the offending column.
+        col: String,
+        /// Number of null entries found.
+        nulls: usize,
+    },
+    /// An error propagated from Polars itself.
     #[error(transparent)]
     Polars(#[from] polars::error::PolarsError),
+    /// An error propagated from the core LOESS routine.
     #[error(transparent)]
     Loess(#[from] LoessError),
+    /// An error propagated from the core STL routine.
     #[error(transparent)]
     Stl(#[from] StlError),
+    /// An error propagated from the core seasonal-decompose routine.
     #[error(transparent)]
     SeasonalDecompose(#[from] SeasonalDecomposeError),
 }
@@ -97,8 +109,11 @@ fn prepare_for_loess(s: &Series, missing: Missing) -> Result<Vec<f64>, PolarsCom
 /// caller can rename or assemble into a DataFrame via `df!` if needed.
 #[derive(Debug, Clone)]
 pub struct PolarsDecomposition {
+    /// Trend component, as a `Series` named `"trend"`.
     pub trend:    Series,
+    /// Seasonal component, as a `Series` named `"seasonal"`.
     pub seasonal: Series,
+    /// Residual component, as a `Series` named `"residual"`.
     pub residual: Series,
 }
 
@@ -140,8 +155,11 @@ pub fn seasonal_decompose(
 /// per input series).
 #[derive(Debug, Clone)]
 pub struct PolarsDecompositionBatch {
+    /// Trend components, one Float64 column per input series.
     pub trend:    DataFrame,
+    /// Seasonal components, one Float64 column per input series.
     pub seasonal: DataFrame,
+    /// Residual components, one Float64 column per input series.
     pub residual: DataFrame,
 }
 

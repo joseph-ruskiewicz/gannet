@@ -22,16 +22,32 @@ use crate::tsa::{
     SeasonalDecomposeOpts, StlOpts,
 };
 
+/// Errors from the Arrow compatibility adapters.
 #[derive(Debug, thiserror::Error)]
 pub enum ArrowError {
+    /// A column contains nulls, which rust-stats does not accept.
     #[error("column '{col}' has {nulls} nulls; rust-stats requires non-null inputs")]
-    HasNulls { col: String, nulls: usize },
+    HasNulls {
+        /// Name of the offending column.
+        col: String,
+        /// Number of null values found in the column.
+        nulls: usize,
+    },
+    /// A column has an unsupported Arrow type; only `Float64` is accepted.
     #[error("column '{col}' has type {got}; expected Float64")]
-    WrongType { col: String, got: DataType },
+    WrongType {
+        /// Name of the offending column.
+        col: String,
+        /// The actual Arrow data type of the column.
+        got: DataType,
+    },
+    /// An error propagated from the LOESS smoother.
     #[error(transparent)]
     Loess(#[from] LoessError),
+    /// An error propagated from STL decomposition.
     #[error(transparent)]
     Stl(#[from] StlError),
+    /// An error propagated from classical seasonal decomposition.
     #[error(transparent)]
     SeasonalDecompose(#[from] SeasonalDecomposeError),
 }
@@ -119,8 +135,11 @@ pub fn seasonal_decompose(
 /// `residual`.
 #[derive(Debug, Clone)]
 pub struct DecompositionBatch {
+    /// Trend component, column `j` matching input column `j`.
     pub trend:    RecordBatch,
+    /// Seasonal component, column `j` matching input column `j`.
     pub seasonal: RecordBatch,
+    /// Residual component, column `j` matching input column `j`.
     pub residual: RecordBatch,
 }
 
