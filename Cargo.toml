@@ -7,11 +7,11 @@ description = "Pure-Rust statistical modeling: LOESS, STL, seasonal_decompose, A
 
 [dependencies]
 thiserror = "2"
-rayon = "1.10"
+rayon = "1.12"
 # FFT-based autocorrelation and Welch PSD, used by `catch22`.
-realfft = "3.4"
-arrow   = { version = "58", optional = true, default-features = false }
-polars  = { version = "0.53", optional = true, default-features = false }
+realfft = "3.5"
+arrow   = { version = "59", optional = true, default-features = false }
+polars  = { version = "0.54", optional = true, default-features = false }
 
 [features]
 default = []
