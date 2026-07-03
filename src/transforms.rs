@@ -239,7 +239,10 @@ pub enum Lambda {
     /// cycles of length `period`. Matches R
     /// `forecast::BoxCox.lambda(method = "guerrero")`. The canonical
     /// choice for forecasting workflows with seasonal data.
-    Guerrero { period: usize },
+    Guerrero {
+        /// Length of one seasonal cycle used to form the variance groups.
+        period: usize,
+    },
 }
 
 impl From<f64> for Lambda {

@@ -39,6 +39,9 @@ pub struct HoltWintersOpts {
 }
 
 impl HoltWintersOpts {
+    /// Options for simple exponential smoothing with the given `alpha`.
+    /// Trend (`beta`) and seasonality (`gamma`) are disabled; set them
+    /// with the builder methods to enable double/triple smoothing.
     pub fn new(alpha: f64) -> Self {
         Self {
             alpha,

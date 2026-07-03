@@ -14,6 +14,7 @@ thread_local! {
     static FFT_PLANNER: RefCell<RealFftPlanner<f64>> = RefCell::new(RealFftPlanner::<f64>::new());
 }
 
+/// Arithmetic mean of `x`; `NaN` for an empty slice.
 pub fn dn_mean(x: &[f64]) -> f64 {
     if x.is_empty() {
         return f64::NAN;
@@ -21,6 +22,8 @@ pub fn dn_mean(x: &[f64]) -> f64 {
     x.iter().sum::<f64>() / x.len() as f64
 }
 
+/// Sample standard deviation of `x` (Bessel-corrected, `n-1`); `NaN` for
+/// fewer than two elements.
 pub fn dn_spread_std(x: &[f64]) -> f64 {
     let n = x.len();
     if n < 2 {
