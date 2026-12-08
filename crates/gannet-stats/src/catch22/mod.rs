@@ -22,90 +22,116 @@
 //! they propagate through the kernels and corrupt every feature. Strip
 //! them upstream. In debug builds this is checked with `debug_assert!`.
 //!
+//! ## Many series, or a few features
+//!
+//! [`catch22`] and [`catch24`] take one series and return the whole panel.
+//! Three more entry points cover the other common shapes:
+//!
+//! - [`catch22_batch`], [`catch24_batch`], and [`features_batch`] take many
+//!   series and give each one its own thread.
+//! - [`Catch22`] holds one series and computes features on request, so a
+//!   handful of features costs only the work behind that handful.
+//! - [`Workspace`] keeps buffers and FFT plans between series.
+//!
+//! [`Feature`] names each feature and replaces positions in the result
+//! arrays: `panel[Feature::Trev.index()]`.
+//!
+//! ```
+//! use gannet_stats::catch22::{catch22_batch, Catch22, Feature};
+//!
+//! let series: Vec<Vec<f64>> = (1..=40)
+//!     .map(|k| (0..256).map(|i| (i as f64 * 0.03 * k as f64).sin()).collect())
+//!     .collect();
+//!
+//! // The full panel for every series.
+//! let rows = catch22_batch(&series);
+//! assert_eq!(rows.len(), 40);
+//!
+//! // Two features of one series. Both read the same autocorrelation.
+//! let mut c = Catch22::new(&series[0]);
+//! let timescale = c.feature(Feature::AcfTimescale);
+//! assert_eq!(timescale, rows[0][Feature::AcfTimescale.index()]);
+//! ```
+//!
+//! Every route returns the same values for the same series.
+//!
 //! ## Algorithm shape
 //!
 //! - Input is z-scored internally (sample std, ddof = 1) before the 22
 //!   features are computed. The catch24 extras (`DN_Mean` /
 //!   `DN_Spread_Std`) are computed on the **raw** series — that's the
 //!   canonical pycatch22 convention.
-//! - A single FFT-based autocorrelation pass is shared across six
-//!   features (`CO_f1ecac`, `CO_FirstMin_ac`, `SB_TransitionMatrix*`,
-//!   `FC_LocalSimple_mean1*`, `CO_Embed2_Dist*`,
-//!   `IN_AutoMutualInfoStats*`).
-//! - The 22 features are computed in parallel via `rayon`; per-thread
-//!   FFT planners are cached.
+//! - Intermediate results are shared. One FFT-based autocorrelation
+//!   serves six features (`CO_f1ecac`, `CO_FirstMin_ac`,
+//!   `SB_TransitionMatrix*`, `FC_LocalSimple_mean1*`, `CO_Embed2_Dist*`,
+//!   `IN_AutoMutualInfoStats*`). On the [`Catch22`] route one sort also
+//!   serves three features, one spectrum two, one set of prefix sums two,
+//!   and a single scan of the series produces seven.
+//! - One long series has its 22 features spread across `rayon` workers.
+//!   A short one is evaluated on the calling thread, where handing out 22
+//!   small tasks would cost more than it saves. The batch functions put
+//!   the threads across series instead.
 //!
 //! Individual feature functions are public under [`features`] for
-//! advanced callers that want to compute a single statistic without
-//! paying for the full panel.
+//! advanced callers that want to call a kernel directly, on data that is
+//! already z-scored.
 
 use rayon::prelude::*;
+use std::cell::RefCell;
 
+mod context;
 pub mod features;
+
+pub use context::{catch22_batch, catch24_batch, features_batch, Catch22, Feature, Workspace};
 
 /// Names of the 22 catch22 features in the canonical pycatch22 order.
 /// Reference: <https://github.com/DynamicsAndNeuralSystems/catch22>
-pub const CATCH22_NAMES: [&str; 22] = [
-    "DN_HistogramMode_5",
-    "DN_HistogramMode_10",
-    "CO_f1ecac",
-    "CO_FirstMin_ac",
-    "CO_HistogramAMI_even_2_5",
-    "CO_trev_1_num",
-    "MD_hrv_classic_pnn40",
-    "SB_BinaryStats_mean_longstretch1",
-    "SB_TransitionMatrix_3ac_sumdiagcov",
-    "PD_PeriodicityWang_th0_01",
-    "CO_Embed2_Dist_tau_d_expfit_meandiff",
-    "IN_AutoMutualInfoStats_40_gaussian_fmmi",
-    "FC_LocalSimple_mean1_tauresrat",
-    "DN_OutlierInclude_p_001_mdrmd",
-    "DN_OutlierInclude_n_001_mdrmd",
-    "SP_Summaries_welch_rect_area_5_1",
-    "SB_BinaryStats_diff_longstretch0",
-    "SB_MotifThree_quantile_hh",
-    "SC_FluctAnal_2_rsrangefit_50_1_logi_prop_r1",
-    "SC_FluctAnal_2_dfa_50_1_2_logi_prop_r1",
-    "SP_Summaries_welch_rect_centroid",
-    "FC_LocalSimple_mean3_stderr",
-];
+///
+/// Same strings as [`Feature::name`] over [`Feature::CATCH22`].
+pub const CATCH22_NAMES: [&str; 22] = {
+    let mut names = [""; 22];
+    let mut i = 0;
+    while i < 22 {
+        names[i] = Feature::CATCH22[i].name();
+        i += 1;
+    }
+    names
+};
 
 /// Short feature names used by `pycatch22.catch22_all(short_names=True)`.
 /// Order matches [`CATCH22_NAMES`] index-for-index. Note pycatch22's
 /// mapping has `centroid_freq` and `low_freq_power` swapped relative to
 /// what the long names suggest — we mirror that verbatim.
-pub const CATCH22_SHORT_NAMES: [&str; 22] = [
-    "mode_5",
-    "mode_10",
-    "acf_timescale",
-    "acf_first_min",
-    "ami2",
-    "trev",
-    "high_fluctuation",
-    "stretch_high",
-    "transition_matrix",
-    "periodicity",
-    "embedding_dist",
-    "ami_timescale",
-    "whiten_timescale",
-    "outlier_timing_pos",
-    "outlier_timing_neg",
-    "centroid_freq",
-    "stretch_decreasing",
-    "entropy_pairs",
-    "rs_range",
-    "dfa",
-    "low_freq_power",
-    "forecast_error",
-];
+///
+/// Same strings as [`Feature::short_name`] over [`Feature::CATCH22`].
+pub const CATCH22_SHORT_NAMES: [&str; 22] = {
+    let mut names = [""; 22];
+    let mut i = 0;
+    while i < 22 {
+        names[i] = Feature::CATCH22[i].short_name();
+        i += 1;
+    }
+    names
+};
 
 /// Two extra features added by catch24 (computed on the raw,
 /// non-z-scored series): `DN_Mean` and `DN_Spread_Std`.
-pub const CATCH24_EXTRA_NAMES: [&str; 2] = ["DN_Mean", "DN_Spread_Std"];
+pub const CATCH24_EXTRA_NAMES: [&str; 2] = [Feature::Mean.name(), Feature::SpreadStd.name()];
 
 /// Short names for the catch24 extras: `DN_Mean → "mean"`,
 /// `DN_Spread_Std → "SD"`.
-pub const CATCH24_EXTRA_SHORT_NAMES: [&str; 2] = ["mean", "SD"];
+pub const CATCH24_EXTRA_SHORT_NAMES: [&str; 2] =
+    [Feature::Mean.short_name(), Feature::SpreadStd.short_name()];
+
+/// Series shorter than this are evaluated on the calling thread. Below it,
+/// handing 22 small tasks to the thread pool costs more than it saves.
+const PARALLEL_FROM: usize = 256;
+
+thread_local! {
+    /// Workspace behind the single-threaded route of [`catch22`] and
+    /// [`catch24`]. It only ever holds series shorter than `PARALLEL_FROM`.
+    static WORKSPACE: RefCell<Workspace> = RefCell::new(Workspace::new());
+}
 
 /// Compute the canonical 22 catch22 features.
 ///
@@ -122,6 +148,9 @@ pub fn catch22(y: &[f64]) -> [f64; 22] {
         y.iter().all(|v| v.is_finite()),
         "catch22: input contains non-finite values; strip them upstream"
     );
+    if y.len() < PARALLEL_FROM {
+        return WORKSPACE.with(|ws| Catch22::with_workspace(y, &mut ws.borrow_mut()).catch22());
+    }
     let (raw_mean, raw_std) = (features::dn_mean(y), features::dn_spread_std(y));
     compute(y, raw_mean, raw_std)
 }
@@ -138,6 +167,9 @@ pub fn catch24(y: &[f64]) -> [f64; 24] {
         y.iter().all(|v| v.is_finite()),
         "catch24: input contains non-finite values; strip them upstream"
     );
+    if y.len() < PARALLEL_FROM {
+        return WORKSPACE.with(|ws| Catch22::with_workspace(y, &mut ws.borrow_mut()).catch24());
+    }
     let raw_mean = features::dn_mean(y);
     let raw_std = features::dn_spread_std(y);
     let core = compute(y, raw_mean, raw_std);
@@ -152,11 +184,7 @@ pub fn catch24(y: &[f64]) -> [f64; 24] {
 /// canonical long name. Order matches [`CATCH22_NAMES`].
 pub fn catch22_named(y: &[f64]) -> [(&'static str, f64); 22] {
     let values = catch22(y);
-    let mut out: [(&'static str, f64); 22] = [("", 0.0); 22];
-    for i in 0..22 {
-        out[i] = (CATCH22_NAMES[i], values[i]);
-    }
-    out
+    Feature::CATCH22.map(|feature| (feature.name(), values[feature.index()]))
 }
 
 /// Convenience wrapper around [`catch24`] that pairs each value with its
@@ -164,15 +192,11 @@ pub fn catch22_named(y: &[f64]) -> [(&'static str, f64); 22] {
 /// [`CATCH24_EXTRA_NAMES`].
 pub fn catch24_named(y: &[f64]) -> [(&'static str, f64); 24] {
     let values = catch24(y);
-    let mut out: [(&'static str, f64); 24] = [("", 0.0); 24];
-    for i in 0..22 {
-        out[i] = (CATCH22_NAMES[i], values[i]);
-    }
-    out[22] = (CATCH24_EXTRA_NAMES[0], values[22]);
-    out[23] = (CATCH24_EXTRA_NAMES[1], values[23]);
-    out
+    Feature::CATCH24.map(|feature| (feature.name(), values[feature.index()]))
 }
 
+/// The route for one long series: build the shared autocorrelation, then
+/// spread the 22 features across rayon's workers.
 fn compute(raw: &[f64], raw_mean: f64, raw_std: f64) -> [f64; 22] {
     // Constant input (std == 0) carries no information. pycatch22's
     // contract here is NaN for 19 of the 22 features; the three lag-
@@ -181,11 +205,10 @@ fn compute(raw: &[f64], raw_mean: f64, raw_std: f64) -> [f64; 22] {
     // kernels on a degenerate series — the C kernels short-circuit
     // similarly, but doing it here avoids 22 redundant std checks.
     if !raw_std.is_finite() || raw_std == 0.0 {
-        let mut out = [f64::NAN; 22];
-        out[2] = 0.0; // CO_f1ecac
-        out[3] = 0.0; // CO_FirstMin_ac
-        out[9] = 0.0; // PD_PeriodicityWang_th0_01
-        return out;
+        return Feature::CATCH22.map(|feature| match feature {
+            Feature::AcfTimescale | Feature::AcfFirstMin | Feature::Periodicity => 0.0,
+            _ => f64::NAN,
+        });
     }
     // catch22 z-scores its input internally (sample std, ddof = 1)
     // before running any per-feature kernel.
@@ -196,46 +219,50 @@ fn compute(raw: &[f64], raw_mean: f64, raw_std: f64) -> [f64; 22] {
     let first_zero = features::first_zero_in_acf(&acf);
 
     // Compute the 22 features in parallel; rayon's work-stealing handles
-    // the uneven costs (PD_PeriodicityWang and SC_FluctAnal dominate).
-    // Order MUST match CATCH22_NAMES.
-    let mut values: [f64; 22] = [0.0; 22];
+    // the uneven costs.
+    let mut values = [0.0f64; 22];
     values
         .par_iter_mut()
-        .enumerate()
-        .for_each(|(idx, slot)| {
-            *slot = compute_feature(idx, &data, &acf, first_zero);
+        .zip(Feature::CATCH22)
+        .for_each(|(slot, feature)| {
+            *slot = compute_feature(feature, &data, &acf, first_zero);
         });
     values
 }
 
-fn compute_feature(idx: usize, data: &[f64], acf: &[f64], first_zero: usize) -> f64 {
-    match idx {
-        0 => features::dn_histogram_mode(data, 5),
-        1 => features::dn_histogram_mode(data, 10),
-        2 => features::co_f1ecac(acf),
-        3 => features::co_first_min_ac(acf),
-        4 => features::co_histogram_ami_even_2_5(data),
-        5 => features::co_trev_1_num(data),
-        6 => features::md_hrv_classic_pnn40(data),
-        7 => features::sb_binary_stats_mean_longstretch1(data),
-        8 => features::sb_transition_matrix_3ac_sumdiagcov(data, first_zero),
-        9 => {
+fn compute_feature(feature: Feature, data: &[f64], acf: &[f64], first_zero: usize) -> f64 {
+    match feature {
+        Feature::Mode5 => features::dn_histogram_mode(data, 5),
+        Feature::Mode10 => features::dn_histogram_mode(data, 10),
+        Feature::AcfTimescale => features::co_f1ecac(acf),
+        Feature::AcfFirstMin => features::co_first_min_ac(acf),
+        Feature::Ami2 => features::co_histogram_ami_even_2_5(data),
+        Feature::Trev => features::co_trev_1_num(data),
+        Feature::HighFluctuation => features::md_hrv_classic_pnn40(data),
+        Feature::StretchHigh => features::sb_binary_stats_mean_longstretch1(data),
+        Feature::TransitionMatrix => {
+            features::sb_transition_matrix_3ac_sumdiagcov(data, first_zero)
+        }
+        Feature::Periodicity => {
             let residuals = features::pd_compute_residuals(data);
             features::pd_periodicity_wang_th0_01(residuals.as_deref())
         }
-        10 => features::co_embed2_dist_tau_d_expfit_meandiff(data, first_zero),
-        11 => features::in_automutualinfostats_40_gaussian_fmmi_with_acf(data, acf),
-        12 => features::fc_local_simple_mean1_tauresrat(data, first_zero),
-        13 => features::dn_outlier_include(data, 1),
-        14 => features::dn_outlier_include(data, -1),
-        15 => features::sp_summaries_welch_rect_area_5_1(data),
-        16 => features::sb_binary_stats_diff_longstretch0(data),
-        17 => features::sb_motifthree_quantile_hh(data),
-        18 => features::sc_fluctanal_2_rsrangefit_50_1_logi_prop_r1(data),
-        19 => features::sc_fluctanal_2_dfa_50_1_2_logi_prop_r1(data),
-        20 => features::sp_summaries_welch_rect_centroid(data),
-        21 => features::fc_local_simple_mean3_stderr(data),
-        _ => f64::NAN,
+        Feature::EmbeddingDist => features::co_embed2_dist_tau_d_expfit_meandiff(data, first_zero),
+        Feature::AmiTimescale => {
+            features::in_automutualinfostats_40_gaussian_fmmi_with_acf(data, acf)
+        }
+        Feature::WhitenTimescale => features::fc_local_simple_mean1_tauresrat(data, first_zero),
+        Feature::OutlierTimingPos => features::dn_outlier_include(data, 1),
+        Feature::OutlierTimingNeg => features::dn_outlier_include(data, -1),
+        Feature::WelchLowBandArea => features::sp_summaries_welch_rect_area_5_1(data),
+        Feature::StretchDecreasing => features::sb_binary_stats_diff_longstretch0(data),
+        Feature::EntropyPairs => features::sb_motifthree_quantile_hh(data),
+        Feature::RsRange => features::sc_fluctanal_2_rsrangefit_50_1_logi_prop_r1(data),
+        Feature::Dfa => features::sc_fluctanal_2_dfa_50_1_2_logi_prop_r1(data),
+        Feature::WelchCentroid => features::sp_summaries_welch_rect_centroid(data),
+        Feature::ForecastError => features::fc_local_simple_mean3_stderr(data),
+        // The catch24 extras are read off the raw series by the callers.
+        Feature::Mean | Feature::SpreadStd => f64::NAN,
     }
 }
 
@@ -282,7 +309,12 @@ mod tests {
         // All implemented features should produce finite values on this
         // monotonic input (no NaN stubs left in the panel).
         for (i, v) in out.iter().enumerate() {
-            assert!(v.is_finite(), "feature {} ({}) returned non-finite: {v}", i, CATCH22_NAMES[i]);
+            assert!(
+                v.is_finite(),
+                "feature {} ({}) returned non-finite: {v}",
+                i,
+                CATCH22_NAMES[i]
+            );
         }
     }
 
@@ -291,7 +323,9 @@ mod tests {
         // Box-Muller from a small LCG to avoid pulling in a dep.
         let mut state: u64 = 42;
         let mut next = || {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             (state >> 32) as f64 / u32::MAX as f64
         };
         let x: Vec<f64> = (0..500)
@@ -333,7 +367,11 @@ mod tests {
         assert_eq!(named[22].0, "DN_Mean");
         assert_eq!(named[23].0, "DN_Spread_Std");
         assert_relative_eq!(named[22].1, features::dn_mean(&x), max_relative = 1e-12);
-        assert_relative_eq!(named[23].1, features::dn_spread_std(&x), max_relative = 1e-12);
+        assert_relative_eq!(
+            named[23].1,
+            features::dn_spread_std(&x),
+            max_relative = 1e-12
+        );
     }
 
     /// In release builds (debug_assert disabled) NaN inputs propagate

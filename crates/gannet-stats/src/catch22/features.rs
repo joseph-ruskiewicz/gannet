@@ -7,11 +7,109 @@
 //! z-scores the input before calling these (see catch22/mod.rs::compute).
 
 use rayon::prelude::*;
+use realfft::num_complex::Complex;
 use realfft::RealFftPlanner;
 use std::cell::RefCell;
+use std::cmp::Ordering;
 
 thread_local! {
     static FFT_PLANNER: RefCell<RealFftPlanner<f64>> = RefCell::new(RealFftPlanner::<f64>::new());
+}
+
+/// FFT plans and buffers that outlive a single call.
+///
+/// The free functions in this module allocate their FFT buffers on every
+/// call. A [`Workspace`](super::Workspace) owns one of these so that a run
+/// over many series plans each transform length once and allocates only when
+/// a series is longer than any seen before.
+pub(crate) struct FftScratch {
+    planner: RealFftPlanner<f64>,
+    input: Vec<f64>,
+    spec: Vec<Complex<f64>>,
+    output: Vec<f64>,
+    scratch: Vec<Complex<f64>>,
+}
+
+impl FftScratch {
+    pub(crate) fn new() -> Self {
+        Self {
+            planner: RealFftPlanner::new(),
+            input: Vec::new(),
+            spec: Vec::new(),
+            output: Vec::new(),
+            scratch: Vec::new(),
+        }
+    }
+
+    fn ensure_scratch(&mut self, len: usize) {
+        if self.scratch.len() < len {
+            self.scratch.resize(len, Complex::new(0.0, 0.0));
+        }
+    }
+
+    /// Buffered twin of [`fft_squared_magnitude_inverse`]: the same
+    /// arithmetic, written into buffers this struct keeps. The returned slice
+    /// has the zero-padded transform length.
+    pub(crate) fn squared_magnitude_inverse(&mut self, x: &[f64], offset: f64) -> Option<&[f64]> {
+        let n = x.len();
+        if n < 2 {
+            return None;
+        }
+        let m = (2 * n).next_power_of_two().max(2);
+        self.input.clear();
+        if offset == 0.0 {
+            self.input.extend_from_slice(x);
+        } else {
+            self.input.extend(x.iter().map(|v| v - offset));
+        }
+        self.input.resize(m, 0.0);
+
+        let r2c = self.planner.plan_fft_forward(m);
+        let c2r = self.planner.plan_fft_inverse(m);
+        let (fwd_len, inv_len) = (r2c.get_scratch_len(), c2r.get_scratch_len());
+        self.ensure_scratch(fwd_len.max(inv_len));
+        self.spec.clear();
+        self.spec.resize(m / 2 + 1, Complex::new(0.0, 0.0));
+        r2c.process_with_scratch(
+            &mut self.input,
+            &mut self.spec,
+            &mut self.scratch[..fwd_len],
+        )
+        .ok()?;
+        for s in self.spec.iter_mut() {
+            let mag2 = s.re * s.re + s.im * s.im;
+            s.re = mag2;
+            s.im = 0.0;
+        }
+        self.output.clear();
+        self.output.resize(m, 0.0);
+        c2r.process_with_scratch(
+            &mut self.spec,
+            &mut self.output,
+            &mut self.scratch[..inv_len],
+        )
+        .ok()?;
+        Some(&self.output)
+    }
+
+    /// Forward transform of `x - mean`, zero-padded to `nfft`.
+    fn forward(&mut self, x: &[f64], mean: f64, nfft: usize) -> Option<&[Complex<f64>]> {
+        self.input.clear();
+        self.input.extend(x.iter().map(|v| v - mean));
+        self.input.resize(nfft, 0.0);
+        let r2c = self.planner.plan_fft_forward(nfft);
+        let fwd_len = r2c.get_scratch_len();
+        self.ensure_scratch(fwd_len);
+        self.spec.clear();
+        self.spec.resize(nfft / 2 + 1, Complex::new(0.0, 0.0));
+        r2c.process_with_scratch(
+            &mut self.input,
+            &mut self.spec,
+            &mut self.scratch[..fwd_len],
+        )
+        .ok()?;
+        Some(&self.spec)
+    }
 }
 
 /// Arithmetic mean of `x`; `NaN` for an empty slice.
@@ -101,12 +199,10 @@ pub fn first_zero_in_acf(acf: &[f64]) -> usize {
     if acf.len() < 2 {
         return acf.len();
     }
-    for lag in 1..acf.len() {
-        if acf[lag] <= 0.0 {
-            return lag;
-        }
-    }
-    acf.len()
+    acf.iter()
+        .skip(1)
+        .position(|&v| v <= 0.0)
+        .map_or(acf.len(), |i| i + 1)
 }
 
 /// CO_HistogramAMI_even_2_5: histogram-based mutual information of (x[t], x[t+2])
@@ -212,15 +308,12 @@ fn catch22_longstretch(seq: &[u8], terminator: u8) -> f64 {
     if n == 0 {
         return f64::NAN;
     }
-    let mut max_stretch = 0i64;
-    let mut last = 0i64;
-    for i in 0..n {
-        if seq[i] == terminator || i == n - 1 {
-            let stretch = i as i64 - last;
-            if stretch > max_stretch {
-                max_stretch = stretch;
-            }
-            last = i as i64;
+    let mut max_stretch = 0usize;
+    let mut last = 0usize;
+    for (i, &bit) in seq.iter().enumerate() {
+        if bit == terminator || i == n - 1 {
+            max_stretch = max_stretch.max(i - last);
+            last = i;
         }
     }
     max_stretch as f64
@@ -244,16 +337,23 @@ pub fn fc_local_simple_mean1_tauresrat(x: &[f64], y_first_zero: usize) -> f64 {
 
 /// FC_LocalSimple_mean3_stderr: sample std of residuals from rolling mean-of-3 prediction.
 pub fn fc_local_simple_mean3_stderr(x: &[f64]) -> f64 {
+    let mut residuals = Vec::new();
+    local_mean3_stderr_with(x, &mut residuals)
+}
+
+/// [`fc_local_simple_mean3_stderr`] with the residual buffer supplied by the
+/// caller.
+pub(crate) fn local_mean3_stderr_with(x: &[f64], residuals: &mut Vec<f64>) -> f64 {
     let train_len = 3usize;
     if x.len() <= train_len + 1 {
         return f64::NAN;
     }
-    let mut residuals = Vec::with_capacity(x.len() - train_len);
-    for i in 0..(x.len() - train_len) {
-        let yest = (x[i] + x[i + 1] + x[i + 2]) / 3.0;
-        residuals.push(x[i + train_len] - yest);
-    }
-    dn_spread_std(&residuals)
+    residuals.clear();
+    residuals.extend(x.windows(train_len + 1).map(|w| {
+        let yest = (w[0] + w[1] + w[2]) / 3.0;
+        w[3] - yest
+    }));
+    dn_spread_std(residuals)
 }
 
 /// DN_OutlierInclude with `sign = 1` (positive outliers) or `sign = -1` (negative).
@@ -272,28 +372,49 @@ pub fn dn_outlier_include(x: &[f64], sign: i32) -> f64 {
     if x.iter().any(|v| v.is_nan()) {
         return f64::NAN;
     }
-    let inc = 0.01;
-
-    // Single pass: constant check, sign-flip, max, tot.
-    let mut constant = true;
-    let first = x[0];
     let sign_f = sign as f64;
-    let mut y_work: Vec<f64> = Vec::with_capacity(size);
-    let mut tot = 0usize;
-    let mut max_val = f64::NEG_INFINITY;
-    for &v in x {
-        if v != first {
-            constant = false;
-        }
-        let yw = sign_f * v;
-        if yw >= 0.0 {
-            tot += 1;
-        }
-        if yw > max_val {
-            max_val = yw;
-        }
-        y_work.push(yw);
-    }
+    let constant = x.iter().all(|&v| v == x[0]);
+    let max_val = x
+        .iter()
+        .map(|&v| sign_f * v)
+        .fold(f64::NEG_INFINITY, |m, yw| if yw > m { yw } else { m });
+
+    // Positions whose signed value is non-negative, weakest first.
+    let mut order: Vec<(f64, usize)> = x
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| (sign_f * v, i))
+        .filter(|&(yw, _)| yw >= 0.0)
+        .collect();
+    order.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
+
+    let mut tree = Vec::new();
+    outlier_sweep(
+        size,
+        constant,
+        max_val,
+        order.len(),
+        order.iter().copied(),
+        &mut tree,
+    )
+}
+
+/// The threshold sweep behind [`dn_outlier_include`].
+///
+/// `order` yields `(signed value, position)` for every position whose signed
+/// value is non-negative, in ascending order of that value, and `tot` is how
+/// many it yields. Thresholds rise in steps of 0.01, so the positions that
+/// fall below each new threshold are always the next ones in `order`. `tree`
+/// is scratch space.
+pub(crate) fn outlier_sweep(
+    size: usize,
+    constant: bool,
+    max_val: f64,
+    tot: usize,
+    order: impl Iterator<Item = (f64, usize)> + Clone,
+    tree: &mut Vec<i32>,
+) -> f64 {
+    let inc = 0.01;
     if constant {
         return 0.0;
     }
@@ -305,73 +426,44 @@ pub fn dn_outlier_include(x: &[f64], sign: i32) -> f64 {
     let half_size = size as f64 / 2.0;
     let inv_tot = if tot > 0 { 100.0 / tot as f64 } else { 0.0 };
 
-    // Precomputed catch22 threshold values (compared with `>=`).
-    let threshes: Vec<f64> = (0..=n_thresh).map(|j| j as f64 * inc).collect();
-
-    // For each position with y_work[i] >= 0, record the threshold-index at
-    // which it first fails the test (i.e., the smallest j where threshes[j] > v).
-    let mut events: Vec<(usize, usize)> = Vec::with_capacity(tot);
-    for (i, &v) in y_work.iter().enumerate() {
-        if v >= 0.0 {
-            let drop_at = threshes.partition_point(|&t| t <= v);
-            events.push((drop_at, i));
-        }
-    }
-    events.sort_unstable_by_key(|&(d, _)| d);
-
-    // Fenwick tree of alive positions: supports add/remove and select-by-rank
-    // in O(log N). Initialised with every position whose y_work[i] >= 0.
+    // Fenwick tree of alive positions: supports removal and select-by-rank
+    // in O(log N). Built in O(N) from the 0/1 membership of each position.
     let n = size;
-    let mut tree = vec![0i32; n + 1];
-    fn fenwick_add(tree: &mut [i32], n: usize, pos: usize, delta: i32) {
-        let mut idx = pos + 1;
-        while idx <= n {
-            tree[idx] += delta;
-            idx += idx & idx.wrapping_neg();
+    tree.clear();
+    tree.resize(n + 1, 0);
+    for (_, pos) in order.clone() {
+        tree[pos + 1] = 1;
+    }
+    for i in 1..=n {
+        let parent = i + lowest_set_bit(i);
+        if parent <= n {
+            tree[parent] += tree[i];
         }
     }
-    fn fenwick_kth(tree: &[i32], n: usize, k: i32) -> usize {
-        let mut idx = 0usize;
-        let mut acc = 0i32;
-        let mut step = 1usize;
-        while step * 2 <= n {
-            step *= 2;
-        }
-        while step > 0 {
-            let next = idx + step;
-            if next <= n && acc + tree[next] < k {
-                idx = next;
-                acc += tree[next];
-            }
-            step >>= 1;
-        }
-        idx
-    }
-    let mut alive = 0usize;
-    for (i, &v) in y_work.iter().enumerate() {
-        if v >= 0.0 {
-            fenwick_add(&mut tree, n, i, 1);
-            alive += 1;
-        }
-    }
+    let mut alive = tot;
 
     let mut ms_dti1 = vec![0.0; n_thresh];
     let mut ms_dti3 = vec![0.0; n_thresh];
     let mut ms_dti4 = vec![0.0; n_thresh];
 
-    let mut event_idx = 0usize;
+    let mut pending = order.peekable();
     for j in 0..n_thresh {
-        while event_idx < events.len() && events[event_idx].0 <= j {
-            let pos = events[event_idx].1;
-            fenwick_add(&mut tree, n, pos, -1);
-            alive -= 1;
-            event_idx += 1;
+        // A position survives threshold `j` while `value >= j * inc`.
+        let thresh = j as f64 * inc;
+        while let Some(&(yw, pos)) = pending.peek() {
+            if thresh > yw {
+                fenwick_add(tree, n, pos, -1);
+                alive -= 1;
+                pending.next();
+            } else {
+                break;
+            }
         }
         let high_size = alive;
 
         ms_dti1[j] = if high_size >= 2 {
-            let first_pos = fenwick_kth(&tree, n, 1) + 1;
-            let last_pos = fenwick_kth(&tree, n, high_size as i32) + 1;
+            let first_pos = fenwick_kth(tree, n, 1) + 1;
+            let last_pos = fenwick_kth(tree, n, high_size as i32) + 1;
             (last_pos as f64 - first_pos as f64) / (high_size - 1) as f64
         } else if high_size == 1 {
             f64::NAN
@@ -383,10 +475,10 @@ pub fn dn_outlier_include(x: &[f64], sign: i32) -> f64 {
 
         ms_dti4[j] = if high_size > 0 {
             let med = if high_size % 2 == 1 {
-                (fenwick_kth(&tree, n, high_size as i32 / 2 + 1) + 1) as f64
+                (fenwick_kth(tree, n, high_size as i32 / 2 + 1) + 1) as f64
             } else {
-                let p1 = fenwick_kth(&tree, n, high_size as i32 / 2) + 1;
-                let p2 = fenwick_kth(&tree, n, high_size as i32 / 2 + 1) + 1;
+                let p1 = fenwick_kth(tree, n, high_size as i32 / 2) + 1;
+                let p2 = fenwick_kth(tree, n, high_size as i32 / 2 + 1) + 1;
                 (p1 + p2) as f64 / 2.0
             };
             med / half_size - 1.0
@@ -396,19 +488,47 @@ pub fn dn_outlier_include(x: &[f64], sign: i32) -> f64 {
     }
 
     let trim_thr = 2.0;
-    let mut mj = 0usize;
-    let mut fbi = n_thresh - 1;
-    for i in 0..n_thresh {
-        if ms_dti3[i] > trim_thr {
-            mj = i;
-        }
-        if ms_dti1[n_thresh - 1 - i].is_nan() {
-            fbi = n_thresh - 1 - i;
-        }
-    }
+    let mj = ms_dti3.iter().rposition(|&v| v > trim_thr).unwrap_or(0);
+    let fbi = ms_dti1
+        .iter()
+        .position(|v| v.is_nan())
+        .unwrap_or(n_thresh - 1);
 
     let trim_limit = mj.min(fbi);
     median_f64(&ms_dti4[..=trim_limit])
+}
+
+/// The lowest set bit of a non-zero `i`, which is the span of the Fenwick
+/// node at index `i`.
+fn lowest_set_bit(i: usize) -> usize {
+    1 << i.trailing_zeros()
+}
+
+fn fenwick_add(tree: &mut [i32], n: usize, pos: usize, delta: i32) {
+    let mut idx = pos + 1;
+    while idx <= n {
+        tree[idx] += delta;
+        idx += lowest_set_bit(idx);
+    }
+}
+
+/// Zero-based position of the `k`-th alive entry (`k` counts from 1).
+fn fenwick_kth(tree: &[i32], n: usize, k: i32) -> usize {
+    let mut idx = 0usize;
+    let mut acc = 0i32;
+    let mut step = 1usize;
+    while step * 2 <= n {
+        step *= 2;
+    }
+    while step > 0 {
+        let next = idx + step;
+        if next <= n && acc + tree[next] < k {
+            idx = next;
+            acc += tree[next];
+        }
+        step >>= 1;
+    }
+    idx
 }
 
 /// IN_AutoMutualInfoStats_40_gaussian_fmmi: first local minimum of the
@@ -419,18 +539,22 @@ pub fn dn_outlier_include(x: &[f64], sign: i32) -> f64 {
 /// Optimized with prefix sums: each lag's mean and variance are O(1) given
 /// `psum` and `psumsq`, so only the cross-product sum still costs O(n-lag).
 pub fn in_automutualinfostats_40_gaussian_fmmi(x: &[f64]) -> f64 {
+    let (psum, psumsq) = ami_prefix_sums(x);
+    ami_fmmi_direct(x, &psum, &psumsq)
+}
+
+/// The direct route, given the prefix sums of `x` and `x^2`.
+fn ami_fmmi_direct(x: &[f64], psum: &[f64], psumsq: &[f64]) -> f64 {
     let size = x.len();
     let tau = match ami_max_lag(size) {
         Ok(tau) => tau,
         Err(early) => return early,
     };
-    let (psum, psumsq) = ami_prefix_sums(x);
-    let ami = gaussian_ami_series(size, tau, &psum, &psumsq, |lag| {
-        let mut s_xy = 0.0;
-        for i in 0..(size - lag) {
-            s_xy += x[i] * x[i + lag];
-        }
-        s_xy
+    let ami = gaussian_ami_series(size, tau, psum, psumsq, |lag| {
+        x[..size - lag]
+            .iter()
+            .zip(&x[lag..])
+            .fold(0.0, |s_xy, (a, b)| s_xy + a * b)
     });
     for i in 1..tau - 1 {
         if ami[i] < ami[i - 1] && ami[i] < ami[i + 1] {
@@ -454,16 +578,24 @@ pub fn in_automutualinfostats_40_gaussian_fmmi(x: &[f64]) -> f64 {
 /// computation when a comparison is inside the bound, when `x` isn't centred
 /// (`|mean| > 1e-6 * std`), or when `acf` isn't usable.
 pub fn in_automutualinfostats_40_gaussian_fmmi_with_acf(x: &[f64], acf: &[f64]) -> f64 {
-    match ami_fmmi_from_acf(x, acf) {
+    let (psum, psumsq) = ami_prefix_sums(x);
+    ami_fmmi_shared(x, acf, &psum, &psumsq)
+}
+
+/// [`in_automutualinfostats_40_gaussian_fmmi_with_acf`] for a caller that
+/// already holds the prefix sums of `x` and `x^2` (each of length
+/// `x.len() + 1`, starting at zero).
+pub(crate) fn ami_fmmi_shared(x: &[f64], acf: &[f64], psum: &[f64], psumsq: &[f64]) -> f64 {
+    match ami_fmmi_from_acf(x, acf, psum, psumsq) {
         Some(v) => v,
-        None => in_automutualinfostats_40_gaussian_fmmi(x),
+        None => ami_fmmi_direct(x, psum, psumsq),
     }
 }
 
 /// The fast path of [`in_automutualinfostats_40_gaussian_fmmi_with_acf`].
 /// `None` means the answer can't be trusted and the caller must use the
 /// direct computation.
-fn ami_fmmi_from_acf(x: &[f64], acf: &[f64]) -> Option<f64> {
+fn ami_fmmi_from_acf(x: &[f64], acf: &[f64], psum: &[f64], psumsq: &[f64]) -> Option<f64> {
     let size = x.len();
     let tau = match ami_max_lag(size) {
         Ok(tau) => tau,
@@ -474,7 +606,6 @@ fn ami_fmmi_from_acf(x: &[f64], acf: &[f64]) -> Option<f64> {
     if acf.len() != size || acf[0] != 1.0 {
         return None;
     }
-    let (psum, psumsq) = ami_prefix_sums(x);
     let n = size as f64;
     let mean = psum[size] / n;
     // acf[lag] = C(lag) / C(0), with C(lag) the sum of centred lagged
@@ -489,7 +620,7 @@ fn ami_fmmi_from_acf(x: &[f64], acf: &[f64]) -> Option<f64> {
     if mean * mean * n > AMI_CENTRED_TOL * AMI_CENTRED_TOL * c0 {
         return None;
     }
-    let ami = gaussian_ami_series(size, tau, &psum, &psumsq, |lag| {
+    let ami = gaussian_ami_series(size, tau, psum, psumsq, |lag| {
         let nl = (size - lag) as f64;
         let head = psum[size - lag];
         let tail = psum[size] - psum[lag];
@@ -514,14 +645,27 @@ fn ami_max_lag(size: usize) -> Result<usize, f64> {
 
 /// Prefix sums of `x` and `x^2`, each of length `x.len() + 1`.
 fn ami_prefix_sums(x: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    let size = x.len();
-    let mut psum = vec![0.0f64; size + 1];
-    let mut psumsq = vec![0.0f64; size + 1];
-    for i in 0..size {
-        psum[i + 1] = psum[i] + x[i];
-        psumsq[i + 1] = psumsq[i] + x[i] * x[i];
-    }
+    let (mut psum, mut psumsq) = (Vec::new(), Vec::new());
+    prefix_sums_into(x, &mut psum, &mut psumsq);
     (psum, psumsq)
+}
+
+/// Writes the prefix sums of `x` and `x^2` into the two buffers. Each ends up
+/// with `x.len() + 1` entries and starts at zero.
+pub(crate) fn prefix_sums_into(x: &[f64], psum: &mut Vec<f64>, psumsq: &mut Vec<f64>) {
+    psum.clear();
+    psumsq.clear();
+    psum.reserve(x.len() + 1);
+    psumsq.reserve(x.len() + 1);
+    let (mut s, mut s2) = (0.0f64, 0.0f64);
+    psum.push(s);
+    psumsq.push(s2);
+    for &v in x {
+        s += v;
+        s2 += v * v;
+        psum.push(s);
+        psumsq.push(s2);
+    }
 }
 
 /// Gaussian AMI at lags `1..=tau`. `lagged_product(lag)` supplies
@@ -596,45 +740,40 @@ fn ami_first_min_checked(ami: &[f64]) -> Option<usize> {
 /// SB_MotifThree_quantile_hh: sum of row-wise entropies of the length-2 motif
 /// distribution under 3-quantile coarse-graining.
 pub fn sb_motifthree_quantile_hh(x: &[f64]) -> f64 {
+    if x.len() < 3 {
+        return f64::NAN;
+    }
+    let mut sorted = x.to_vec();
+    sorted.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+    let th = coarsegrain_thresholds(sorted.len(), |i| sorted[i], 3);
+    motif_three_from_thresholds(x, &th)
+}
+
+/// [`sb_motifthree_quantile_hh`] given the four tercile thresholds of `x`
+/// from [`coarsegrain_thresholds`]. Counts label-to-label transitions in one
+/// pass without materialising the labels.
+pub(crate) fn motif_three_from_thresholds(x: &[f64], th: &[f64]) -> f64 {
     let size = x.len();
     if size < 3 {
         return f64::NAN;
     }
-    let yt = sb_coarsegrain_quantile(x, 3);
-
-    let mut r1: Vec<Vec<usize>> = vec![Vec::new(); 3];
-    for j in 0..size {
-        let label = yt[j];
-        if (1..=3).contains(&label) {
-            r1[(label - 1) as usize].push(j);
+    let mut counts = [[0usize; 3]; 3];
+    let mut labels = x.iter().map(|&v| coarse_label(v, th));
+    let mut from = labels.next().unwrap_or(0);
+    for to in labels {
+        if from != 0 && to != 0 {
+            counts[from - 1][to - 1] += 1;
         }
-    }
-    for r in r1.iter_mut() {
-        if let Some(&last) = r.last() {
-            if last == size - 1 {
-                r.pop();
-            }
-        }
+        from = to;
     }
 
     let denom = (size - 1) as f64;
-    let mut hh = 0.0;
-    for i in 0..3 {
-        let mut counts = [0usize; 3];
-        for &k in &r1[i] {
-            let next = yt[k + 1];
-            if (1..=3).contains(&next) {
-                counts[(next - 1) as usize] += 1;
-            }
-        }
-        for &c in counts.iter() {
-            let p = c as f64 / denom;
-            if p > 0.0 {
-                hh += -p * p.ln();
-            }
-        }
-    }
-    hh
+    counts
+        .iter()
+        .flatten()
+        .map(|&c| c as f64 / denom)
+        .filter(|&p| p > 0.0)
+        .fold(0.0, |hh, p| hh + -p * p.ln())
 }
 
 /// SB_TransitionMatrix_3ac_sumdiagcov: subsample at tau = first ACF zero,
@@ -660,33 +799,32 @@ pub fn sb_transition_matrix_3ac_sumdiagcov(x: &[f64], tau: usize) -> f64 {
     if n_down < 2 {
         return f64::NAN;
     }
-    let y_down: Vec<f64> = (0..n_down).map(|i| x[i * tau]).collect();
-    let y_cg = sb_coarsegrain_quantile(&y_down, 3);
+    let y_down: Vec<f64> = x.iter().step_by(tau).copied().collect();
+    debug_assert_eq!(y_down.len(), n_down);
+    let mut sorted = y_down.clone();
+    sorted.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+    let th = coarsegrain_thresholds(sorted.len(), |i| sorted[i], 3);
 
     let mut t = [[0.0f64; 3]; 3];
-    for j in 0..(n_down - 1) {
-        let from = y_cg[j];
-        let to = y_cg[j + 1];
-        if (1..=3).contains(&from) && (1..=3).contains(&to) {
-            t[(from - 1) as usize][(to - 1) as usize] += 1.0;
+    for w in y_down.windows(2) {
+        let (from, to) = (coarse_label(w[0], &th), coarse_label(w[1], &th));
+        if from != 0 && to != 0 {
+            t[from - 1][to - 1] += 1.0;
         }
     }
     let denom = (n_down - 1) as f64;
-    for i in 0..3 {
-        for j in 0..3 {
-            t[i][j] /= denom;
-        }
+    for cell in t.iter_mut().flatten() {
+        *cell /= denom;
     }
 
     // Sum of variances of each column (ddof=1, length-3 columns).
-    let mut sum_diag = 0.0;
-    for col in 0..3 {
-        let column: [f64; 3] = [t[0][col], t[1][col], t[2][col]];
-        let mean: f64 = column.iter().sum::<f64>() / 3.0;
-        let var: f64 = column.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / 2.0;
-        sum_diag += var;
-    }
-    sum_diag
+    (0..3)
+        .map(|col| {
+            let column: [f64; 3] = [t[0][col], t[1][col], t[2][col]];
+            let mean: f64 = column.iter().sum::<f64>() / 3.0;
+            column.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / 2.0
+        })
+        .fold(0.0, |sum_diag, var| sum_diag + var)
 }
 
 /// Detrend `x` with a cubic spline (one interior knot) and return the residuals.
@@ -695,12 +833,23 @@ pub fn sb_transition_matrix_3ac_sumdiagcov(x: &[f64], tau: usize) -> f64 {
 /// the shared autocorr_fft during sequential setup, shrinking PD's
 /// parallel-section critical path to just the autocov FFT + peak detection.
 pub fn pd_compute_residuals(x: &[f64]) -> Option<Vec<f64>> {
+    let mut residuals = Vec::new();
+    spline_residuals_into(x, &mut residuals).then_some(residuals)
+}
+
+/// Buffered twin of [`pd_compute_residuals`]. Returns `false`, leaving `out`
+/// unspecified, where that function returns `None`.
+pub(crate) fn spline_residuals_into(x: &[f64], out: &mut Vec<f64>) -> bool {
     let n = x.len();
     if n < 5 || x.iter().any(|v| v.is_nan()) {
-        return None;
+        return false;
     }
-    let spline = splinefit_3knot_cubic(x)?;
-    Some(x.iter().zip(spline.iter()).map(|(a, b)| a - b).collect())
+    let Some(spline) = SplineFit::new(x) else {
+        return false;
+    };
+    out.clear();
+    out.extend(x.iter().enumerate().map(|(k, &v)| v - spline.at(k)));
+    true
 }
 
 /// PD_PeriodicityWang_th0_01: given precomputed spline residuals (`y_sub`),
@@ -712,7 +861,14 @@ pub fn pd_periodicity_wang_th0_01(y_sub: Option<&[f64]>) -> f64 {
         Some(y) => y,
         None => return 0.0,
     };
-    let size = y_sub.len();
+    // FFT-based autocovariance: O(N log N) instead of O(N²/3) naive.
+    let acov_raw = autocov_unnormalized_fft(y_sub);
+    periodicity_wang_from_autocov(y_sub.len(), |tau| acov_raw.get(tau).copied().unwrap_or(0.0))
+}
+
+/// The peak search behind [`pd_periodicity_wang_th0_01`]. `acov(tau)` is the
+/// unnormalised autocovariance of the `size` spline residuals at lag `tau`.
+pub(crate) fn periodicity_wang_from_autocov(size: usize, acov: impl Fn(usize) -> f64) -> f64 {
     if size < 5 {
         return 0.0;
     }
@@ -722,47 +878,31 @@ pub fn pd_periodicity_wang_th0_01(y_sub: Option<&[f64]>) -> f64 {
     if acmax < 3 {
         return 0.0;
     }
-    // FFT-based autocovariance: O(N log N) instead of O(N²/3) naive.
-    let acov_raw = autocov_unnormalized_fft(y_sub);
     let acf: Vec<f64> = (1..=acmax)
-        .map(|tau| {
-            if tau < acov_raw.len() {
-                acov_raw[tau] / (size - tau) as f64
-            } else {
-                0.0
-            }
-        })
+        .map(|tau| acov(tau) / (size - tau) as f64)
         .collect();
 
-    // Detect troughs and peaks (strict interior, slope sign change).
-    let mut troughs: Vec<usize> = Vec::new();
-    let mut peaks: Vec<usize> = Vec::new();
-    for i in 1..acmax - 1 {
-        let slope_in = acf[i] - acf[i - 1];
-        let slope_out = acf[i + 1] - acf[i];
+    // Walk the interior points in order. A peak qualifies if a trough came
+    // before it, it stands at least `th` above the latest such trough, and
+    // it is not negative.
+    let mut last_trough: Option<f64> = None;
+    for (i, w) in acf.windows(3).enumerate() {
+        let slope_in = w[1] - w[0];
+        let slope_out = w[2] - w[1];
         if slope_in < 0.0 && slope_out > 0.0 {
-            troughs.push(i);
+            last_trough = Some(w[1]);
         } else if slope_in > 0.0 && slope_out < 0.0 {
-            peaks.push(i);
+            let (Some(the_trough), the_peak) = (last_trough, w[1]) else {
+                continue;
+            };
+            if the_peak - the_trough < th {
+                continue;
+            }
+            if the_peak < 0.0 {
+                continue;
+            }
+            return (i + 1) as f64;
         }
-    }
-
-    for &i_peak in &peaks {
-        let the_peak = acf[i_peak];
-        // Find latest trough strictly before this peak.
-        let trough_before = troughs.iter().copied().take_while(|&t| t < i_peak).last();
-        let i_trough = match trough_before {
-            Some(t) => t,
-            None => continue,
-        };
-        let the_trough = acf[i_trough];
-        if the_peak - the_trough < th {
-            continue;
-        }
-        if the_peak < 0.0 {
-            continue;
-        }
-        return i_peak as f64;
     }
     0.0
 }
@@ -828,52 +968,55 @@ fn fft_squared_magnitude_inverse(x: &[f64], offset: f64) -> Option<Vec<f64>> {
 /// Least-squares cubic spline with one interior knot at `floor(n/2) - 1`,
 /// using the truncated-power basis `[1, t, t^2, t^3, max(0, t-knot)^3]`. Spans
 /// the same 5-dimensional cubic spline space as catch22's B-spline construction
-/// (same fitted curve under any non-degenerate basis). Returns the fit
-/// evaluated at integer positions 0..n-1.
-fn splinefit_3knot_cubic(y: &[f64]) -> Option<Vec<f64>> {
-    let n = y.len();
-    if n < 5 {
-        return None;
-    }
-    let knot_int = (n / 2) as f64 - 1.0;
-    let scale = (n - 1) as f64;
-    let knot = knot_int / scale;
+/// (same fitted curve under any non-degenerate basis).
+struct SplineFit {
+    coefs: [f64; 5],
+    knot: f64,
+    scale: f64,
+}
 
-    // Fuse row construction with ATA/ATb accumulation — avoids the n*5 design
-    // matrix allocation (4 MB for n=100k) and improves cache locality.
-    let mut ata = [[0.0f64; 5]; 5];
-    let mut atb = [0.0f64; 5];
-    for k in 0..n {
-        let t = k as f64 / scale;
-        let t2 = t * t;
-        let t3 = t2 * t;
-        let truncated = if t > knot { (t - knot).powi(3) } else { 0.0 };
-        let row = [1.0, t, t2, t3, truncated];
-        let yk = y[k];
-        for i in 0..5 {
-            atb[i] += row[i] * yk;
-            for j in 0..5 {
-                ata[i][j] += row[i] * row[j];
+impl SplineFit {
+    fn new(y: &[f64]) -> Option<Self> {
+        let n = y.len();
+        if n < 5 {
+            return None;
+        }
+        let knot_int = (n / 2) as f64 - 1.0;
+        let scale = (n - 1) as f64;
+        let knot = knot_int / scale;
+
+        // Fuse row construction with ATA/ATb accumulation — avoids the n*5 design
+        // matrix allocation (4 MB for n=100k) and improves cache locality.
+        let mut ata = [[0.0f64; 5]; 5];
+        let mut atb = [0.0f64; 5];
+        for (k, &yk) in y.iter().enumerate() {
+            let row = Self::basis(k, knot, scale);
+            for (i, &ri) in row.iter().enumerate() {
+                atb[i] += ri * yk;
+                for (cell, &rj) in ata[i].iter_mut().zip(&row) {
+                    *cell += ri * rj;
+                }
             }
         }
+
+        let coefs = gauss_solve_5(ata, atb)?;
+        Some(Self { coefs, knot, scale })
     }
 
-    let coefs = gauss_solve_5(ata, atb)?;
-
-    // Evaluate fit by recomputing each row's basis (cheap, no storage).
-    let mut fit = vec![0.0; n];
-    for k in 0..n {
+    fn basis(k: usize, knot: f64, scale: f64) -> [f64; 5] {
         let t = k as f64 / scale;
         let t2 = t * t;
         let t3 = t2 * t;
         let truncated = if t > knot { (t - knot).powi(3) } else { 0.0 };
-        fit[k] = coefs[0]
-            + coefs[1] * t
-            + coefs[2] * t2
-            + coefs[3] * t3
-            + coefs[4] * truncated;
+        [1.0, t, t2, t3, truncated]
     }
-    Some(fit)
+
+    /// The fitted curve at integer position `k`.
+    fn at(&self, k: usize) -> f64 {
+        let [_, t, t2, t3, truncated] = Self::basis(k, self.knot, self.scale);
+        let c = &self.coefs;
+        c[0] + c[1] * t + c[2] * t2 + c[3] * t3 + c[4] * truncated
+    }
 }
 
 fn gauss_solve_5(mut a: [[f64; 5]; 5], mut b: [f64; 5]) -> Option<[f64; 5]> {
@@ -882,9 +1025,9 @@ fn gauss_solve_5(mut a: [[f64; 5]; 5], mut b: [f64; 5]) -> Option<[f64; 5]> {
     for i in 0..N {
         let mut pivot = i;
         let mut best = a[i][i].abs();
-        for r in (i + 1)..N {
-            if a[r][i].abs() > best {
-                best = a[r][i].abs();
+        for (r, row) in a.iter().enumerate().skip(i + 1) {
+            if row[i].abs() > best {
+                best = row[i].abs();
                 pivot = r;
             }
         }
@@ -915,7 +1058,7 @@ fn gauss_solve_5(mut a: [[f64; 5]; 5], mut b: [f64; 5]) -> Option<[f64; 5]> {
 }
 
 #[derive(Copy, Clone)]
-enum FluctMode {
+pub(crate) enum FluctMode {
     Dfa,
     RsRange,
 }
@@ -937,6 +1080,23 @@ fn sc_fluctanal_logi_prop(x: &[f64], lag: usize, mode: FluctMode) -> f64 {
     if size < 4 || x.iter().any(|v| v.is_nan()) {
         return f64::NAN;
     }
+    let tau = match fluct_taus(size) {
+        Ok(tau) => tau,
+        Err(early) => return early,
+    };
+    let mut y_cs = Vec::new();
+    if !strided_cumsum_into(x, lag, &mut y_cs) {
+        return 0.0;
+    }
+    // Each tau is independent; parallelise so idle workers from the outer
+    // catch22 par_iter can be picked up here for the heaviest feature.
+    fluct_from_cumsum(&tau, &y_cs, mode, true)
+}
+
+/// Window lengths for the fluctuation features: up to 50 log-spaced values
+/// from 5 to `size / 2`, duplicates removed. `Err` carries the value to
+/// return when the series is too short to give at least 12 of them.
+pub(crate) fn fluct_taus(size: usize) -> Result<Vec<usize>, f64> {
     // Use C integer division (size / 2) — not real division — to match the
     // canonical kernel exactly. With real division, the upper end of the
     // tau schedule rounds *up* one unit (e.g. n=5001 → tau[49] = 2501),
@@ -945,7 +1105,7 @@ fn sc_fluctanal_logi_prop(x: &[f64], lag: usize, mode: FluctMode) -> f64 {
     let half_log = ((size / 2) as f64).ln();
     let low_log = 5.0_f64.ln();
     if !half_log.is_finite() || half_log <= low_log {
-        return 0.0;
+        return Err(0.0);
     }
     let n_tau_steps = 50usize;
     let tau_step = (half_log - low_log) / (n_tau_steps - 1) as f64;
@@ -953,124 +1113,135 @@ fn sc_fluctanal_logi_prop(x: &[f64], lag: usize, mode: FluctMode) -> f64 {
         .map(|i| (low_log + i as f64 * tau_step).exp().round() as usize)
         .collect();
     tau.dedup();
-    let n_tau = tau.len();
-    if n_tau < 12 {
-        return 0.0;
+    if tau.len() < 12 {
+        return Err(0.0);
     }
+    Ok(tau)
+}
 
-    let size_cs = size / lag;
+/// Cumulative sum of every `lag`-th sample of `x`, written into `y_cs`.
+/// Returns `false` if fewer than two samples remain.
+pub(crate) fn strided_cumsum_into(x: &[f64], lag: usize, y_cs: &mut Vec<f64>) -> bool {
+    let size_cs = x.len() / lag;
     if size_cs < 2 {
+        return false;
+    }
+    y_cs.clear();
+    y_cs.extend(
+        x.iter()
+            .step_by(lag)
+            .take(size_cs)
+            .scan(None, |acc: &mut Option<f64>, &v| {
+                let next = match *acc {
+                    None => v,
+                    Some(prev) => prev + v,
+                };
+                *acc = Some(next);
+                Some(next)
+            }),
+    );
+    true
+}
+
+/// Fluctuation at window length `t`: split `y_cs` into whole windows, remove
+/// a straight-line fit from each, and pool what is left.
+fn fluct_at(y_cs: &[f64], t: usize, mode: FluctMode) -> f64 {
+    let n_buffer = y_cs.len() / t;
+    if n_buffer == 0 {
         return 0.0;
     }
-    let mut y_cs = vec![0.0; size_cs];
-    y_cs[0] = x[0];
-    for i in 0..(size_cs - 1) {
-        y_cs[i + 1] = y_cs[i] + x[(i + 1) * lag];
+    let tf = t as f64;
+    let sum_x = tf * (tf + 1.0) / 2.0;
+    let sum_x2 = tf * (tf + 1.0) * (2.0 * tf + 1.0) / 6.0;
+    let denom = tf * sum_x2 - sum_x * sum_x;
+    let denom_ok = denom != 0.0;
+
+    let mut acc = 0.0;
+    for chunk in y_cs.chunks_exact(t) {
+        let (sum_xy, sum_y) = chunk
+            .iter()
+            .enumerate()
+            .fold((0.0, 0.0), |(sum_xy, sum_y), (k, &kv)| {
+                (sum_xy + (k + 1) as f64 * kv, sum_y + kv)
+            });
+        let (m, b) = if denom_ok {
+            let m = (tf * sum_xy - sum_x * sum_y) / denom;
+            let b = (sum_y * sum_x2 - sum_x * sum_xy) / denom;
+            (m, b)
+        } else {
+            (0.0, 0.0)
+        };
+        let residuals = chunk
+            .iter()
+            .enumerate()
+            .map(|(k, &kv)| kv - (m * (k + 1) as f64 + b));
+
+        match mode {
+            FluctMode::Dfa => {
+                acc += residuals.fold(0.0, |s, r| s + r * r);
+            }
+            FluctMode::RsRange => {
+                let (mn, mx) = residuals.fold((f64::INFINITY, f64::NEG_INFINITY), |(mn, mx), r| {
+                    (if r < mn { r } else { mn }, if r > mx { r } else { mx })
+                });
+                let range = mx - mn;
+                acc += range * range;
+            }
+        }
     }
+    match mode {
+        FluctMode::Dfa => (acc / (n_buffer as f64 * tf)).sqrt(),
+        FluctMode::RsRange => (acc / n_buffer as f64).sqrt(),
+    }
+}
 
-    // Each tau is independent; parallelise so idle workers from the outer
-    // catch22 par_iter can be picked up here for the heaviest feature.
-    let f_arr: Vec<f64> = tau
-        .par_iter()
-        .map(|&t| {
-            let n_buffer = size_cs / t;
-            if n_buffer == 0 {
-                return 0.0;
-            }
-            let tf = t as f64;
-            let sum_x = tf * (tf + 1.0) / 2.0;
-            let sum_x2 = tf * (tf + 1.0) * (2.0 * tf + 1.0) / 6.0;
-            let denom = tf * sum_x2 - sum_x * sum_x;
-            let denom_ok = denom != 0.0;
-
-            let mut acc = 0.0;
-            for j in 0..n_buffer {
-                let chunk = &y_cs[j * t..j * t + t];
-                let mut sum_xy = 0.0;
-                let mut sum_y = 0.0;
-                for k in 0..t {
-                    let kv = chunk[k];
-                    sum_xy += (k + 1) as f64 * kv;
-                    sum_y += kv;
-                }
-                let (m, b) = if denom_ok {
-                    let m = (tf * sum_xy - sum_x * sum_y) / denom;
-                    let b = (sum_y * sum_x2 - sum_x * sum_xy) / denom;
-                    (m, b)
-                } else {
-                    (0.0, 0.0)
-                };
-
-                match mode {
-                    FluctMode::Dfa => {
-                        let mut s = 0.0;
-                        for k in 0..t {
-                            let r = chunk[k] - (m * (k + 1) as f64 + b);
-                            s += r * r;
-                        }
-                        acc += s;
-                    }
-                    FluctMode::RsRange => {
-                        let mut mn = f64::INFINITY;
-                        let mut mx = f64::NEG_INFINITY;
-                        for k in 0..t {
-                            let r = chunk[k] - (m * (k + 1) as f64 + b);
-                            if r < mn {
-                                mn = r;
-                            }
-                            if r > mx {
-                                mx = r;
-                            }
-                        }
-                        let range = mx - mn;
-                        acc += range * range;
-                    }
-                }
-            }
-            match mode {
-                FluctMode::Dfa => (acc / (n_buffer as f64 * tf)).sqrt(),
-                FluctMode::RsRange => (acc / n_buffer as f64).sqrt(),
-            }
-        })
-        .collect();
+/// The scaling-regime search shared by both fluctuation features, given the
+/// window lengths from [`fluct_taus`] and the cumulative sum to analyse.
+/// `parallel` spreads the window lengths across rayon workers.
+pub(crate) fn fluct_from_cumsum(
+    tau: &[usize],
+    y_cs: &[f64],
+    mode: FluctMode,
+    parallel: bool,
+) -> f64 {
+    let f_arr: Vec<f64> = if parallel {
+        tau.par_iter().map(|&t| fluct_at(y_cs, t, mode)).collect()
+    } else {
+        tau.iter().map(|&t| fluct_at(y_cs, t, mode)).collect()
+    };
 
     let log_tt: Vec<f64> = tau.iter().map(|&t| (t as f64).ln()).collect();
     let log_ff: Vec<f64> = f_arr.iter().map(|&v| v.ln()).collect();
-    let ntt = n_tau;
+    let ntt = tau.len();
     let min_points = 6usize;
     if ntt < 2 * min_points {
         return 0.0;
     }
-    let nsserr = ntt - 2 * min_points + 1;
-    let mut sserr = vec![0.0f64; nsserr];
 
-    for i in min_points..=ntt - min_points {
-        let (m1, b1) = linreg(&log_tt[..i], &log_ff[..i]);
-        let (m2, b2) = linreg(&log_tt[i - 1..], &log_ff[i - 1..]);
-        let mut sum_sq1 = 0.0;
-        for j in 0..i {
-            let r = log_tt[j] * m1 + b1 - log_ff[j];
-            sum_sq1 += r * r;
-        }
-        let mut sum_sq2 = 0.0;
-        for j in 0..(ntt - i + 1) {
-            let r = log_tt[j + i - 1] * m2 + b2 - log_ff[j + i - 1];
-            sum_sq2 += r * r;
-        }
-        sserr[i - min_points] = sum_sq1.sqrt() + sum_sq2.sqrt();
-    }
+    let fit_error = |xs: &[f64], ys: &[f64]| -> f64 {
+        let (m, b) = linreg(xs, ys);
+        xs.iter()
+            .zip(ys)
+            .fold(0.0, |sum_sq, (x, y)| {
+                let r = x * m + b - y;
+                sum_sq + r * r
+            })
+            .sqrt()
+    };
+    let sserr: Vec<f64> = (min_points..=ntt - min_points)
+        .map(|i| {
+            fit_error(&log_tt[..i], &log_ff[..i]) + fit_error(&log_tt[i - 1..], &log_ff[i - 1..])
+        })
+        .collect();
 
     let min_val = sserr
         .iter()
         .copied()
         .fold(f64::INFINITY, |a, b| if a < b { a } else { b });
-    let mut first_min_ind = 0usize;
-    for (i, &v) in sserr.iter().enumerate() {
-        if v == min_val {
-            first_min_ind = i + min_points - 1;
-            break;
-        }
-    }
+    let first_min_ind = sserr
+        .iter()
+        .position(|&v| v == min_val)
+        .map_or(0, |i| i + min_points - 1);
     (first_min_ind + 1) as f64 / ntt as f64
 }
 
@@ -1080,11 +1251,11 @@ fn linreg(x: &[f64], y: &[f64]) -> (f64, f64) {
     let mut sumx2 = 0.0;
     let mut sumxy = 0.0;
     let mut sumy = 0.0;
-    for i in 0..x.len() {
-        sumx += x[i];
-        sumx2 += x[i] * x[i];
-        sumxy += x[i] * y[i];
-        sumy += y[i];
+    for (&xi, &yi) in x.iter().zip(y) {
+        sumx += xi;
+        sumx2 += xi * xi;
+        sumxy += xi * yi;
+        sumy += yi;
     }
     let denom = n * sumx2 - sumx * sumx;
     if denom == 0.0 {
@@ -1102,18 +1273,22 @@ pub fn sp_summaries_welch_rect_area_5_1(x: &[f64]) -> f64 {
     if size < 4 || x.iter().any(|v| v.is_nan()) {
         return f64::NAN;
     }
-    let (sw, _w) = match welch_rect_angular(x) {
-        Some(v) => v,
-        None => return f64::NAN,
-    };
+    match welch_rect_angular(x) {
+        Some(sw) => welch_area_from(&sw, size),
+        None => f64::NAN,
+    }
+}
+
+/// [`sp_summaries_welch_rect_area_5_1`] given the spectrum of a series of
+/// length `size`.
+pub(crate) fn welch_area_from(sw: &[f64], size: usize) -> f64 {
     if sw.iter().any(|v| v.is_infinite()) {
         return 0.0;
     }
     let nfft = size.next_power_of_two();
     let dw = 2.0 * std::f64::consts::PI / nfft as f64;
     let limit = sw.len() / 5;
-    let area: f64 = sw[..limit].iter().sum::<f64>() * dw;
-    area
+    sw[..limit].iter().sum::<f64>() * dw
 }
 
 /// SP_Summaries_welch_rect_centroid: angular frequency at which the cumulative
@@ -1123,31 +1298,41 @@ pub fn sp_summaries_welch_rect_centroid(x: &[f64]) -> f64 {
     if size < 4 || x.iter().any(|v| v.is_nan()) {
         return f64::NAN;
     }
-    let (sw, w) = match welch_rect_angular(x) {
-        Some(v) => v,
-        None => return f64::NAN,
-    };
+    match welch_rect_angular(x) {
+        Some(sw) => welch_centroid_from(&sw, size),
+        None => f64::NAN,
+    }
+}
+
+/// [`sp_summaries_welch_rect_centroid`] given the spectrum of a series of
+/// length `size`.
+pub(crate) fn welch_centroid_from(sw: &[f64], size: usize) -> f64 {
     if sw.iter().any(|v| v.is_infinite()) {
         return 0.0;
     }
-    let n = sw.len();
-    let mut cs = vec![0.0; n];
-    cs[0] = sw[0];
-    for i in 1..n {
-        cs[i] = cs[i - 1] + sw[i];
-    }
-    let thresh = cs[n - 1] * 0.5;
-    for i in 0..n {
-        if cs[i] > thresh {
-            return w[i];
-        }
-    }
-    0.0
+    let running = |acc: &mut f64, &v: &f64| {
+        *acc += v;
+        Some(*acc)
+    };
+    let total = sw.iter().scan(0.0, running).last().unwrap_or(0.0);
+    let thresh = total * 0.5;
+    let df = 1.0 / welch_nfft(size) as f64;
+    sw.iter()
+        .scan(0.0, running)
+        .position(|cs| cs > thresh)
+        .map_or(0.0, |i| 2.0 * std::f64::consts::PI * (i as f64 * df))
 }
 
 /// CO_Embed2_Dist_tau_d_expfit_meandiff: 2D phase-space embedding distances,
 /// fit exponential, return mean absolute residual to histogram-normalised pdf.
 pub fn co_embed2_dist_tau_d_expfit_meandiff(x: &[f64], first_zero: usize) -> f64 {
+    let mut d = Vec::new();
+    embed2_dist_with(x, first_zero, &mut d)
+}
+
+/// [`co_embed2_dist_tau_d_expfit_meandiff`] with the distance buffer `d`
+/// supplied by the caller.
+pub(crate) fn embed2_dist_with(x: &[f64], first_zero: usize, d: &mut Vec<f64>) -> f64 {
     let size = x.len();
     if size < 4 || x.iter().any(|v| v.is_nan()) {
         return f64::NAN;
@@ -1164,88 +1349,91 @@ pub fn co_embed2_dist_tau_d_expfit_meandiff(x: &[f64], first_zero: usize) -> f64
     if m < 2 {
         return f64::NAN;
     }
-    let mut d = Vec::with_capacity(m);
-    for i in 0..m {
-        let dx = x[i + 1] - x[i];
-        let dy = x[i + tau] - x[i + tau + 1];
-        let v = (dx * dx + dy * dy).sqrt();
-        if v.is_nan() {
-            return f64::NAN;
-        }
-        d.push(v);
+    d.clear();
+    d.extend(x.windows(2).zip(x[tau..].windows(2)).take(m).map(|(a, b)| {
+        let dx = a[1] - a[0];
+        let dy = b[0] - b[1];
+        (dx * dx + dy * dy).sqrt()
+    }));
+    if d.iter().any(|v| v.is_nan()) {
+        return f64::NAN;
     }
+    let d = d.as_slice();
 
     // Exponential rate (mean of d).
-    let l = dn_mean(&d);
+    let l = dn_mean(d);
 
     // Auto-binned histogram (Scott's rule).
-    let n_bins = num_bins_auto(&d);
+    let n_bins = num_bins_auto(d);
     if n_bins == 0 {
         return 0.0;
     }
-    let (counts, edges) = histcounts_uniform(&d, n_bins);
+    let (counts, edges) = histcounts_uniform(d, n_bins);
     let m_f = m as f64;
 
-    let mut sum_abs = 0.0;
-    for i in 0..n_bins {
-        let center = (edges[i] + edges[i + 1]) * 0.5;
-        let mut expf = (-center / l).exp() / l;
-        if expf < 0.0 {
-            expf = 0.0;
-        }
-        let p = counts[i] as f64 / m_f;
-        sum_abs += (p - expf).abs();
-    }
+    let sum_abs = counts
+        .iter()
+        .zip(edges.windows(2))
+        .fold(0.0, |sum_abs, (&count, edge)| {
+            let center = (edge[0] + edge[1]) * 0.5;
+            let mut expf = (-center / l).exp() / l;
+            if expf < 0.0 {
+                expf = 0.0;
+            }
+            let p = count as f64 / m_f;
+            sum_abs + (p - expf).abs()
+        });
     sum_abs / n_bins as f64
 }
 
 // ---------- helpers ----------
 
 /// catch22-style quantile: linear interpolation with edge-clipping at 0.5/n
-/// from each end (returns min/max if quant is in those bands).
-fn catch22_quantile(sorted: &[f64], quant: f64) -> f64 {
-    let size = sorted.len();
+/// from each end (returns min/max if quant is in those bands). `sorted(i)`
+/// is the `i`-th smallest of `size` values.
+fn catch22_quantile(size: usize, sorted: impl Fn(usize) -> f64, quant: f64) -> f64 {
     if size == 0 {
         return f64::NAN;
     }
     let q = 0.5 / size as f64;
     if quant < q {
-        return sorted[0];
+        return sorted(0);
     }
     if quant > 1.0 - q {
-        return sorted[size - 1];
+        return sorted(size - 1);
     }
     let quant_idx = size as f64 * quant - 0.5;
     let idx_left = quant_idx.floor() as usize;
     let idx_right = quant_idx.ceil() as usize;
     if idx_left == idx_right {
-        return sorted[idx_left];
+        return sorted(idx_left);
     }
-    sorted[idx_left]
-        + (quant_idx - idx_left as f64) * (sorted[idx_right] - sorted[idx_left])
+    sorted(idx_left)
+        + (quant_idx - idx_left as f64) * (sorted(idx_right) - sorted(idx_left))
             / (idx_right as f64 - idx_left as f64)
 }
 
-/// catch22 coarse-grain (quantile mode): num_groups equal-frequency bins,
-/// labels in 1..num_groups.
-fn sb_coarsegrain_quantile(x: &[f64], num_groups: usize) -> Vec<i32> {
-    let mut sorted = x.to_vec();
-    sorted.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+/// Edges of catch22's quantile coarse-graining into `num_groups`
+/// equal-frequency bins: `num_groups + 1` thresholds, the lowest pulled down
+/// by one so the minimum lands in the first bin.
+pub(crate) fn coarsegrain_thresholds(
+    size: usize,
+    sorted: impl Fn(usize) -> f64,
+    num_groups: usize,
+) -> Vec<f64> {
     let mut th: Vec<f64> = (0..=num_groups)
-        .map(|i| catch22_quantile(&sorted, i as f64 / num_groups as f64))
+        .map(|i| catch22_quantile(size, &sorted, i as f64 / num_groups as f64))
         .collect();
     th[0] -= 1.0;
+    th
+}
 
-    let mut labels = vec![0i32; x.len()];
-    for (j, &v) in x.iter().enumerate() {
-        for i in 0..num_groups {
-            if v > th[i] && v <= th[i + 1] {
-                labels[j] = (i + 1) as i32;
-                break;
-            }
-        }
-    }
-    labels
+/// Coarse-grained label of `v`: `1..=num_groups`, or `0` if it falls in no
+/// bin.
+fn coarse_label(v: f64, th: &[f64]) -> usize {
+    th.windows(2)
+        .position(|edge| v > edge[0] && v <= edge[1])
+        .map_or(0, |i| i + 1)
 }
 
 fn num_bins_auto(y: &[f64]) -> usize {
@@ -1268,43 +1456,70 @@ fn num_bins_auto(y: &[f64]) -> usize {
     ((max - min) / bin_width).ceil() as usize
 }
 
+/// Transform length the Welch features use for a series of `size` points.
+fn welch_nfft(size: usize) -> usize {
+    size.next_power_of_two().max(2)
+}
+
 /// One-sided angular-frequency Welch PSD (rectangular window, single segment,
-/// zero-padded to next power of two). Returns (Sw, w) where Sw = Pxx / (2π) and
-/// w = 2π * f. Matches catch22's SP_Summaries_welch_rect.
-fn welch_rect_angular(x: &[f64]) -> Option<(Vec<f64>, Vec<f64>)> {
+/// zero-padded to next power of two). Returns `Sw = Pxx / (2π)`; bin `i` sits
+/// at angular frequency `2π * i / nfft`. Matches catch22's
+/// SP_Summaries_welch_rect.
+fn welch_rect_angular(x: &[f64]) -> Option<Vec<f64>> {
     let size = x.len();
     if size < 2 {
         return None;
     }
-    let nfft = size.next_power_of_two().max(2);
+    let nfft = welch_nfft(size);
     let mean = dn_mean(x);
 
-    let mut buf: Vec<f64> = vec![0.0; nfft];
-    for i in 0..size {
-        buf[i] = x[i] - mean;
-    }
-    let nout = nfft / 2 + 1;
-    let kmu = size as f64; // single rect window: k * |window|^2 = 1 * size
-    let pxx = FFT_PLANNER.with(|cell| -> Option<Vec<f64>> {
+    let mut buf: Vec<f64> = x.iter().map(|v| v - mean).collect();
+    buf.resize(nfft, 0.0);
+    FFT_PLANNER.with(|cell| -> Option<Vec<f64>> {
         let mut planner = cell.borrow_mut();
         let r2c = planner.plan_fft_forward(nfft);
         let mut spectrum = r2c.make_output_vec();
         r2c.process(&mut buf, &mut spectrum).ok()?;
-        let mut pxx = vec![0.0; nout];
-        for i in 0..nout {
-            pxx[i] = spectrum[i].norm_sqr() / kmu;
-            if i > 0 && i < nout - 1 {
-                pxx[i] *= 2.0;
-            }
-        }
-        Some(pxx)
-    })?;
+        let mut sw = Vec::new();
+        welch_sw_from_spectrum(&spectrum, size, &mut sw);
+        Some(sw)
+    })
+}
 
-    let pi = std::f64::consts::PI;
-    let df = 1.0 / nfft as f64;
-    let sw: Vec<f64> = pxx.iter().map(|p| p / (2.0 * pi)).collect();
-    let w: Vec<f64> = (0..nout).map(|i| 2.0 * pi * (i as f64 * df)).collect();
-    Some((sw, w))
+/// Buffered twin of [`welch_rect_angular`]. Writes the spectrum of `x`, whose
+/// mean is `mean`, into `sw`. Returns `false` if it could not be computed.
+pub(crate) fn welch_rect_angular_into(
+    fft: &mut FftScratch,
+    x: &[f64],
+    mean: f64,
+    sw: &mut Vec<f64>,
+) -> bool {
+    let size = x.len();
+    if size < 2 {
+        return false;
+    }
+    match fft.forward(x, mean, welch_nfft(size)) {
+        Some(spectrum) => {
+            welch_sw_from_spectrum(spectrum, size, sw);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Turns a one-sided FFT of a length-`size` series into `Sw`.
+fn welch_sw_from_spectrum(spectrum: &[Complex<f64>], size: usize, sw: &mut Vec<f64>) {
+    let nout = spectrum.len();
+    let kmu = size as f64; // single rect window: k * |window|^2 = 1 * size
+    let two_pi = 2.0 * std::f64::consts::PI;
+    sw.clear();
+    sw.extend(spectrum.iter().enumerate().map(|(i, s)| {
+        let mut pxx = s.norm_sqr() / kmu;
+        if i > 0 && i < nout - 1 {
+            pxx *= 2.0;
+        }
+        pxx / two_pi
+    }));
 }
 
 fn histcounts_uniform(y: &[f64], n_bins: usize) -> (Vec<usize>, Vec<f64>) {
@@ -1323,9 +1538,7 @@ fn histcounts_uniform(y: &[f64], n_bins: usize) -> (Vec<usize>, Vec<f64>) {
         let idx = (idx as usize).min(n_bins - 1);
         counts[idx] += 1;
     }
-    let edges: Vec<f64> = (0..=n_bins)
-        .map(|i| i as f64 * bin_step + min)
-        .collect();
+    let edges: Vec<f64> = (0..=n_bins).map(|i| i as f64 * bin_step + min).collect();
     (counts, edges)
 }
 
@@ -1345,7 +1558,7 @@ fn minmax(x: &[f64]) -> Option<(f64, f64)> {
     Some((min, max))
 }
 
-fn bin_index(v: f64, lo: f64, bin_width: f64, n_bins: usize) -> usize {
+pub(crate) fn bin_index(v: f64, lo: f64, bin_width: f64, n_bins: usize) -> usize {
     let mut idx = ((v - lo) / bin_width).floor() as isize;
     if idx < 0 {
         idx = 0;
@@ -1446,7 +1659,8 @@ mod ami_acf_tests {
             same(direct, with_acf),
             "{label}: direct = {direct}, with_acf = {with_acf}"
         );
-        match ami_fmmi_from_acf(x, &acf) {
+        let (psum, psumsq) = ami_prefix_sums(x);
+        match ami_fmmi_from_acf(x, &acf, &psum, &psumsq) {
             Some(fast) => {
                 assert!(
                     same(direct, fast),
