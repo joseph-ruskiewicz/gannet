@@ -54,7 +54,7 @@
 //! let forecast = fit.forecast(12);
 //! ```
 //!
-//! See the [user guide](https://twobitunicorn.github.io/rust-stats/) for
+//! See the [user guide](https://joseph-ruskiewicz.github.io/rust-stats/) for
 //! longer worked examples.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
