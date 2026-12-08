@@ -8,8 +8,8 @@ description = "User guide for the rust-stats crate"
 [output.html]
 default-theme = "rust"
 preferred-dark-theme = "navy"
-git-repository-url = "https://github.com/twobitunicorn/rust-stats"
-edit-url-template = "https://github.com/twobitunicorn/rust-stats/edit/main/book/{path}"
+git-repository-url = "https://github.com/joseph-ruskiewicz/rust-stats"
+edit-url-template = "https://github.com/joseph-ruskiewicz/rust-stats/edit/main/book/{path}"
 site-url = "/rust-stats/"
 
 [output.html.search]
