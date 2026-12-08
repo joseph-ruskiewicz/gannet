@@ -128,8 +128,10 @@ batched variants (`stl_batch`, `loess_batch`, `seasonal_decompose_batch`)
   (`DN_Mean`, `DN_Spread_Std`). Verified bit-for-bit against
   [pycatch22](https://github.com/DynamicsAndNeuralSystems/pycatch22)
   (the canonical C implementation) at `~1e-6` relative tolerance.
-  One FFT-based autocorrelation pass is shared across five features;
-  the 22-way fan-out is parallelised with rayon.
+  One FFT-based autocorrelation pass is shared across six features;
+  the 22-way fan-out is parallelised with rayon. `catch22_batch` runs
+  many series one per thread, and `Catch22` with the `Feature` enum
+  computes a chosen subset without paying for the rest.
 - **Apache Arrow interop** (optional, `arrow` feature) — thin adapters so
   the same routines accept `Float64Array` / `RecordBatch` and return
   Arrow outputs.
