@@ -12,7 +12,7 @@ small `p_value` → residuals still carry structure → the model is too
 small.
 
 ```rust,no_run
-use rust_stats::tsa::diagnostics::ljung_box;
+use gannet_stats::tsa::diagnostics::ljung_box;
 
 let lb = ljung_box(&residuals, 10, 0);
 println!("statistic = {:.4}, p = {:.4}, df = {}", lb.statistic, lb.p_value, lb.df);
@@ -26,7 +26,7 @@ If you already have an `ArimaFit`, the convenience method handles the
 bookkeeping for you:
 
 ```rust,no_run
-# use rust_stats::{arima, ArimaOpts};
+# use gannet_stats::{arima, ArimaOpts};
 # let fit = arima(&y, ArimaOpts::new(1, 1, 1)).unwrap();
 let lb = fit.ljung_box(10);   // df reduced by p + q + P + Q automatically
 ```
@@ -40,7 +40,7 @@ Tests the null hypothesis of (level- or trend-) stationarity. Small
 `p_value` → reject stationarity → the series needs differencing.
 
 ```rust,no_run
-use rust_stats::tsa::stationarity::{kpss, KpssRegression};
+use gannet_stats::tsa::stationarity::{kpss, KpssRegression};
 
 let result = kpss(&y, KpssRegression::Constant);   // level-stationary
 let trend  = kpss(&y, KpssRegression::Trend);      // trend-stationary
@@ -56,7 +56,7 @@ Automatic differencing-order selection — what [`auto_arima`](./auto_arima.md)
 calls internally.
 
 ```rust,no_run
-use rust_stats::tsa::stationarity::{ndiffs, nsdiffs};
+use gannet_stats::tsa::stationarity::{ndiffs, nsdiffs};
 
 let d = ndiffs(&y, 2);          // KPSS-iterated, cap at d = 2
 let big_d = nsdiffs(&y, 12, 1); // seasonal differencing for period 12
@@ -75,7 +75,7 @@ seasonality, `1` means the residual is much smaller than the
 detrended-and-deseasonalised signal.
 
 ```rust,no_run
-use rust_stats::tsa::stationarity::seasonal_strength;
+use gannet_stats::tsa::stationarity::seasonal_strength;
 
 let strength = seasonal_strength(&y, 12);
 println!("seasonal strength = {strength:.3}");

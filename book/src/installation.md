@@ -4,7 +4,7 @@ Add the crate to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-rust-stats = "0.1"
+gannet-stats = "0.1"
 ```
 
 The default feature set is empty — no optional dependencies are
@@ -21,7 +21,7 @@ Enable one or both:
 
 ```toml
 [dependencies]
-rust-stats = { version = "0.1", features = ["arrow", "polars"] }
+gannet-stats = { version = "0.1", features = ["arrow", "polars"] }
 ```
 
 When **both** are enabled, `polars_compat::loess_batch` routes through
@@ -29,7 +29,7 @@ the shared SIMD kernel instead of the scalar rayon fallback.
 
 ## Toolchain
 
-`rust-stats` builds on stable Rust (MSRV is whatever the latest
+`gannet-stats` builds on stable Rust (MSRV is whatever the latest
 `thiserror` and `rayon` require — currently 1.74). No nightly
 features, no BLAS, no C deps. The SIMD kernels in `transforms` and
 `loess_batch` use hand-rolled `core::arch` intrinsics (`unsafe`
@@ -38,8 +38,8 @@ inside the dispatch boundary, runtime-gated on CPUID).
 ## Verifying the install
 
 ```rust
-use rust_stats::stl;
-use rust_stats::StlOpts;
+use gannet_stats::stl;
+use gannet_stats::StlOpts;
 
 fn main() {
     let y: Vec<f64> = (0..144).map(|i| (i as f64 * 0.5).sin()).collect();

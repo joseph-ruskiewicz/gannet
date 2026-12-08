@@ -5,7 +5,7 @@ Three-parameter exponential smoothing. You pick `α` (level), `β`
 and returns the in-sample fit plus enough state to forecast forward.
 
 ```rust,no_run
-use rust_stats::{holt_winters, HoltWintersOpts, DecomposeMode};
+use gannet_stats::{holt_winters, HoltWintersOpts, DecomposeMode};
 
 let fit = holt_winters(&y, HoltWintersOpts {
     alpha: 0.4,
@@ -15,7 +15,7 @@ let fit = holt_winters(&y, HoltWintersOpts {
     mode: DecomposeMode::Additive,
 })?;
 let forecast = fit.forecast(24);   // 24 steps ahead
-# Ok::<(), rust_stats::HoltWintersError>(())
+# Ok::<(), gannet_stats::HoltWintersError>(())
 ```
 
 ## Pick the variant by what you turn on

@@ -1,16 +1,16 @@
 [book]
-authors = ["rust-stats contributors"]
+authors = ["gannet contributors"]
 language = "en"
 src = "src"
-title = "rust-stats"
-description = "User guide for the rust-stats crate"
+title = "gannet"
+description = "User guide for the gannet-stats crate"
 
 [output.html]
 default-theme = "rust"
 preferred-dark-theme = "navy"
-git-repository-url = "https://github.com/joseph-ruskiewicz/rust-stats"
-edit-url-template = "https://github.com/joseph-ruskiewicz/rust-stats/edit/main/book/{path}"
-site-url = "/rust-stats/"
+git-repository-url = "https://github.com/joseph-ruskiewicz/gannet"
+edit-url-template = "https://github.com/joseph-ruskiewicz/gannet/edit/main/book/{path}"
+site-url = "/gannet/"
 
 [output.html.search]
 enable = true

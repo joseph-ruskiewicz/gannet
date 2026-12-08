@@ -7,10 +7,10 @@ arithmetic centered MA instead of LOESS — so trend and residual are
 `NaN` at the first and last `period / 2` positions.
 
 ```rust,no_run
-use rust_stats::{seasonal_decompose, SeasonalDecomposeOpts};
+use gannet_stats::{seasonal_decompose, SeasonalDecomposeOpts};
 
 let d = seasonal_decompose(&y, SeasonalDecomposeOpts::new(12))?;
-# Ok::<(), rust_stats::SeasonalDecomposeError>(())
+# Ok::<(), gannet_stats::SeasonalDecomposeError>(())
 ```
 
 ## When to use this over STL
@@ -20,7 +20,7 @@ let d = seasonal_decompose(&y, SeasonalDecomposeOpts::new(12))?;
   reproducing a paper or notebook).
 - You want it to be even faster than STL — this routine is `O(n)`
   arithmetic with no LOESS calls. At `n = 2 880, period = 24`,
-  rust-stats does it in ~25 µs, vs 1.7 ms for STL.
+  gannet-stats does it in ~25 µs, vs 1.7 ms for STL.
 
 Reach for [STL](./stl.md) when you want robust decomposition, evolving
 seasonality, or finite output at the edges.
@@ -28,14 +28,14 @@ seasonality, or finite output at the edges.
 ## Options
 
 ```rust,no_run
-use rust_stats::{seasonal_decompose, SeasonalDecomposeOpts, DecomposeMode, Missing};
+use gannet_stats::{seasonal_decompose, SeasonalDecomposeOpts, DecomposeMode, Missing};
 
 let d = seasonal_decompose(&y, SeasonalDecomposeOpts {
     mode:    DecomposeMode::Multiplicative,
     missing: Missing::Interpolate,
     ..SeasonalDecomposeOpts::new(12)
 })?;
-# Ok::<(), rust_stats::SeasonalDecomposeError>(())
+# Ok::<(), gannet_stats::SeasonalDecomposeError>(())
 ```
 
 ### `mode`

@@ -6,11 +6,11 @@ then MLE refinement). Seasonal SARIMA(p, d, q)(P, D, Q)[m] and
 exogenous regressors (ARIMAX) work through the same entry point.
 
 ```rust,no_run
-use rust_stats::{arima, ArimaOpts};
+use gannet_stats::{arima, ArimaOpts};
 
 let fit = arima(&y, ArimaOpts::new(1, 1, 1))?;     // ARIMA(1, 1, 1)
 let forecast = fit.forecast(12);                    // 12-step-ahead
-# Ok::<(), rust_stats::ArimaError>(())
+# Ok::<(), gannet_stats::ArimaError>(())
 ```
 
 If you don't know the order in advance, see [`auto_arima`](./auto_arima.md).
@@ -31,23 +31,23 @@ If you don't know the order in advance, see [`auto_arima`](./auto_arima.md).
 For seasonal data:
 
 ```rust,no_run
-use rust_stats::{arima, ArimaOpts};
+use gannet_stats::{arima, ArimaOpts};
 
 // SARIMA(0, 1, 1)(0, 1, 1)[12] — the "airline model"
 let fit = arima(&y, ArimaOpts::seasonal(0, 1, 1, 0, 1, 1, 12))?;
-# Ok::<(), rust_stats::ArimaError>(())
+# Ok::<(), gannet_stats::ArimaError>(())
 ```
 
 ## Estimation methods
 
 ```rust,no_run
-use rust_stats::{arima, ArimaOpts, ArimaMethod};
+use gannet_stats::{arima, ArimaOpts, ArimaMethod};
 
 let fit = arima(&y, ArimaOpts {
     method: ArimaMethod::CssMle,
     ..ArimaOpts::new(1, 1, 1)
 })?;
-# Ok::<(), rust_stats::ArimaError>(())
+# Ok::<(), gannet_stats::ArimaError>(())
 ```
 
 | Method | What it does | When to use |
@@ -62,7 +62,7 @@ faster. Use `Css` unless you have a specific reason to want MLE.
 ## Forecasting
 
 ```rust,no_run
-# use rust_stats::{arima, ArimaOpts};
+# use gannet_stats::{arima, ArimaOpts};
 # let fit = arima(&y, ArimaOpts::new(1, 1, 1)).unwrap();
 let point = fit.forecast(24);                              // 24 points ahead
 let bands = fit.forecast_intervals_exog(&[], 0.05);        // 95% PI, no exog
@@ -95,7 +95,7 @@ columns of length `steps`.
 ## ARIMAX (exogenous regressors)
 
 ```rust,no_run
-use rust_stats::{arima_with_exog, ArimaOpts};
+use gannet_stats::{arima_with_exog, ArimaOpts};
 
 let temp:     Vec<f64> = vec![/* ... */];
 let humidity: Vec<f64> = vec![/* ... */];
@@ -107,7 +107,7 @@ let fit = arima_with_exog(&y, exog, ArimaOpts::new(1, 1, 1))?;
 let temp_future:     Vec<f64> = vec![/* ... */];
 let humidity_future: Vec<f64> = vec![/* ... */];
 let fcst = fit.forecast_exog(&[&temp_future, &humidity_future]);
-# Ok::<(), rust_stats::ArimaError>(())
+# Ok::<(), gannet_stats::ArimaError>(())
 ```
 
 Fitting is joint MLE: `(β₀, β, φ, Φ, θ, Θ)` are estimated against the
@@ -120,5 +120,5 @@ same likelihood, matching R's `arima(xreg = ...)` and statsmodels'
 optimiser failure (`OptimizationFailed`), and ill-conditioned Kalman
 states.
 
-[`arima`]: https://docs.rs/rust-stats/latest/rust_stats/tsa/arima/fn.arima.html
-[`arima_with_exog`]: https://docs.rs/rust-stats/latest/rust_stats/tsa/arima/fn.arima_with_exog.html
+[`arima`]: https://docs.rs/gannet-stats/latest/gannet_stats/tsa/arima/fn.arima.html
+[`arima_with_exog`]: https://docs.rs/gannet-stats/latest/gannet_stats/tsa/arima/fn.arima_with_exog.html
