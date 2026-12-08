@@ -10,7 +10,7 @@ clustering. `catch24` is `catch22` plus the mean and standard deviation
 ## Compute the whole vector
 
 ```rust,no_run
-use rust_stats::catch22::{catch22, catch24, catch22_named, catch24_named};
+use gannet_stats::catch22::{catch22, catch24, catch22_named, catch24_named};
 
 let v22: [f64; 22] = catch22(&y);            // unnamed, fastest
 let v24: [f64; 24] = catch24(&y);            // adds mean + std
@@ -24,11 +24,11 @@ for (name, value) in named24 {
 ```
 
 The names match the canonical C kernel's output exactly, so you can
-swap rust-stats in as a drop-in replacement for `pycatch22`.
+swap gannet-stats in as a drop-in replacement for `pycatch22`.
 
 ## Speed
 
-| n | rust-stats `catch24` | canonical C kernel | pycatch22 | speedup vs C |
+| n | gannet-stats `catch24` | canonical C kernel | pycatch22 | speedup vs C |
 | ---: | ---: | ---: | ---: | ---: |
 | 200 | 0.075 ms | 0.466 ms | 0.449 ms | 6× |
 | 1 000 | 0.139 ms | 2.311 ms | 2.524 ms | 17× |
@@ -54,10 +54,10 @@ tolerance. Goldens are committed; cargo test runs without Python or C.
 ## Individual features
 
 If you only want one feature (e.g. for a custom pipeline), each kernel
-is `pub` in `rust_stats::catch22::features`:
+is `pub` in `gannet_stats::catch22::features`:
 
 ```rust,no_run
-use rust_stats::catch22::features::{
+use gannet_stats::catch22::features::{
     dn_histogram_mode,
     co_f1ecac,
     sb_motifthree_quantile_hh,
@@ -68,13 +68,13 @@ let mode_5  = dn_histogram_mode(&y, 5);
 let centroid = sp_summaries_welch_rect_centroid(&y);
 ```
 
-See [the API reference](https://docs.rs/rust-stats/latest/rust_stats/catch22/features/)
+See [the API reference](https://docs.rs/gannet-stats/latest/gannet_stats/catch22/features/)
 for the full list of 22 features and their signatures.
 
 ## Name lookup tables
 
 ```rust,no_run
-use rust_stats::catch22::{CATCH22_NAMES, CATCH22_SHORT_NAMES,
+use gannet_stats::catch22::{CATCH22_NAMES, CATCH22_SHORT_NAMES,
                           CATCH24_EXTRA_NAMES, CATCH24_EXTRA_SHORT_NAMES};
 
 assert_eq!(CATCH22_NAMES.len(), 22);

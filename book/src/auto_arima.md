@@ -5,22 +5,22 @@ selection. You hand it a series; it picks `(p, d, q)` (and `(P, D, Q)[m]`
 if you've asked for seasonal) by minimising AICc.
 
 ```rust,no_run
-use rust_stats::{auto_arima, AutoArimaOpts};
+use gannet_stats::{auto_arima, AutoArimaOpts};
 
 let fit = auto_arima(&y, AutoArimaOpts::new())?;
 println!("chose ARIMA({}, {}, {})", fit.opts.p, fit.opts.d, fit.opts.q);
 let forecast = fit.forecast(12);
-# Ok::<(), rust_stats::ArimaError>(())
+# Ok::<(), gannet_stats::ArimaError>(())
 ```
 
 For monthly seasonal data:
 
 ```rust,no_run
-use rust_stats::{auto_arima, AutoArimaOpts};
+use gannet_stats::{auto_arima, AutoArimaOpts};
 
 let fit = auto_arima(&y, AutoArimaOpts::seasonal(12))?;
 // fit.opts now has whatever (p, d, q)(P, D, Q)[12] minimised AICc.
-# Ok::<(), rust_stats::ArimaError>(())
+# Ok::<(), gannet_stats::ArimaError>(())
 ```
 
 ## How it works
@@ -42,7 +42,7 @@ The returned `ArimaFit` is the lowest-AICc model found. Inspect
 ## Options
 
 ```rust,no_run
-use rust_stats::{auto_arima, AutoArimaOpts, ArimaMethod};
+use gannet_stats::{auto_arima, AutoArimaOpts, ArimaMethod};
 
 let opts = AutoArimaOpts {
     method:           ArimaMethod::Css,    // estimation method per candidate
@@ -55,7 +55,7 @@ let opts = AutoArimaOpts {
     ..AutoArimaOpts::seasonal(12)
 };
 let fit = auto_arima(&y, opts)?;
-# Ok::<(), rust_stats::ArimaError>(())
+# Ok::<(), gannet_stats::ArimaError>(())
 ```
 
 The Hyndman default `max_p = max_q = 5` and `max_seasonal_p =
@@ -88,4 +88,4 @@ same; you save minutes per fit on seasonal series.
 - Heteroscedastic series. Pre-transform with
   [`box_cox`](./transforms.md) first.
 
-[`auto_arima`]: https://docs.rs/rust-stats/latest/rust_stats/tsa/arima/fn.auto_arima.html
+[`auto_arima`]: https://docs.rs/gannet-stats/latest/gannet_stats/tsa/arima/fn.auto_arima.html
