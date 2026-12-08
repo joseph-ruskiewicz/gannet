@@ -363,7 +363,7 @@ ours stays close to linear (≈1.6× for the same step), which is why the
 gap widens with n.
 
 The 22 features fan out across `rayon` workers; one FFT-based
-autocorrelation pass is shared by 5 of them; a single
+autocorrelation pass is shared by 6 of them; a single
 [order-statistic Fenwick tree](crates/gannet-stats/src/catch22/features.rs)
 replaces the O(n_thresh × N) outlier-threshold scan in
 `DN_OutlierInclude` with O((N + n_thresh) log N). At n=20 000 this

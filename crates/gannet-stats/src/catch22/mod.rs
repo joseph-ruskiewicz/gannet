@@ -28,9 +28,10 @@
 //!   features are computed. The catch24 extras (`DN_Mean` /
 //!   `DN_Spread_Std`) are computed on the **raw** series — that's the
 //!   canonical pycatch22 convention.
-//! - A single FFT-based autocorrelation pass is shared across five
+//! - A single FFT-based autocorrelation pass is shared across six
 //!   features (`CO_f1ecac`, `CO_FirstMin_ac`, `SB_TransitionMatrix*`,
-//!   `FC_LocalSimple_mean1*`, `CO_Embed2_Dist*`).
+//!   `FC_LocalSimple_mean1*`, `CO_Embed2_Dist*`,
+//!   `IN_AutoMutualInfoStats*`).
 //! - The 22 features are computed in parallel via `rayon`; per-thread
 //!   FFT planners are cached.
 //!
@@ -190,7 +191,7 @@ fn compute(raw: &[f64], raw_mean: f64, raw_std: f64) -> [f64; 22] {
     // before running any per-feature kernel.
     let data: Vec<f64> = raw.iter().map(|v| (v - raw_mean) / raw_std).collect();
 
-    // Shared state: one FFT-based ACF pass, reused by 5 features.
+    // Shared state: one FFT-based ACF pass, reused by 6 features.
     let acf = features::autocorr_fft(&data);
     let first_zero = features::first_zero_in_acf(&acf);
 
@@ -223,7 +224,7 @@ fn compute_feature(idx: usize, data: &[f64], acf: &[f64], first_zero: usize) -> 
             features::pd_periodicity_wang_th0_01(residuals.as_deref())
         }
         10 => features::co_embed2_dist_tau_d_expfit_meandiff(data, first_zero),
-        11 => features::in_automutualinfostats_40_gaussian_fmmi(data),
+        11 => features::in_automutualinfostats_40_gaussian_fmmi_with_acf(data, acf),
         12 => features::fc_local_simple_mean1_tauresrat(data, first_zero),
         13 => features::dn_outlier_include(data, 1),
         14 => features::dn_outlier_include(data, -1),

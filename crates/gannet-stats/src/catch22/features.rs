@@ -420,37 +420,128 @@ pub fn dn_outlier_include(x: &[f64], sign: i32) -> f64 {
 /// `psum` and `psumsq`, so only the cross-product sum still costs O(n-lag).
 pub fn in_automutualinfostats_40_gaussian_fmmi(x: &[f64]) -> f64 {
     let size = x.len();
-    if size < 4 {
-        return f64::NAN;
+    let tau = match ami_max_lag(size) {
+        Ok(tau) => tau,
+        Err(early) => return early,
+    };
+    let (psum, psumsq) = ami_prefix_sums(x);
+    let ami = gaussian_ami_series(size, tau, &psum, &psumsq, |lag| {
+        let mut s_xy = 0.0;
+        for i in 0..(size - lag) {
+            s_xy += x[i] * x[i + lag];
+        }
+        s_xy
+    });
+    for i in 1..tau - 1 {
+        if ami[i] < ami[i - 1] && ami[i] < ami[i + 1] {
+            return i as f64;
+        }
     }
-    let mut tau = 40usize;
-    let half = (size as f64 / 2.0).ceil() as usize;
-    if tau > half {
-        tau = half;
-    }
-    if tau < 3 {
-        return tau as f64;
-    }
+    tau as f64
+}
 
+/// Same result as [`in_automutualinfostats_40_gaussian_fmmi`], computed from
+/// an autocorrelation the caller already has.
+///
+/// `acf` must be [`autocorr_fft`] of the same `x`. The lagged product sums
+/// that dominate the direct version are read back out of `acf`, so each lag
+/// costs O(1) instead of O(n).
+///
+/// FFT round-off perturbs those sums in the last few digits. The feature is
+/// the index of a local minimum, so a comparison between two nearly equal AMI
+/// values could flip. Every comparison the answer depends on is therefore
+/// checked against a bound on that round-off. This falls back to the direct
+/// computation when a comparison is inside the bound, when `x` isn't centred
+/// (`|mean| > 1e-6 * std`), or when `acf` isn't usable.
+pub fn in_automutualinfostats_40_gaussian_fmmi_with_acf(x: &[f64], acf: &[f64]) -> f64 {
+    match ami_fmmi_from_acf(x, acf) {
+        Some(v) => v,
+        None => in_automutualinfostats_40_gaussian_fmmi(x),
+    }
+}
+
+/// The fast path of [`in_automutualinfostats_40_gaussian_fmmi_with_acf`].
+/// `None` means the answer can't be trusted and the caller must use the
+/// direct computation.
+fn ami_fmmi_from_acf(x: &[f64], acf: &[f64]) -> Option<f64> {
+    let size = x.len();
+    let tau = match ami_max_lag(size) {
+        Ok(tau) => tau,
+        Err(early) => return Some(early),
+    };
+    // `autocorr_fft` returns acf[0] == 1.0 exactly on success and a zero
+    // vector when it could not compute anything.
+    if acf.len() != size || acf[0] != 1.0 {
+        return None;
+    }
+    let (psum, psumsq) = ami_prefix_sums(x);
+    let n = size as f64;
+    let mean = psum[size] / n;
+    // acf[lag] = C(lag) / C(0), with C(lag) the sum of centred lagged
+    // products. Undo the normalisation, then undo the centring.
+    let c0: f64 = x.iter().map(|v| (v - mean) * (v - mean)).sum();
+    if !(c0.is_finite() && c0 > 0.0) {
+        return None;
+    }
+    // The round-off bound assumes `x` is centred, as the z-scored series
+    // inside `catch22` is. With a large offset the un-centring step loses
+    // digits, so leave those inputs to the direct route.
+    if mean * mean * n > AMI_CENTRED_TOL * AMI_CENTRED_TOL * c0 {
+        return None;
+    }
+    let ami = gaussian_ami_series(size, tau, &psum, &psumsq, |lag| {
+        let nl = (size - lag) as f64;
+        let head = psum[size - lag];
+        let tail = psum[size] - psum[lag];
+        acf[lag] * c0 + mean * (head + tail) - nl * mean * mean
+    });
+    ami_first_min_checked(&ami).map(|idx| idx as f64)
+}
+
+/// Largest lag the AMI feature examines, or the value to return right away
+/// for inputs too short to have one.
+fn ami_max_lag(size: usize) -> Result<usize, f64> {
+    if size < 4 {
+        return Err(f64::NAN);
+    }
+    let half = (size as f64 / 2.0).ceil() as usize;
+    let tau = 40usize.min(half);
+    if tau < 3 {
+        return Err(tau as f64);
+    }
+    Ok(tau)
+}
+
+/// Prefix sums of `x` and `x^2`, each of length `x.len() + 1`.
+fn ami_prefix_sums(x: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let size = x.len();
     let mut psum = vec![0.0f64; size + 1];
     let mut psumsq = vec![0.0f64; size + 1];
     for i in 0..size {
         psum[i + 1] = psum[i] + x[i];
         psumsq[i + 1] = psumsq[i] + x[i] * x[i];
     }
+    (psum, psumsq)
+}
 
+/// Gaussian AMI at lags `1..=tau`. `lagged_product(lag)` supplies
+/// `sum(x[i] * x[i + lag])`; everything else comes from the prefix sums.
+fn gaussian_ami_series(
+    size: usize,
+    tau: usize,
+    psum: &[f64],
+    psumsq: &[f64],
+    lagged_product: impl Fn(usize) -> f64,
+) -> Vec<f64> {
     let mut ami = vec![0.0; tau];
-    for lag_idx in 0..tau {
+    for (lag_idx, slot) in ami.iter_mut().enumerate() {
         let lag = lag_idx + 1;
         let nl = (size - lag) as f64;
         let mu_x = psum[size - lag] / nl;
         let mu_y = (psum[size] - psum[lag]) / nl;
         let s_xx = psumsq[size - lag];
         let s_yy = psumsq[size] - psumsq[lag];
-        let mut s_xy = 0.0;
-        for i in 0..(size - lag) {
-            s_xy += x[i] * x[i + lag];
-        }
+        let s_xy = lagged_product(lag);
         let denom_x = s_xx - nl * mu_x * mu_x;
         let denom_y = s_yy - nl * mu_y * mu_y;
         let nom = s_xy - nl * mu_x * mu_y;
@@ -459,15 +550,47 @@ pub fn in_automutualinfostats_40_gaussian_fmmi(x: &[f64]) -> f64 {
         } else {
             0.0
         };
-        ami[lag_idx] = -0.5 * (1.0 - ac * ac).ln();
+        *slot = -0.5 * (1.0 - ac * ac).ln();
     }
+    ami
+}
 
+/// A series counts as centred when `|mean| <= AMI_CENTRED_TOL * std`.
+const AMI_CENTRED_TOL: f64 = 1e-6;
+
+/// Bound on the error FFT round-off can put on a per-lag correlation. The
+/// expected error is near `1e-14` even at `n = 10^9`, so this leaves about
+/// two orders of magnitude of slack.
+const AMI_RHO_ERR: f64 = 1e-12;
+
+/// Index of the first interior local minimum of `ami`, or `ami.len()` if
+/// there is none. Walks the same comparisons, in the same order, as the
+/// direct version. Returns `None` as soon as a comparison it depends on is
+/// too close to trust under FFT round-off, or involves a non-finite value.
+fn ami_first_min_checked(ami: &[f64]) -> Option<usize> {
+    // AMI = -0.5 * ln(1 - rho^2), so an error `e` on rho moves AMI by
+    // `e * |rho| / (1 - rho^2)`. Recover both factors from AMI itself.
+    let err = |a: f64| -> f64 {
+        let one_minus_rho2 = (-2.0 * a).exp();
+        let rho = (1.0 - one_minus_rho2).max(0.0).sqrt();
+        AMI_RHO_ERR * rho / one_minus_rho2
+    };
+    let decided = |a: f64, b: f64| -> Option<bool> {
+        if !a.is_finite() || !b.is_finite() {
+            return None;
+        }
+        if (a - b).abs() <= err(a) + err(b) {
+            return None;
+        }
+        Some(a < b)
+    };
+    let tau = ami.len();
     for i in 1..tau - 1 {
-        if ami[i] < ami[i - 1] && ami[i] < ami[i + 1] {
-            return i as f64;
+        if decided(ami[i], ami[i - 1])? && decided(ami[i], ami[i + 1])? {
+            return Some(i);
         }
     }
-    tau as f64
+    Some(tau)
 }
 
 /// SB_MotifThree_quantile_hh: sum of row-wise entropies of the length-2 motif
@@ -1269,5 +1392,197 @@ fn median_f64(v: &[f64]) -> f64 {
         sorted[n / 2]
     } else {
         (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+    }
+}
+
+#[cfg(test)]
+mod ami_acf_tests {
+    use super::*;
+
+    /// xorshift64 + Box-Muller, the same generator the benches use.
+    fn gauss(n: usize, seed: u64) -> Vec<f64> {
+        let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut u = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s >> 11) as f64 / (1u64 << 53) as f64
+        };
+        (0..n)
+            .map(|_| {
+                let a = u().max(1e-300);
+                let b = u();
+                (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+            })
+            .collect()
+    }
+
+    fn zscore(x: &[f64]) -> Vec<f64> {
+        let m = dn_mean(x);
+        let sd = dn_spread_std(x);
+        x.iter().map(|v| (v - m) / sd).collect()
+    }
+
+    fn ar1(n: usize, phi: f64, seed: u64) -> Vec<f64> {
+        let e = gauss(n, seed);
+        let mut y = vec![0.0; n];
+        for i in 1..n {
+            y[i] = phi * y[i - 1] + e[i];
+        }
+        y
+    }
+
+    fn same(a: f64, b: f64) -> bool {
+        a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+    }
+
+    /// Runs both routes on `x`. Asserts they agree and reports whether the
+    /// fast path produced the answer.
+    fn check(label: &str, x: &[f64]) -> bool {
+        let acf = autocorr_fft(x);
+        let direct = in_automutualinfostats_40_gaussian_fmmi(x);
+        let with_acf = in_automutualinfostats_40_gaussian_fmmi_with_acf(x, &acf);
+        assert!(
+            same(direct, with_acf),
+            "{label}: direct = {direct}, with_acf = {with_acf}"
+        );
+        match ami_fmmi_from_acf(x, &acf) {
+            Some(fast) => {
+                assert!(
+                    same(direct, fast),
+                    "{label}: direct = {direct}, fast = {fast}"
+                );
+                true
+            }
+            None => false,
+        }
+    }
+
+    #[test]
+    fn matches_direct_on_white_noise_and_uses_fast_path() {
+        for &n in &[40usize, 79, 80, 81, 200, 1_000, 5_000, 50_000] {
+            for seed in 1..=25u64 {
+                let x = zscore(&gauss(n, seed * 31 + n as u64));
+                assert!(
+                    check(&format!("noise n={n} seed={seed}"), &x),
+                    "fast path declined ordinary noise at n={n} seed={seed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn matches_direct_on_short_series() {
+        for n in 2..40usize {
+            for seed in 1..=10u64 {
+                check(
+                    &format!("short n={n} seed={seed}"),
+                    &zscore(&gauss(n, seed + n as u64)),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn matches_direct_on_autocorrelated_series() {
+        for &phi in &[0.3, 0.9, 0.99, 0.9999, -0.7] {
+            for &n in &[100usize, 1_000, 20_000] {
+                for seed in 1..=8u64 {
+                    let x = zscore(&ar1(n, phi, seed));
+                    check(&format!("ar1 phi={phi} n={n} seed={seed}"), &x);
+                }
+            }
+        }
+        // Random walks: correlations sit very close to 1.
+        for seed in 1..=8u64 {
+            let mut acc = 0.0;
+            let walk: Vec<f64> = gauss(5_000, seed)
+                .iter()
+                .map(|e| {
+                    acc += e;
+                    acc
+                })
+                .collect();
+            check(&format!("walk seed={seed}"), &zscore(&walk));
+        }
+    }
+
+    #[test]
+    fn matches_direct_on_periodic_and_tied_series() {
+        for &period in &[2usize, 3, 4, 7, 10, 12, 25, 50, 100] {
+            for &n in &[120usize, 1_000, 4_096] {
+                let sine: Vec<f64> = (0..n)
+                    .map(|i| (std::f64::consts::TAU * i as f64 / period as f64).sin())
+                    .collect();
+                check(&format!("sine p={period} n={n}"), &zscore(&sine));
+
+                let square: Vec<f64> = (0..n)
+                    .map(|i| {
+                        if (i / period.max(1)) % 2 == 0 {
+                            1.0
+                        } else {
+                            -1.0
+                        }
+                    })
+                    .collect();
+                check(&format!("square p={period} n={n}"), &zscore(&square));
+
+                let saw: Vec<f64> = (0..n).map(|i| (i % period) as f64).collect();
+                check(&format!("saw p={period} n={n}"), &zscore(&saw));
+
+                let noisy: Vec<f64> = sine
+                    .iter()
+                    .zip(gauss(n, period as u64))
+                    .map(|(s, e)| s + 0.05 * e)
+                    .collect();
+                check(&format!("noisy sine p={period} n={n}"), &zscore(&noisy));
+            }
+        }
+        let ramp: Vec<f64> = (0..500).map(|i| i as f64).collect();
+        check("ramp", &zscore(&ramp));
+        let quad: Vec<f64> = (0..500).map(|i| (i * i) as f64).collect();
+        check("quadratic", &zscore(&quad));
+    }
+
+    #[test]
+    fn uncentred_and_degenerate_inputs_take_the_direct_route() {
+        // A large offset breaks the round-off bound, so the fast path must
+        // decline and the public function must still agree with the direct one.
+        let shifted: Vec<f64> = gauss(2_000, 7).iter().map(|v| v + 1.0e6).collect();
+        assert!(!check("offset 1e6", &shifted));
+
+        let unit_offset: Vec<f64> = gauss(2_000, 8).iter().map(|v| v + 1.0).collect();
+        assert!(!check("offset 1", &unit_offset));
+
+        let constant = vec![3.0; 200];
+        assert!(!check("constant", &constant));
+
+        // An ACF that doesn't belong to the series is rejected by shape.
+        let x = zscore(&gauss(300, 9));
+        let direct = in_automutualinfostats_40_gaussian_fmmi(&x);
+        let wrong_len = autocorr_fft(&x[..200]);
+        assert!(same(
+            direct,
+            in_automutualinfostats_40_gaussian_fmmi_with_acf(&x, &wrong_len)
+        ));
+        let zeros = vec![0.0; 300];
+        assert!(same(
+            direct,
+            in_automutualinfostats_40_gaussian_fmmi_with_acf(&x, &zeros)
+        ));
+    }
+
+    #[test]
+    fn near_ties_are_not_decided() {
+        // Flat stretch: every comparison is an exact tie.
+        assert_eq!(ami_first_min_checked(&[0.5, 0.5, 0.5, 0.5]), None);
+        // A gap far below the round-off bound.
+        assert_eq!(ami_first_min_checked(&[0.5, 0.5 - 1e-15, 0.6, 0.7]), None);
+        // Non-finite values.
+        assert_eq!(ami_first_min_checked(&[0.5, f64::NAN, 0.6]), None);
+        assert_eq!(ami_first_min_checked(&[0.5, f64::INFINITY, 0.6]), None);
+        // Clear minimum and clear absence of one.
+        assert_eq!(ami_first_min_checked(&[0.5, 0.2, 0.6, 0.7]), Some(1));
+        assert_eq!(ami_first_min_checked(&[0.1, 0.2, 0.3, 0.4]), Some(4));
     }
 }
