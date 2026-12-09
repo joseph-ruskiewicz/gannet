@@ -3,7 +3,7 @@
 Enable the `arrow` feature:
 
 ```toml
-gannet-stats = { version = "0.1", features = ["arrow"] }
+gannet = { version = "0.1", features = ["arrow"] }
 ```
 
 The adapter is a thin wrapper around the core routines: pulls the
@@ -17,8 +17,8 @@ unlocks the SIMD batched-LOESS kernel.
 ```rust,no_run
 # #[cfg(feature = "arrow")]
 # {
-use gannet_stats::arrow_compat;
-use gannet_stats::StlOpts;
+use gannet::arrow_compat;
+use gannet::StlOpts;
 
 let smoothed = arrow_compat::loess(&series, 0.3, 1)?;
 let decomp   = arrow_compat::stl(&series, StlOpts::new(12))?;
@@ -37,8 +37,8 @@ over columns), preserving the input schema:
 ```rust,no_run
 # #[cfg(feature = "arrow")]
 # {
-use gannet_stats::arrow_compat;
-use gannet_stats::StlOpts;
+use gannet::arrow_compat;
+use gannet::StlOpts;
 
 // stocks: a RecordBatch with one Float64 column per ticker
 let trends = arrow_compat::stl_batch(&stocks, StlOpts::new(252))?.trend;

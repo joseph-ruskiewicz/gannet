@@ -6,10 +6,10 @@ tricube `w(d) = (1 − |d|³)³` of the distance from the centre, and fits
 a weighted polynomial of degree 0, 1, or 2.
 
 ```rust,no_run
-use gannet_stats::loess;
+use gannet::loess;
 
 let smoothed: Vec<f64> = loess(&y, 0.3, 1)?;   // 30% window, linear local fit
-# Ok::<(), gannet_stats::LoessError>(())
+# Ok::<(), gannet::LoessError>(())
 ```
 
 ## Parameters
@@ -56,10 +56,10 @@ window just stops being centred. No special treatment, no NaN padding.
 If you only need the smoother at one (possibly fractional) location:
 
 ```rust,no_run
-use gannet_stats::loess_at;
+use gannet::loess_at;
 
 let y_hat: f64 = loess_at(&y, 17.5, 0.3, 1)?;
-# Ok::<(), gannet_stats::LoessError>(())
+# Ok::<(), gannet::LoessError>(())
 ```
 
 `xq` may lie outside `[0, n − 1]` — the window snaps to the nearest

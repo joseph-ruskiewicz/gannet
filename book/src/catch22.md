@@ -10,7 +10,7 @@ clustering. `catch24` is `catch22` plus the mean and standard deviation
 ## Compute the whole vector
 
 ```rust,no_run
-use gannet_stats::catch22::{catch22, catch24, catch22_named, catch24_named};
+use gannet::transformers::catch22::{catch22, catch24, catch22_named, catch24_named};
 
 let v22: [f64; 22] = catch22(&y);            // unnamed, fastest
 let v24: [f64; 24] = catch24(&y);            // adds mean + std
@@ -24,7 +24,7 @@ for (name, value) in named24 {
 ```
 
 The names match the canonical C kernel's output exactly, so you can
-swap gannet-stats in as a drop-in replacement for `pycatch22`.
+swap gannet in as a drop-in replacement for `pycatch22`.
 
 ## Many series at once
 
@@ -32,7 +32,7 @@ For a collection of series, `catch22_batch` gives each series its own
 thread and returns one row per series:
 
 ```rust,no_run
-use gannet_stats::catch22::{catch22_batch, catch24_batch};
+use gannet::transformers::catch22::{catch22_batch, catch24_batch};
 
 let series: Vec<Vec<f64>> = load_all();      // lengths may differ
 
@@ -65,7 +65,7 @@ With fewer series than threads, the batch functions fall back to
 features on request:
 
 ```rust,no_run
-use gannet_stats::catch22::{Catch22, Feature};
+use gannet::transformers::catch22::{Catch22, Feature};
 
 let mut c = Catch22::new(&y);
 let trev      = c.feature(Feature::Trev);
@@ -80,7 +80,7 @@ two, and one scan produces seven. Two cheap features over 2 000 series
 of 1 000 points take about 2 ms, against 58 ms for the full panel:
 
 ```rust,no_run
-use gannet_stats::catch22::{features_batch, Feature};
+use gannet::transformers::catch22::{features_batch, Feature};
 
 let rows: Vec<Vec<f64>> =
     features_batch(&series, &[Feature::Trev, Feature::HighFluctuation]);
@@ -90,7 +90,7 @@ let rows: Vec<Vec<f64>> =
 and from names:
 
 ```rust,no_run
-use gannet_stats::catch22::{catch22, Feature};
+use gannet::transformers::catch22::{catch22, Feature};
 
 let panel = catch22(&y);
 let dfa = panel[Feature::Dfa.index()];
@@ -111,7 +111,7 @@ one in when you loop over series yourself, and it allocates only when a
 series is longer than any before it:
 
 ```rust,no_run
-use gannet_stats::catch22::{Catch22, Workspace};
+use gannet::transformers::catch22::{Catch22, Workspace};
 
 let mut ws = Workspace::new();
 for y in &series {
@@ -124,7 +124,7 @@ The batch functions do this for you, with one workspace per thread.
 
 ## Speed
 
-| n | gannet-stats `catch24` | canonical C kernel | pycatch22 | speedup vs C |
+| n | gannet `catch24` | canonical C kernel | pycatch22 | speedup vs C |
 | ---: | ---: | ---: | ---: | ---: |
 | 200 | 0.075 ms | 0.466 ms | 0.449 ms | 6× |
 | 1 000 | 0.139 ms | 2.311 ms | 2.524 ms | 17× |
@@ -152,12 +152,12 @@ tolerance. Goldens are committed; cargo test runs without Python or C.
 ## Individual kernels
 
 The kernels behind the features are `pub` in
-`gannet_stats::catch22::features`, for callers who want to run one on
+`gannet::transformers::catch22::features`, for callers who want to run one on
 data of their own. They take the series as given and do not z-score it,
 so prefer `Catch22::feature` unless that is what you need:
 
 ```rust,no_run
-use gannet_stats::catch22::features::{
+use gannet::transformers::catch22::features::{
     dn_histogram_mode,
     co_f1ecac,
     sb_motifthree_quantile_hh,
@@ -168,13 +168,13 @@ let mode_5  = dn_histogram_mode(&y, 5);
 let centroid = sp_summaries_welch_rect_centroid(&y);
 ```
 
-See [the API reference](https://docs.rs/gannet-stats/latest/gannet_stats/catch22/features/)
+See [the API reference](https://docs.rs/gannet/latest/gannet/transformers/catch22/features/)
 for the full list of 22 features and their signatures.
 
 ## Name lookup tables
 
 ```rust,no_run
-use gannet_stats::catch22::{CATCH22_NAMES, CATCH22_SHORT_NAMES,
+use gannet::transformers::catch22::{CATCH22_NAMES, CATCH22_SHORT_NAMES,
                           CATCH24_EXTRA_NAMES, CATCH24_EXTRA_SHORT_NAMES};
 
 assert_eq!(CATCH22_NAMES.len(), 22);

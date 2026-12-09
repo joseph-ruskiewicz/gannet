@@ -15,7 +15,7 @@ the [classical centered-MA decomposition](./seasonal_decompose.md).
 ## Minimal example
 
 ```rust,no_run
-use gannet_stats::{stl, StlOpts};
+use gannet::{stl, StlOpts};
 
 let y: Vec<f64> = monthly_observations();
 let d = stl(&y, StlOpts::new(12))?;
@@ -24,7 +24,7 @@ let d = stl(&y, StlOpts::new(12))?;
 let trend_now = *d.trend.last().unwrap();
 let december_pattern = d.seasonal[11];
 # fn monthly_observations() -> Vec<f64> { vec![0.0; 144] }
-# Ok::<(), gannet_stats::StlError>(())
+# Ok::<(), gannet::StlError>(())
 ```
 
 ## Options
@@ -33,7 +33,7 @@ let december_pattern = d.seasonal[11];
 constructor. Override individual fields with struct-update syntax:
 
 ```rust,no_run
-use gannet_stats::{stl, StlOpts, SeasonalWindow, DecomposeMode, Missing};
+use gannet::{stl, StlOpts, SeasonalWindow, DecomposeMode, Missing};
 
 let d = stl(&y, StlOpts {
     seasonal_window: SeasonalWindow::Periodic, // exact-repeat seasonal pattern
@@ -42,7 +42,7 @@ let d = stl(&y, StlOpts {
     missing:         Missing::Interpolate,
     ..StlOpts::new(12)
 })?;
-# Ok::<(), gannet_stats::StlError>(())
+# Ok::<(), gannet::StlError>(())
 ```
 
 ### `period`

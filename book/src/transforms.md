@@ -8,7 +8,7 @@ apply them again later.
 ## Free functions
 
 ```rust,no_run
-use gannet_stats::{center, z_score, min_max_scale};
+use gannet::{center, z_score, min_max_scale};
 
 let centered = center(&y);          // y − mean(y)
 let z        = z_score(&y);         // (y − mean) / sd
@@ -22,8 +22,12 @@ All three skip non-finite entries when computing statistics and pass
 
 ## Fit / transform / inverse_transform
 
+The functions above are stateless: each call works from its input and
+keeps nothing. The fitted scalers hold parameters, so they live in
+`gannet::transformers` (and are re-exported at the crate root):
+
 ```rust,no_run
-use gannet_stats::{StandardScaler, MinMaxScaler};
+use gannet::transformers::{StandardScaler, MinMaxScaler};
 
 let s = StandardScaler::fit(&y_train);
 let z_train = s.transform(&y_train);
@@ -48,7 +52,7 @@ lossy.
 with its mean into something approximately homoscedastic.
 
 ```rust,no_run
-use gannet_stats::{box_cox, inv_box_cox, Lambda};
+use gannet::{box_cox, inv_box_cox, Lambda};
 
 // Caller-supplied λ
 let out = box_cox(&y, 0.5)?;
@@ -62,7 +66,7 @@ let qq = box_cox(&y, Lambda::Pearsonr)?;
 
 // Guerrero (1993) variance-stabilisation λ
 let g = box_cox(&y, Lambda::Guerrero { period: 12 })?;
-# Ok::<(), gannet_stats::BoxCoxError>(())
+# Ok::<(), gannet::BoxCoxError>(())
 ```
 
 | `Lambda` variant | Matches | Use when |
@@ -79,7 +83,7 @@ extra bookkeeping.
 `box_cox` requires strictly positive `y`. For series that include
 zeros or negatives, shift by `min + ε` first or use the
 [Yeo-Johnson](https://en.wikipedia.org/wiki/Power_transform) transform
-(not currently in gannet-stats; open an issue if you need it).
+(not currently in gannet; open an issue if you need it).
 
 ## Errors
 
@@ -96,7 +100,7 @@ zeros or negatives, shift by `min + ε` first or use the
 `min_max_scale` on uniform-random doubles, single-threaded, AVX2 + FMA
 on an M2 Pro. R is `(x - min(x)) / (max(x) - min(x))`.
 
-| n | gannet-stats | R 4.6 | rust ns/elem |
+| n | gannet | R 4.6 | rust ns/elem |
 | ---: | ---: | ---: | ---: |
 | 10 000        |    0.02 ms |     0.14 ms |  1.96 |
 | 100 000       |    0.20 ms |     2.59 ms |  1.98 |
@@ -114,7 +118,7 @@ Three regimes:
   dispatch overhead, small enough that working data stays warm in
   DRAM.
 - **n ≥ 5 × 10⁸ (bandwidth-bound)** — both implementations slow per
-  element. gannet-stats stays ~4× ahead because the kernel makes
+  element. gannet stays ~4× ahead because the kernel makes
   **two** passes (`finite_min_max` then `affine_into`) versus R's
   three (`min`, `max`, then the rescale), and writes into a
   pre-allocated `Vec` rather than allocating fresh intermediates.

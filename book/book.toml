@@ -3,7 +3,7 @@ authors = ["gannet contributors"]
 language = "en"
 src = "src"
 title = "gannet"
-description = "User guide for the gannet-stats crate"
+description = "User guide for the gannet crate"
 
 [output.html]
 default-theme = "rust"
