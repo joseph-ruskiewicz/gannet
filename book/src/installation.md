@@ -4,24 +4,34 @@ Add the crate to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-gannet-stats = "0.1"
+gannet = "0.1"
 ```
 
-The default feature set is empty — no optional dependencies are
-pulled in unless you ask for them.
+Everything ships in one crate, and Cargo features choose the parts.
+The LOESS smoother (`gannet::smoothing`) and the transforms
+(`gannet::transforms`) are always available.
 
-## Optional features
+## Features
 
-| Feature | Pulls in | Enables |
-| --- | --- | --- |
-| `arrow` | `arrow ^58` | The [`arrow_compat`](./arrow.md) adapters (`Float64Array` / `RecordBatch` in, same out) and the SIMD batched-LOESS kernel used by `loess_batch`. |
-| `polars` | `polars ^0.53` | The [`polars_compat`](./polars.md) adapters (`Series` / `DataFrame` in, same out). |
+| Feature | Default | Pulls in | Enables |
+| --- | --- | --- | --- |
+| `tsa` | yes | nothing | `gannet::tsa`: STL, seasonal decomposition, ARIMA, Holt-Winters, diagnostics, and stationarity tests. |
+| `catch22` | yes | `realfft` | `gannet::transformers::catch22`: the [catch22 / catch24](./catch22.md) feature set. |
+| `arrow` | no | `arrow ^59` | The [`arrow_compat`](./arrow.md) adapters (`Float64Array` / `RecordBatch` in, same out) and the SIMD batched-LOESS kernel used by `loess_batch`. Turns on `tsa`. |
+| `polars` | no | `polars ^0.54` | The [`polars_compat`](./polars.md) adapters (`Series` / `DataFrame` in, same out). Turns on `tsa`. |
 
-Enable one or both:
+To build only one part, switch the defaults off:
 
 ```toml
 [dependencies]
-gannet-stats = { version = "0.1", features = ["arrow", "polars"] }
+gannet = { version = "0.1", default-features = false, features = ["catch22"] }
+```
+
+Enable one or both adapters:
+
+```toml
+[dependencies]
+gannet = { version = "0.1", features = ["arrow", "polars"] }
 ```
 
 When **both** are enabled, `polars_compat::loess_batch` routes through
@@ -29,7 +39,7 @@ the shared SIMD kernel instead of the scalar rayon fallback.
 
 ## Toolchain
 
-`gannet-stats` builds on stable Rust (MSRV is whatever the latest
+`gannet` builds on stable Rust (MSRV is whatever the latest
 `thiserror` and `rayon` require — currently 1.74). No nightly
 features, no BLAS, no C deps. The SIMD kernels in `transforms` and
 `loess_batch` use hand-rolled `core::arch` intrinsics (`unsafe`
@@ -38,8 +48,8 @@ inside the dispatch boundary, runtime-gated on CPUID).
 ## Verifying the install
 
 ```rust
-use gannet_stats::stl;
-use gannet_stats::StlOpts;
+use gannet::stl;
+use gannet::StlOpts;
 
 fn main() {
     let y: Vec<f64> = (0..144).map(|i| (i as f64 * 0.5).sin()).collect();

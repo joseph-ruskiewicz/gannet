@@ -3,7 +3,7 @@
 Enable the `polars` feature:
 
 ```toml
-gannet-stats = { version = "0.1", features = ["polars"] }
+gannet = { version = "0.1", features = ["polars"] }
 ```
 
 Same shape as the [Arrow adapter](./arrow.md), but the input is a
@@ -15,8 +15,8 @@ Polars `Series` or `DataFrame` and the output is too. Cost: one
 ```rust,no_run
 # #[cfg(feature = "polars")]
 # {
-use gannet_stats::polars_compat;
-use gannet_stats::{StlOpts, Missing};
+use gannet::polars_compat;
+use gannet::{StlOpts, Missing};
 use polars::prelude::*;
 
 let y: Series = /* ... */;
@@ -33,8 +33,8 @@ let decomp = polars_compat::stl(&y, StlOpts::new(12))?;
 ```rust,no_run
 # #[cfg(feature = "polars")]
 # {
-use gannet_stats::polars_compat;
-use gannet_stats::{StlOpts, Missing};
+use gannet::polars_compat;
+use gannet::{StlOpts, Missing};
 use polars::prelude::*;
 
 // prices: a DataFrame with one Float64 column per ticker
@@ -60,8 +60,8 @@ algorithm runs, pass `Missing::Interpolate`:
 ```rust,no_run
 # #[cfg(feature = "polars")]
 # {
-use gannet_stats::polars_compat;
-use gannet_stats::{StlOpts, Missing};
+use gannet::polars_compat;
+use gannet::{StlOpts, Missing};
 
 // STL: per-opts
 let d = polars_compat::stl(&y_with_nulls, StlOpts {
@@ -88,7 +88,7 @@ scalar rayon-over-columns fallback. On a 50-column DataFrame at
 `n = 5 000`, that's a ~40× speedup.
 
 ```toml
-gannet-stats = { version = "0.1", features = ["polars", "arrow"] }
+gannet = { version = "0.1", features = ["polars", "arrow"] }
 ```
 
 ## What's not in the adapter
@@ -100,7 +100,7 @@ API directly:
 ```rust,no_run
 # #[cfg(feature = "polars")]
 # {
-use gannet_stats::{arima, ArimaOpts};
+use gannet::{arima, ArimaOpts};
 use polars::prelude::*;
 
 let s: Series = /* ... */;

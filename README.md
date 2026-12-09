@@ -1,23 +1,12 @@
 # gannet
 
-Pure-Rust statistical modeling, statsmodels-inspired. LOESS smoothing
-and Cleveland 1990 STL / classical seasonal decomposition.
-
-## Crates
-
-This repository is a Cargo workspace.
-
-| Crate | Path | What it is |
-| --- | --- | --- |
-| `gannet-stats` | `crates/gannet-stats` | The statistics and time-series library. Everything below documents this crate. |
-| `gannet` | `crates/gannet` | A facade with no logic of its own. It re-exports `gannet-stats` as `gannet::stats`. |
-
-Depend on either one. `use gannet_stats::stl` and
-`use gannet::stats::stl` reach the same function.
+Fast time-series analysis and feature extraction in pure Rust,
+statsmodels-inspired. LOESS smoothing, STL and classical seasonal
+decomposition, ARIMA, Holt-Winters, and the catch22 feature set.
 
 ## Documentation
 
-- **API reference** — <https://docs.rs/gannet-stats>
+- **API reference** — <https://docs.rs/gannet>
 - **User guide** — <https://joseph-ruskiewicz.github.io/gannet/>
   (worked examples per module; the long-form companion to the API
   reference)
@@ -28,13 +17,29 @@ Add the dependency:
 
 ```toml
 [dependencies]
-gannet-stats = "0.1"
+gannet = "0.1"
+```
+
+Everything ships in one crate, and Cargo features choose the parts:
+
+| Feature | Default | Module | What it adds |
+| --- | --- | --- | --- |
+| `tsa` | yes | `gannet::tsa` | STL, seasonal decomposition, ARIMA, Holt-Winters, diagnostics, stationarity tests |
+| `catch22` | yes | `gannet::transformers::catch22` | The catch22 / catch24 feature set. Pulls in `realfft`. |
+| `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `tsa`. |
+| `polars` | no | `gannet::polars_compat` | Polars adapters. Turns on `tsa`. |
+
+`gannet::smoothing` (LOESS) and `gannet::transforms` are always
+available. To build only what you use:
+
+```toml
+gannet = { version = "0.1", default-features = false, features = ["catch22"] }
 ```
 
 Decompose a seasonal series:
 
 ```rust
-use gannet_stats::{stl, StlOpts};
+use gannet::{stl, StlOpts};
 
 fn main() {
     // 12 years of monthly data (n = 144, period = 12).
@@ -54,7 +59,7 @@ Common options use struct-update syntax. For example, robust STL on
 data with outliers, with a stationary seasonal pattern and NaN handling:
 
 ```rust
-use gannet_stats::{stl, StlOpts, SeasonalWindow, Missing};
+use gannet::{stl, StlOpts, SeasonalWindow, Missing};
 
 let d = stl(&y, StlOpts {
     seasonal_window: SeasonalWindow::Periodic,
@@ -68,7 +73,7 @@ For multiplicative series (e.g. AirPassengers, where seasonal amplitude
 grows with the level):
 
 ```rust
-use gannet_stats::{stl, StlOpts, DecomposeMode};
+use gannet::{stl, StlOpts, DecomposeMode};
 
 let d = stl(&y, StlOpts {
     mode: DecomposeMode::Multiplicative,
@@ -82,7 +87,7 @@ let d = stl(&y, StlOpts {
 LOESS on its own:
 
 ```rust
-use gannet_stats::loess;
+use gannet::loess;
 
 let smoothed = loess(&y, 0.3, 1)?;  // span = 30%, degree = 1
 ```
@@ -91,7 +96,7 @@ Classical centered-MA decomposition (faster than STL, NaN edges at the
 first/last `period/2` positions):
 
 ```rust
-use gannet_stats::{seasonal_decompose, SeasonalDecomposeOpts};
+use gannet::{seasonal_decompose, SeasonalDecomposeOpts};
 
 let d = seasonal_decompose(&y, SeasonalDecomposeOpts::new(12))?;
 ```
@@ -145,12 +150,12 @@ batched variants (`stl_batch`, `loess_batch`, `seasonal_decompose_batch`)
 Enable the `arrow` feature:
 
 ```toml
-gannet-stats = { version = "...", features = ["arrow"] }
+gannet = { version = "...", features = ["arrow"] }
 ```
 
 ```rust
-use gannet_stats::arrow_compat;
-use gannet_stats::StlOpts;
+use gannet::arrow_compat;
+use gannet::StlOpts;
 
 let smoothed = arrow_compat::loess(&series, 0.3, 1)?;
 let decomp   = arrow_compat::stl(&series, StlOpts::new(12))?;
@@ -165,8 +170,8 @@ operation to every column of a `RecordBatch` in parallel (rayon over
 columns), preserving the input schema:
 
 ```rust
-use gannet_stats::arrow_compat;
-use gannet_stats::StlOpts;
+use gannet::arrow_compat;
+use gannet::StlOpts;
 
 // stocks: a RecordBatch with one Float64 column per ticker
 let trends = arrow_compat::stl_batch(&stocks, StlOpts::new(252))?.trend;
@@ -193,12 +198,12 @@ compile time, binary size, or dependency graph.
 Enable the `polars` feature:
 
 ```toml
-gannet-stats = { version = "...", features = ["polars"] }
+gannet = { version = "...", features = ["polars"] }
 ```
 
 ```rust
-use gannet_stats::polars_compat;
-use gannet_stats::{StlOpts, Missing};
+use gannet::polars_compat;
+use gannet::{StlOpts, Missing};
 use polars::prelude::*;
 
 let y_series: Series = /* ... */;
@@ -235,7 +240,7 @@ nulls instead, pass `Missing::Interpolate` — for `stl` /
 `loess_batch` it's a function parameter:
 
 ```rust
-use gannet_stats::{StlOpts, Missing};
+use gannet::{StlOpts, Missing};
 
 // STL: per-opts
 let d = polars_compat::stl(&y_with_nulls, StlOpts {
@@ -266,8 +271,8 @@ falls back to rayon-over-columns scalar LOESS.
 ## statsmodels parity
 
 Every numerical routine has a parity test against statsmodels — see
-`crates/gannet-stats/tests/golden/`. Goldens are regenerated by
-`python3 crates/gannet-stats/tests/golden/generate.py` and committed to the repo so cargo test
+`tests/golden/`. Goldens are regenerated by
+`python3 tests/golden/generate.py` and committed to the repo so cargo test
 runs without Python.
 
 | Module | Tolerance vs statsmodels |
@@ -295,7 +300,7 @@ so we're comparing per-point fits in both directions.
 
 Single-series, large n:
 
-| Operation | size | gannet-stats | statsmodels / pycatch22 | R 4.6 |
+| Operation | size | gannet | statsmodels / pycatch22 | R 4.6 |
 | --- | --- | ---: | ---: | ---: |
 | LOESS                  | n=5 000              | **7.9** | 79.6 | 40.1 |
 | STL                    | n=2 880, period=24   | **1.7** | 11.7 |  2.4 |
@@ -307,7 +312,7 @@ Single-series, large n:
 
 Batched, 50 series at a time:
 
-| Operation | size | gannet-stats | statsmodels loop | R loop |
+| Operation | size | gannet | statsmodels loop | R loop |
 | --- | --- | ---: | ---: | ---: |
 | `stl_batch`                | 50 × n=2 880  | **30.5** |   574 |   122 |
 | `loess_batch` (simd)       | 50 × n=5 000  | **36.6** |  3 914 |  2 016 |
@@ -315,12 +320,12 @@ Batched, 50 series at a time:
 
 R's stl/lowess Fortran beats statsmodels' Python port by 2–27× single-
 series; statsmodels' `seasonal_decompose` beats R's `decompose()` by
-5–6×. gannet-stats wins both at large n and dominates the multi-series
+5–6×. gannet wins both at large n and dominates the multi-series
 workloads (R and statsmodels have no native batched form).
 
 Full tables below.
 
-| Operation | Size | gannet-stats | statsmodels | R 4.6 |
+| Operation | Size | gannet | statsmodels | R 4.6 |
 | --- | --- | ---: | ---: | ---: |
 | LOESS (deg=1, span=0.3)   | n=100              | 0.034 ms | 0.558 ms |    0.021 ms |
 | LOESS (deg=1, span=0.3)   | n=1 000            | 0.528 ms | 7.547 ms |    1.652 ms |
@@ -337,7 +342,7 @@ Full tables below.
 
 ### catch22 / catch24 vs pycatch22 vs canonical C
 
-`gannet_stats::catch22::catch24(&y)` (22 catch22 features + `DN_Mean` +
+`gannet::transformers::catch22::catch24(&y)` (22 catch22 features + `DN_Mean` +
 `DN_Spread_Std`) versus
 [`pycatch22.catch22_all(y, catch24=True)`](https://github.com/DynamicsAndNeuralSystems/pycatch22)
 versus the upstream
@@ -345,10 +350,10 @@ versus the upstream
 built locally with `gcc -O3`. Same Gaussian inputs in all three columns
 (xorshift64 + Box–Muller, identical seeds). Reproduce with
 `cargo run --release --example bench_catch22`,
-`python3 crates/gannet-stats/tests/golden/bench_catch22_pycatch22.py`, and the harness in
-[`crates/gannet-stats/benchmarks/catch22_c/`](crates/gannet-stats/benchmarks/catch22_c/).
+`python3 tests/golden/bench_catch22_pycatch22.py`, and the harness in
+[`benchmarks/catch22_c/`](benchmarks/catch22_c/).
 
-| n        | gannet-stats | canonical C | pycatch22 | rust speedup vs C |
+| n        | gannet | canonical C | pycatch22 | rust speedup vs C |
 | ---:     |       ---: |        ---: |      ---: |              ---: |
 | 200      |   0.075 ms |    0.466 ms |  0.449 ms |              6.2× |
 | 1 000    |   0.139 ms |    2.311 ms |  2.524 ms |             16.6× |
@@ -366,7 +371,7 @@ gap widens with n.
 
 The 22 features fan out across `rayon` workers; one FFT-based
 autocorrelation pass is shared by 6 of them; a single
-[order-statistic Fenwick tree](crates/gannet-stats/src/catch22/features.rs)
+[order-statistic Fenwick tree](src/transformers/catch22/features.rs)
 replaces the O(n_thresh × N) outlier-threshold scan in
 `DN_OutlierInclude` with O((N + n_thresh) log N). At n=20 000 this
 matches the polars-timeseries plugin benchmark (~113× over pycatch22)
@@ -421,15 +426,15 @@ structure of `T` (column 0 + super-diagonal shift) — every step of
 cut the SARIMA times roughly **5×** and pulled non-seasonal MLE down
 ~30 % as well.
 
-**gannet-stats CSS-ML vs R arima** (both Kalman MLE with CSS seeds):
-gannet-stats is **1.5–3× faster** on non-seasonal models and **2.5-4.7×
+**gannet CSS-ML vs R arima** (both Kalman MLE with CSS seeds):
+gannet is **1.5–3× faster** on non-seasonal models and **2.5-4.7×
 faster on SARIMA** (6.6 ms vs 16.2 ms at n=144; 6.7 ms vs 31.6 ms at
 n=288). The companion-form structure-aware Kalman kernel + analytic
 gradient (with branch-free hot loops and no per-step allocation)
 beat R's Fortran reference implementation across the board.
 
-**gannet-stats MLE vs statsmodels SARIMAX** (same Gaussian Kalman
-objective, both default-optimised): gannet-stats is **3–18× faster**
+**gannet MLE vs statsmodels SARIMAX** (same Gaussian Kalman
+objective, both default-optimised): gannet is **3–18× faster**
 across every workload.
 
 **CSS path** (different objective — faster, slightly less efficient
@@ -439,14 +444,14 @@ multiplier on SARIMA at long horizons.
 R wins one cell strictly (ARIMA(0,1,1) n=2880, where its IMA(1,1)
 fast path is essentially free), and beats us on SARIMA where the
 optimizer choice matters more than the kernel speed. Everywhere else,
-gannet-stats is at least competitive and usually faster.
+gannet is at least competitive and usually faster.
 
 Reproduce with:
 
 ```sh
 cargo run --release --example bench_arima
-python3 crates/gannet-stats/tests/golden/bench_arima_statsmodels.py
-Rscript crates/gannet-stats/tests/golden/bench_arima_r.R
+python3 tests/golden/bench_arima_statsmodels.py
+Rscript tests/golden/bench_arima_r.R
 ```
 
 #### auto_arima vs pmdarima
@@ -470,11 +475,11 @@ airline n=288 is honest: our Nelder-Mead × iterative Lyapunov ×
 stepwise candidates is a slow inner triple on a 13-dimensional state
 space.)
 
-- **gannet-stats CSS (default) vs pmdarima**: gannet-stats is **6–525×
+- **gannet CSS (default) vs pmdarima**: gannet is **6–525×
   faster** end-to-end on `auto_arima`, with the biggest multiplier on
   seasonal models (where pmdarima fits ~50 SARIMAX candidates each at
   ~1 s).
-- **gannet-stats MLE vs pmdarima** (same Gaussian Kalman objective):
+- **gannet MLE vs pmdarima** (same Gaussian Kalman objective):
   pmdarima wins. Our Nelder-Mead optimiser is slower than scipy's
   L-BFGS-B once the parameter space gets non-trivial. A
   strong-Wolfe-L-BFGS port is the natural fix; see Roadmap.
@@ -483,7 +488,7 @@ Reproduce with:
 
 ```sh
 cargo run --release --example bench_auto_arima
-python3 crates/gannet-stats/tests/golden/bench_auto_arima_pmdarima.py
+python3 tests/golden/bench_auto_arima_pmdarima.py
 ```
 
 #### Scaling: ARIMA(1, 1, 1) from n=10⁴ to n=10⁷
@@ -512,7 +517,7 @@ Everything is **O(n)** as expected — Kalman filters and CSS recursions
 all touch each point a constant number of times. What varies is the
 constant:
 
-- **gannet-stats CSS** wins overall at ~0.7-1.0 µs/pt — it skips the
+- **gannet CSS** wins overall at ~0.7-1.0 µs/pt — it skips the
   Kalman filter entirely.
 - **R `stats::arima`** is the standout at ~1.4 µs/pt for the Kalman
   MLE objective: mature Fortran/C, decades of tuning. We lose to R by
@@ -520,7 +525,7 @@ constant:
 - **statsmodels SARIMAX** is ~15× slower than R per point. The
   hot-path Kalman filter is Cython, but each L-BFGS optim step pays
   Python wrapping overhead that compounds at large n.
-- **gannet-stats MLE / CSS-ML at n=10⁷** would project to ~50-70 s
+- **gannet MLE / CSS-ML at n=10⁷** would project to ~50-70 s
   (linear extrapolation); we skip them in the script because they're
   not interesting numbers — the time is dominated by Nelder-Mead
   iterations, not by the per-point cost.
@@ -534,8 +539,8 @@ Reproduce with:
 
 ```sh
 cargo run --release --example bench_scaling
-Rscript crates/gannet-stats/tests/golden/bench_scaling_r.R
-python3 crates/gannet-stats/tests/golden/bench_scaling_statsmodels.py
+Rscript tests/golden/bench_scaling_r.R
+python3 tests/golden/bench_scaling_statsmodels.py
 ```
 
 ### Transforms — `min_max_scale` from n=10⁴ to n=10⁹
@@ -544,7 +549,7 @@ The SIMD transforms scale linearly until DRAM bandwidth takes over. One
 fit per cell, uniform-random doubles, single-threaded — the AVX2 + FMA
 kernel runs four lanes wide on the M2 Pro.
 
-| n | gannet-stats | R 4.6 | rust speedup |
+| n | gannet | R 4.6 | rust speedup |
 | ---: | ---: | ---: | ---: |
 | 10 000        |     0.02 ms |       0.14 ms |     7× |
 | 100 000       |     0.20 ms |       2.59 ms |    13× |
@@ -556,7 +561,7 @@ kernel runs four lanes wide on the M2 Pro.
 
 Throughput in ns per element (constant means linear scaling):
 
-| n | gannet-stats | R 4.6 |
+| n | gannet | R 4.6 |
 | ---: | ---: | ---: |
 | 10 000      |  1.96 | 13.90 |
 | 100 000     |  1.98 | 25.92 |
@@ -568,7 +573,7 @@ Throughput in ns per element (constant means linear scaling):
 
 Three regimes:
 
-- **n ≤ 10⁸ (compute-bound)**: gannet-stats holds ~1–2 ns/elem — close to
+- **n ≤ 10⁸ (compute-bound)**: gannet holds ~1–2 ns/elem — close to
   the theoretical limit of one AVX2 cycle per 4-element chunk. R sits at
   13–18 ns/elem because it makes three passes (`min(x)`, `max(x)`, then
   the rescale expression) and allocates intermediates that scale with
@@ -578,7 +583,7 @@ Three regimes:
   set stays warm in DRAM.
 - **n ≥ 5 × 10⁸ (bandwidth-bound)**: peak resident memory exceeds the
   last-level cache and both implementations slow down per-element.
-  gannet-stats stays ~4× ahead because it does **two passes** (fused
+  gannet stays ~4× ahead because it does **two passes** (fused
   `finite_min_max` + `affine_into`) vs R's three, and writes into a
   single pre-allocated `Vec` rather than allocating fresh result
   vectors at each step.
@@ -603,7 +608,7 @@ Rscript -e 'minmax <- function(x) (x - min(x)) / (max(x) - min(x))
 
 ### Batched (50 series per call)
 
-Decomposing 50 independent series at once. gannet-stats parallelises over
+Decomposing 50 independent series at once. gannet parallelises over
 columns with rayon (`arrow_compat::*_batch`, `arrow` feature enabled);
 `loess_batch` (degree 0/1) additionally runs through a hand-rolled
 `core::arch` cross-column SIMD kernel — AVX2 + FMA on x86_64 (gated on
@@ -612,7 +617,7 @@ fallback elsewhere.
 statsmodels has no native batched form, so the Python column is a
 straight Python loop over the same 50 series.
 
-| Operation | Size | gannet-stats `*_batch` | statsmodels loop | R loop |
+| Operation | Size | gannet `*_batch` | statsmodels loop | R loop |
 | --- | --- | ---: | ---: | ---: |
 | `stl_batch`                | 50 × n=720,   period=12 |   5.7 ms |    76.2 ms |    18.3 ms |
 | `stl_batch`                | 50 × n=1 000, period=12 |   7.7 ms |   105.2 ms |    24.2 ms |
@@ -628,8 +633,8 @@ Reproduce with:
 ```sh
 cargo run --release --example bench                  # core benches
 cargo run --release --features arrow --example bench # + batched (uses core::arch SIMD)
-python3 crates/gannet-stats/tests/golden/bench_statsmodels.py
-Rscript crates/gannet-stats/tests/golden/bench_r.R
+python3 tests/golden/bench_statsmodels.py
+Rscript tests/golden/bench_r.R
 ```
 
 LOESS gains a parallel inner loop. `seasonal_decompose` is an O(n) routine
@@ -638,7 +643,7 @@ second layer of parallelism (rayon over columns) for multi-series workloads.
 
 **vs R**: R's Fortran inner loops are extremely tight, so R beats us on
 small-n single-series (n ≤ ~500 for LOESS, n ≤ ~1500 for STL). Past that
-crossover, gannet-stats' rayon parallelism amortizes its overhead and we
+crossover, gannet' rayon parallelism amortizes its overhead and we
 overtake — sometimes by a lot at large n. R's `decompose()` has heavy
 R-side per-call overhead; we beat it by 50–550× across all sizes.
 On batched workloads R has no native form and we lead consistently
@@ -655,13 +660,13 @@ code, roughly ordered by user-visible impact:
 - ~~**Optimiser tuning for the MLE path.**~~ Done. Four stages
   total: (1) Nelder-Mead default for the inner CSS / MLE objective;
   (2) strong-Wolfe L-BFGS for the seasonal MLE path
-  (`crates/gannet-stats/src/tsa/arima/lbfgs.rs`); (3) analytic Kalman gradient
+  (`src/tsa/arima/lbfgs.rs`); (3) analytic Kalman gradient
   (Koopman-style forward sensitivity propagation through the filter,
   with column-0 sparsity of `∂T` exploited so most per-parameter
   contributions are O(r²)); (4) companion-form structure-aware
   kernels (`t_x_tt`, `t_x`, `t_vec`) that exploit
   `T = phi · e_0ᵀ + S` to drop every `T·X·Tᵀ`, `T·X`, and `T·v` from
-  O(r³) / O(r²) to one order lower. Net result: gannet-stats is now
+  O(r³) / O(r²) to one order lower. Net result: gannet is now
   **faster than R's `arima`** on the SARIMA airline model (10.3 ms
   vs 16.2 ms at n=144).
 - ~~**Joint ARIMAX MLE.**~~ Done. `arima_with_exog` now fits

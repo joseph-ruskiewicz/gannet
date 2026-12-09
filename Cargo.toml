@@ -1,12 +1,96 @@
-[workspace]
-resolver = "2"
-members = ["crates/*"]
-
-[workspace.package]
+[package]
+name = "gannet"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/joseph-ruskiewicz/gannet"
+readme = "README.md"
+description = "Fast time-series analysis and feature extraction in pure Rust: LOESS, STL, seasonal_decompose, ARIMA, Holt-Winters, catch22"
+keywords = ["time-series", "statistics", "arima", "forecasting", "catch22"]
+categories = ["science", "mathematics"]
+exclude = ["/book", "/benchmarks", "/.github", "/.vscode"]
 
-[workspace.dependencies]
-gannet-stats = { path = "crates/gannet-stats", version = "0.1.0" }
+[dependencies]
+thiserror = "2"
+rayon = "1.12"
+# FFT-based autocorrelation and Welch PSD, used by `catch22`.
+realfft = { version = "3.5", optional = true }
+arrow   = { version = "59", optional = true, default-features = false }
+polars  = { version = "0.54", optional = true, default-features = false }
+
+[features]
+default = ["tsa", "catch22"]
+# Time-series analysis: STL, seasonal_decompose, ARIMA, Holt-Winters,
+# diagnostics, and stationarity tests, as `gannet::tsa`.
+tsa     = []
+# The catch22 / catch24 feature set, as `gannet::catch22`.
+catch22 = ["dep:realfft"]
+# Apache Arrow and Polars adapters. Both wrap `tsa` routines.
+arrow   = ["tsa", "dep:arrow"]
+polars  = ["tsa", "dep:polars"]
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+approx = "0.5"
+
+# Examples that need a feature beyond the always-on modules.
+[[example]]
+name = "arima_workflow"
+required-features = ["tsa"]
+
+[[example]]
+name = "arimax"
+required-features = ["tsa"]
+
+[[example]]
+name = "bench"
+required-features = ["tsa"]
+
+[[example]]
+name = "bench_arima"
+required-features = ["tsa"]
+
+[[example]]
+name = "bench_arimax"
+required-features = ["tsa"]
+
+[[example]]
+name = "bench_auto_arima"
+required-features = ["tsa"]
+
+[[example]]
+name = "bench_catch22"
+required-features = ["catch22"]
+
+[[example]]
+name = "bench_scaling"
+required-features = ["tsa"]
+
+[[example]]
+name = "bench_transforms"
+required-features = ["tsa"]
+
+[[example]]
+name = "box_cox_workflow"
+required-features = ["tsa"]
+
+[[example]]
+name = "catch22_features"
+required-features = ["catch22"]
+
+[[example]]
+name = "decomposition"
+required-features = ["tsa"]
+
+[[example]]
+name = "holt_winters"
+required-features = ["tsa"]
+
+[[example]]
+name = "stationarity"
+required-features = ["tsa"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
