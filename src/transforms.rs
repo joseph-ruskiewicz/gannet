@@ -270,9 +270,9 @@ fn lambda_pearsonr(y: &[f64]) -> Result<f64, BoxCoxError> {
 }
 
 /// Inverse standard-normal CDF via Acklam's algorithm (~1.15e-9
-/// accuracy). Private to this module; the same rational approximation
-/// lives in `tsa::arima` for prediction intervals.
-fn inv_phi(p: f64) -> f64 {
+/// accuracy). Also used by `stats::acf_confint`. The same rational
+/// approximation lives in `models::arima` for prediction intervals.
+pub(crate) fn inv_phi(p: f64) -> f64 {
     const A: [f64; 6] = [
         -3.969683028665376e+01,
         2.209460984245205e+02,

@@ -14,8 +14,8 @@ use polars::prelude::*;
 
 use crate::error::{LoessError, SeasonalDecomposeError, StlError};
 use crate::smoothing::loess as core_loess;
-use crate::tsa::seasonal::interpolate_missing;
-use crate::tsa::{
+use crate::models::seasonal::interpolate_missing;
+use crate::models::{
     seasonal_decompose as core_sd, stl as core_stl, Missing, SeasonalDecomposeOpts, StlOpts,
 };
 
@@ -117,7 +117,7 @@ pub struct PolarsDecomposition {
     pub residual: Series,
 }
 
-fn decomp_to_struct(d: crate::tsa::Decomposition) -> PolarsDecomposition {
+fn decomp_to_struct(d: crate::models::Decomposition) -> PolarsDecomposition {
     PolarsDecomposition {
         trend:    Series::new("trend".into(),    d.trend),
         seasonal: Series::new("seasonal".into(), d.seasonal),
@@ -248,7 +248,7 @@ pub fn stl_batch(
 ) -> Result<PolarsDecompositionBatch, PolarsCompatError> {
     use rayon::prelude::*;
     let cols = validated_columns(df, opts.missing)?;
-    let parts: Result<Vec<crate::tsa::Decomposition>, StlError> =
+    let parts: Result<Vec<crate::models::Decomposition>, StlError> =
         cols.par_iter().map(|c| core_stl(c, opts.clone())).collect();
     let parts = parts?;
     let n = if cols.is_empty() { 0 } else { cols[0].len() };
@@ -275,7 +275,7 @@ pub fn seasonal_decompose_batch(
 ) -> Result<PolarsDecompositionBatch, PolarsCompatError> {
     use rayon::prelude::*;
     let cols = validated_columns(df, opts.missing)?;
-    let parts: Result<Vec<crate::tsa::Decomposition>, SeasonalDecomposeError> =
+    let parts: Result<Vec<crate::models::Decomposition>, SeasonalDecomposeError> =
         cols.par_iter().map(|c| core_sd(c, opts.clone())).collect();
     let parts = parts?;
     let n = if cols.is_empty() { 0 } else { cols[0].len() };

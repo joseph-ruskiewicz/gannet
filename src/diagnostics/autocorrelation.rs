@@ -1,8 +1,9 @@
-//! Residual diagnostics for time-series models.
+//! The Ljung-Box test for serial correlation, most often run on the
+//! residuals of a fitted ARMA / ARIMA / SARIMA.
 //!
-//! Currently: the **Ljung-Box** test for serial correlation in the
-//! residuals of a fitted ARMA / ARIMA / SARIMA. Under the null that the
-//! residuals are uncorrelated white noise, the statistic
+//! It turns the first `h` autocorrelations (see
+//! [`acf`](crate::stats::acf)) into one statistic. Under the null that
+//! the residuals are uncorrelated white noise,
 //!
 //! ```text
 //! Q = n · (n + 2) · Σ_{k=1..h} ρ̂_k² / (n − k)
@@ -13,6 +14,8 @@
 //! (`p + q` for non-seasonal, `p + q + P + Q` for seasonal). Reject the
 //! null (residuals show autocorrelation) when `Q` exceeds the χ² critical
 //! value or, equivalently, when `p_value < α`.
+
+use crate::stats::acf;
 
 /// Result of a Ljung-Box test.
 #[derive(Debug, Clone, Copy)]
@@ -38,21 +41,15 @@ pub struct LjungBox {
 ///   model residuals.
 pub fn ljung_box(residuals: &[f64], lags: usize, fitted_params: usize) -> LjungBox {
     let n = residuals.len();
-    let mean: f64 = residuals.iter().sum::<f64>() / n as f64;
-    let centered: Vec<f64> = residuals.iter().map(|r| r - mean).collect();
-    let denom: f64 = centered.iter().map(|v| v * v).sum();
+    // Autocorrelations are undefined for a constant series; count them as
+    // zero so the test reports "no evidence" instead of NaN.
+    let rho = acf(residuals, lags.min(n.saturating_sub(1)));
 
     let mut q = 0.0;
-    for k in 1..=lags {
-        if k >= n {
-            break;
+    for (k, &rho_k) in rho.iter().enumerate().skip(1) {
+        if rho_k.is_finite() {
+            q += rho_k * rho_k / (n - k) as f64;
         }
-        let mut num = 0.0;
-        for t in k..n {
-            num += centered[t] * centered[t - k];
-        }
-        let rho_k = if denom > 0.0 { num / denom } else { 0.0 };
-        q += rho_k * rho_k / (n - k) as f64;
     }
     q *= (n as f64) * (n as f64 + 2.0);
 
@@ -125,6 +122,25 @@ mod tests {
         // 99th percentile of χ²(10) is 23.21; survival should be ≈ 0.01.
         let s = chi2_survival(23.21, 10.0);
         assert!((s - 0.01).abs() < 0.01, "got {s}");
+    }
+    fn series(n: usize) -> Vec<f64> {
+        (0..n)
+            .map(|t| ((t * t * 7 + 3 * t) % 23) as f64 + 0.1 * t as f64)
+            .collect()
+    }
+    #[test]
+    fn ljung_box_matches_statsmodels() {
+        // `acorr_ljungbox(series(60), lags=[8])`: Q = 19.023829.
+        let r = ljung_box(&series(60), 8, 0);
+        assert!((r.q - 19.023829).abs() < 1e-6, "got {}", r.q);
+        assert_eq!(r.df, 8);
+    }
+
+    #[test]
+    fn ljung_box_constant_series_is_not_flagged() {
+        let r = ljung_box(&[3.0; 50], 10, 0);
+        assert_eq!(r.q, 0.0);
+        assert_eq!(r.p_value, 1.0);
     }
 
     #[test]

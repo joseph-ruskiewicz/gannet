@@ -17,15 +17,21 @@
 //! noise-free seasonal/linear data, and error conditions documented by
 //! both upstream APIs.
 //!
-//! Tests that depend on MLE-fitted (α, β, γ), boxcox preprocessing,
-//! damped trend, or `forecast()` extrapolation beyond the sample are not
-//! ported.
+//! Tests that depend on boxcox preprocessing, damped trend, or
+//! `forecast()` extrapolation beyond the sample are not ported.
+//!
+//! The estimation tests at the end are the exception to the no-parity
+//! rule: statsmodels lets the starting state be pinned to ours, and then
+//! its estimates of (α, β) are directly comparable.
 
-#![cfg(feature = "tsa")]
+#![cfg(feature = "models")]
 
 use approx::assert_relative_eq;
 use gannet::error::HoltWintersError;
-use gannet::tsa::{holt_winters, DecomposeMode, HoltWintersOpts};
+use gannet::models::{
+    auto_holt_winters, holt_winters, AutoHoltWintersOpts, DecomposeMode, HoltWintersFit,
+    HoltWintersOpts,
+};
 
 // ============================================================================
 // Simple exponential smoothing  —  statsmodels SimpleExpSmoothing
@@ -332,4 +338,295 @@ fn fitted_length_matches_input_length() {
     for v in &fit.fitted {
         assert!(v.is_finite(), "fitted value is not finite: {v}");
     }
+}
+
+// ============================================================================
+// Parameter estimation  —  auto_holt_winters
+// ============================================================================
+//
+// Reference estimates come from statsmodels 0.14.6 with the starting state
+// pinned to ours (`initialization_method="known"`), and from a direct
+// scipy L-BFGS-B minimisation of the same sum of squared errors. With the
+// starting state pinned, only the smoothing parameters are estimated, so
+// the answers are comparable.
+
+/// xorshift64 with a Box-Muller transform. The reference script uses the
+/// same generator, so both sides see the same series.
+struct Rng(u64);
+
+impl Rng {
+    fn uniform(&mut self) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn gauss(&mut self) -> f64 {
+        let a = self.uniform().max(1e-300);
+        let b = self.uniform();
+        (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+    }
+}
+
+/// A local linear trend: the level and slope both wander, plus noise.
+fn local_linear_trend(n: usize, seed: u64, sd_level: f64, sd_slope: f64, sd_obs: f64) -> Vec<f64> {
+    let mut rng = Rng(seed);
+    let (mut level, mut slope) = (10.0, 0.2);
+    (0..n)
+        .map(|_| {
+            slope += sd_slope * rng.gauss();
+            level += slope + sd_level * rng.gauss();
+            level + sd_obs * rng.gauss()
+        })
+        .collect()
+}
+
+/// A wandering level and slope with a slowly changing cycle of length `m`.
+fn seasonal_series(n: usize, seed: u64, m: usize) -> Vec<f64> {
+    let mut rng = Rng(seed);
+    let (mut level, mut slope) = (20.0, 0.1);
+    let mut cycle: Vec<f64> = (0..m)
+        .map(|k| 3.0 * (std::f64::consts::TAU * k as f64 / m as f64).sin())
+        .collect();
+    (0..n)
+        .map(|i| {
+            slope += 0.02 * rng.gauss();
+            level += slope + 0.3 * rng.gauss();
+            cycle[i % m] += 0.15 * rng.gauss();
+            level + cycle[i % m] + 0.5 * rng.gauss()
+        })
+        .collect()
+}
+
+/// The estimates must do at least as well as every point on a grid.
+fn assert_beats_grid(y: &[f64], fit: &HoltWintersFit, steps: usize, trend: bool, seasonal: bool) {
+    let axis = |on: bool| -> Vec<f64> {
+        if on {
+            (1..steps).map(|k| k as f64 / steps as f64).collect()
+        } else {
+            vec![0.0]
+        }
+    };
+    for alpha in axis(true) {
+        for &beta in &axis(trend) {
+            for &gamma in &axis(seasonal) {
+                // Zero would drop the component and change the starting
+                // state, so the grid stays strictly inside (0, 1).
+                let opts = HoltWintersOpts {
+                    alpha,
+                    beta,
+                    gamma,
+                    ..fit.opts.clone()
+                };
+                let sse = holt_winters(y, opts).unwrap().sse;
+                assert!(
+                    fit.sse <= sse * (1.0 + 1e-9),
+                    "grid point ({alpha}, {beta}, {gamma}) has sse {sse}, below the fit's {}",
+                    fit.sse
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn auto_ses_matches_statsmodels() {
+    let y = local_linear_trend(120, 0xD1B5_4A32_D192_ED03, 0.6, 0.0, 1.5);
+    assert_relative_eq!(y[0], 12.684959133972413, max_relative = 1e-12);
+    assert_relative_eq!(y[119], 49.54276010968101, max_relative = 1e-12);
+
+    let fit = auto_holt_winters(&y, AutoHoltWintersOpts::ses()).unwrap();
+    assert_relative_eq!(fit.opts.alpha, 0.531_141_886, epsilon = 1e-5);
+    assert_relative_eq!(fit.sse, 525.072_206_298_716_1, max_relative = 1e-9);
+    assert_eq!(fit.opts.beta, 0.0);
+    assert_eq!(fit.opts.gamma, 0.0);
+    assert_beats_grid(&y, &fit, 200, false, false);
+}
+
+#[test]
+fn auto_holt_matches_statsmodels_and_scipy() {
+    let y = local_linear_trend(150, 0x9E37_79B9_7F4A_7C15, 0.5, 0.05, 1.0);
+    assert_relative_eq!(y[0], 8.83022783356921, max_relative = 1e-12);
+    assert_relative_eq!(y[149], 32.28407906231655, max_relative = 1e-12);
+
+    let fit = auto_holt_winters(&y, AutoHoltWintersOpts::holt()).unwrap();
+    // statsmodels: 0.6050358013, 0.1990777183. scipy: 0.6050357800, 0.1990777305.
+    assert_relative_eq!(fit.opts.alpha, 0.605_035_79, epsilon = 1e-5);
+    assert_relative_eq!(fit.opts.beta, 0.199_077_72, epsilon = 1e-5);
+    assert_relative_eq!(fit.sse, 310.184_038_794_897_4, max_relative = 1e-9);
+    assert_beats_grid(&y, &fit, 50, true, false);
+}
+
+#[test]
+fn auto_seasonal_matches_scipy() {
+    let y = seasonal_series(144, 0x2545_F491_4F6C_DD1D, 12);
+    assert_relative_eq!(y[0], 20.608382373210883, max_relative = 1e-12);
+    assert_relative_eq!(y[143], 41.700065798923305, max_relative = 1e-12);
+
+    let fit = auto_holt_winters(&y, AutoHoltWintersOpts::seasonal(12)).unwrap();
+    // scipy puts beta on the boundary at 0, where the minimum is
+    // 113.33756874. Ours stops at the 0.0001 floor, just above it.
+    assert_relative_eq!(fit.opts.alpha, 0.375_862_13, epsilon = 2e-3);
+    assert_relative_eq!(fit.opts.gamma, 0.515_681_95, epsilon = 2e-3);
+    assert!(fit.opts.beta <= 2e-4, "beta = {}", fit.opts.beta);
+    assert!(fit.sse >= 113.337_568_74 * (1.0 - 1e-9));
+    assert_relative_eq!(fit.sse, 113.337_568_74, max_relative = 1e-3);
+    assert_beats_grid(&y, &fit, 12, true, true);
+    assert_eq!(fit.forecast(24).len(), 24);
+}
+
+#[test]
+fn auto_multiplicative_beats_grid() {
+    let y: Vec<f64> = seasonal_series(96, 0xABCD_EF01_2345_6789, 4)
+        .iter()
+        .map(|v| (v / 10.0).exp())
+        .collect();
+    let opts = AutoHoltWintersOpts {
+        mode: DecomposeMode::Multiplicative,
+        ..AutoHoltWintersOpts::seasonal(4)
+    };
+    let fit = auto_holt_winters(&y, opts).unwrap();
+    assert!(fit.sse.is_finite());
+    assert_beats_grid(&y, &fit, 12, true, true);
+}
+
+#[test]
+fn auto_result_is_the_plain_fit_at_the_estimates() {
+    let y = seasonal_series(100, 42, 7);
+    let fit = auto_holt_winters(&y, AutoHoltWintersOpts::seasonal(7)).unwrap();
+    let plain = holt_winters(&y, fit.opts.clone()).unwrap();
+    assert_eq!(fit.fitted, plain.fitted);
+    assert_eq!(fit.forecast(10), plain.forecast(10));
+    let sse: f64 = y.iter().zip(&fit.fitted).map(|(a, b)| (a - b) * (a - b)).sum();
+    assert_relative_eq!(fit.sse, sse, max_relative = 1e-12);
+    for p in [fit.opts.alpha, fit.opts.beta, fit.opts.gamma] {
+        assert!((1e-4..=1.0 - 1e-4).contains(&p), "estimate {p} outside the bounds");
+    }
+}
+
+#[test]
+fn auto_estimates_sit_at_the_limits_when_the_data_wants_them() {
+    // A random walk is best forecast by its last value: alpha -> 1.
+    let mut rng = Rng(5);
+    let mut level = 0.0;
+    let walk: Vec<f64> = (0..400)
+        .map(|_| {
+            level += rng.gauss();
+            level
+        })
+        .collect();
+    let fit = auto_holt_winters(&walk, AutoHoltWintersOpts::ses()).unwrap();
+    assert!(fit.opts.alpha > 0.9, "alpha = {}", fit.opts.alpha);
+
+    // Noise around a fixed mean is best forecast by a long average: alpha -> 0.
+    let noise: Vec<f64> = (0..400).map(|_| 50.0 + rng.gauss()).collect();
+    let fit = auto_holt_winters(&noise, AutoHoltWintersOpts::ses()).unwrap();
+    assert!(fit.opts.alpha < 0.1, "alpha = {}", fit.opts.alpha);
+}
+
+#[test]
+fn auto_holds_given_parameters_fixed() {
+    let y = seasonal_series(120, 9, 12);
+    let opts = AutoHoltWintersOpts {
+        alpha: Some(0.3),
+        gamma: Some(1.0),
+        ..AutoHoltWintersOpts::seasonal(12)
+    };
+    let fit = auto_holt_winters(&y, opts).unwrap();
+    assert_eq!(fit.opts.alpha, 0.3);
+    assert_eq!(fit.opts.gamma, 1.0);
+    assert!(fit.opts.beta > 0.0 && fit.opts.beta < 1.0);
+    let free = auto_holt_winters(&y, AutoHoltWintersOpts::seasonal(12)).unwrap();
+    assert!(free.sse <= fit.sse);
+
+    // Everything fixed: nothing to estimate, same as the plain call.
+    let opts = AutoHoltWintersOpts {
+        alpha: Some(0.4),
+        beta: Some(0.2),
+        ..AutoHoltWintersOpts::holt()
+    };
+    let fit = auto_holt_winters(&y, opts).unwrap();
+    let plain = holt_winters(
+        &y,
+        HoltWintersOpts {
+            beta: 0.2,
+            ..HoltWintersOpts::new(0.4)
+        },
+    )
+    .unwrap();
+    assert_eq!(fit.fitted, plain.fitted);
+
+    // A component fixed at zero is left out.
+    let opts = AutoHoltWintersOpts {
+        beta: Some(0.0),
+        ..AutoHoltWintersOpts::holt()
+    };
+    let fit = auto_holt_winters(&y, opts).unwrap();
+    let ses = auto_holt_winters(&y, AutoHoltWintersOpts::ses()).unwrap();
+    assert_eq!(fit.opts.beta, 0.0);
+    assert_eq!(fit.fitted, ses.fitted);
+}
+
+#[test]
+fn auto_does_not_depend_on_the_units_of_y() {
+    let y = local_linear_trend(150, 77, 0.5, 0.05, 1.0);
+    let base = auto_holt_winters(&y, AutoHoltWintersOpts::holt()).unwrap();
+    for scale in [1e-6, 1e6] {
+        let scaled: Vec<f64> = y.iter().map(|v| v * scale).collect();
+        let fit = auto_holt_winters(&scaled, AutoHoltWintersOpts::holt()).unwrap();
+        assert_relative_eq!(fit.opts.alpha, base.opts.alpha, epsilon = 1e-4);
+        assert_relative_eq!(fit.opts.beta, base.opts.beta, epsilon = 1e-4);
+    }
+}
+
+#[test]
+fn auto_errors() {
+    let ses = AutoHoltWintersOpts::ses;
+    assert_eq!(
+        auto_holt_winters(&[1.0, 2.0], ses()).unwrap_err(),
+        HoltWintersError::SeriesTooShort { n: 2, min: 3 }
+    );
+    assert_eq!(
+        auto_holt_winters(&[], ses()).unwrap_err(),
+        HoltWintersError::SeriesTooShort { n: 0, min: 3 }
+    );
+    let y: Vec<f64> = (0..8).map(|i| i as f64).collect();
+    assert_eq!(
+        auto_holt_winters(&y, AutoHoltWintersOpts::seasonal(4)).unwrap_err(),
+        HoltWintersError::SeriesTooShort { n: 8, min: 9 }
+    );
+    assert_eq!(
+        auto_holt_winters(&[1.0, f64::NAN, 3.0], ses()).unwrap_err(),
+        HoltWintersError::NonFinite
+    );
+    let bad = AutoHoltWintersOpts {
+        alpha: Some(1.5),
+        ..ses()
+    };
+    assert_eq!(
+        auto_holt_winters(&[1.0, 2.0, 3.0], bad).unwrap_err(),
+        HoltWintersError::InvalidAlpha(1.5)
+    );
+    let bad = AutoHoltWintersOpts {
+        beta: Some(-0.1),
+        ..AutoHoltWintersOpts::holt()
+    };
+    assert_eq!(
+        auto_holt_winters(&[1.0, 2.0, 3.0], bad).unwrap_err(),
+        HoltWintersError::InvalidBeta(-0.1)
+    );
+    let mult = AutoHoltWintersOpts {
+        mode: DecomposeMode::Multiplicative,
+        ..AutoHoltWintersOpts::seasonal(2)
+    };
+    assert!(matches!(
+        auto_holt_winters(&[1.0, 0.0, 2.0, 3.0, 4.0], mult).unwrap_err(),
+        HoltWintersError::NonPositiveForMultiplicative { .. }
+    ));
+
+    // A constant series fits perfectly at any parameters.
+    let fit = auto_holt_winters(&[4.0; 20], ses()).unwrap();
+    assert_eq!(fit.sse, 0.0);
+    assert_eq!(fit.forecast(3), vec![4.0; 3]);
 }

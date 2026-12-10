@@ -1,0 +1,597 @@
+//! Descriptive statistics: moments, quantiles, and rolling-window
+//! versions of the common summaries.
+//!
+//! The whole-series functions return `NaN` when the answer is undefined
+//! (an empty series, too few points, no variance) and let `NaN` in the
+//! input flow through to the output. The rolling functions return one
+//! value per input point, with `NaN` until the first full window.
+
+/// Arithmetic mean. `NaN` for an empty series.
+///
+/// ```
+/// use gannet::stats::mean;
+///
+/// assert_eq!(mean(&[1.0, 2.0, 6.0]), 3.0);
+/// ```
+pub fn mean(y: &[f64]) -> f64 {
+    if y.is_empty() {
+        return f64::NAN;
+    }
+    y.iter().sum::<f64>() / y.len() as f64
+}
+
+/// Variance with `ddof` delta degrees of freedom: the sum of squared
+/// deviations from the mean, divided by `n − ddof`.
+///
+/// Pass `1` for the usual sample variance (R's `var`, pandas' default)
+/// and `0` for the population variance (NumPy's default). `NaN` when the
+/// series has `ddof` points or fewer.
+///
+/// ```
+/// use gannet::stats::variance;
+///
+/// let y = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0];
+/// assert_eq!(variance(&y, 0), 4.0);
+/// assert!((variance(&y, 1) - 32.0 / 7.0).abs() < 1e-12);
+/// ```
+pub fn variance(y: &[f64], ddof: usize) -> f64 {
+    let n = y.len();
+    if n <= ddof {
+        return f64::NAN;
+    }
+    let m = mean(y);
+    let ss: f64 = y.iter().map(|v| (v - m) * (v - m)).sum();
+    ss / (n - ddof) as f64
+}
+
+/// Standard deviation: the square root of [`variance`] with the same
+/// `ddof`.
+///
+/// ```
+/// use gannet::stats::std_dev;
+///
+/// assert_eq!(std_dev(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0], 0), 2.0);
+/// ```
+pub fn std_dev(y: &[f64], ddof: usize) -> f64 {
+    variance(y, ddof).sqrt()
+}
+
+/// Central moments 2, 3, and 4 about the mean, each divided by `n`.
+fn central_moments(y: &[f64]) -> (f64, f64, f64) {
+    let n = y.len() as f64;
+    let m = mean(y);
+    let (mut m2, mut m3, mut m4) = (0.0, 0.0, 0.0);
+    for v in y {
+        let d = v - m;
+        let d2 = d * d;
+        m2 += d2;
+        m3 += d2 * d;
+        m4 += d2 * d2;
+    }
+    (m2 / n, m3 / n, m4 / n)
+}
+
+/// Skewness: the third standardized moment, `m₃ / m₂^1.5`.
+///
+/// Zero for a symmetric series, positive when the long tail is on the
+/// right. This is the plain moment estimator with no small-sample
+/// correction, the one `scipy.stats.skew` returns by default. `NaN` for
+/// an empty or constant series.
+///
+/// ```
+/// use gannet::stats::skewness;
+///
+/// assert_eq!(skewness(&[1.0, 2.0, 3.0, 4.0, 5.0]), 0.0);
+/// assert!(skewness(&[1.0, 1.0, 1.0, 10.0]) > 0.0);
+/// ```
+pub fn skewness(y: &[f64]) -> f64 {
+    if y.is_empty() {
+        return f64::NAN;
+    }
+    let (m2, m3, _) = central_moments(y);
+    if !(m2 > 0.0) {
+        return f64::NAN;
+    }
+    m3 / (m2 * m2.sqrt())
+}
+
+/// Excess kurtosis: the fourth standardized moment minus three,
+/// `m₄ / m₂² − 3`.
+///
+/// Zero for a normal distribution, positive for heavier tails. This is
+/// the plain moment estimator with no small-sample correction, the one
+/// `scipy.stats.kurtosis` returns by default. Add `3` for the raw
+/// (Pearson) kurtosis. `NaN` for an empty or constant series.
+///
+/// ```
+/// use gannet::stats::kurtosis;
+///
+/// // A two-point distribution has the lowest kurtosis there is.
+/// assert_eq!(kurtosis(&[-1.0, 1.0, -1.0, 1.0]), -2.0);
+/// ```
+pub fn kurtosis(y: &[f64]) -> f64 {
+    if y.is_empty() {
+        return f64::NAN;
+    }
+    let (m2, _, m4) = central_moments(y);
+    if !(m2 > 0.0) {
+        return f64::NAN;
+    }
+    m4 / (m2 * m2) - 3.0
+}
+
+/// The `q`-quantile of a series, with `q` in `[0, 1]`.
+///
+/// Uses linear interpolation between the two nearest order statistics:
+/// NumPy's default and R's `type = 7`. `quantile(y, 0.5)` is the median.
+///
+/// `NaN` if the series is empty, holds a `NaN`, or `q` is outside
+/// `[0, 1]`. This sorts a copy of the series on every call. For several
+/// quantiles of one series, [`quantiles`] sorts once.
+///
+/// ```
+/// use gannet::stats::quantile;
+///
+/// let y = [3.0, 1.0, 4.0, 2.0];
+/// assert_eq!(quantile(&y, 0.5), 2.5);
+/// assert_eq!(quantile(&y, 1.0), 4.0);
+/// ```
+pub fn quantile(y: &[f64], q: f64) -> f64 {
+    quantiles(y, &[q])[0]
+}
+
+/// Several quantiles of one series: `quantile(y, q)` for each `q` in
+/// `qs`, in the order given, with one sort.
+///
+/// ```
+/// use gannet::stats::quantiles;
+///
+/// let y = [3.0, 1.0, 4.0, 2.0, 5.0];
+/// assert_eq!(quantiles(&y, &[0.0, 0.25, 0.5, 1.0]), vec![1.0, 2.0, 3.0, 5.0]);
+/// ```
+pub fn quantiles(y: &[f64], qs: &[f64]) -> Vec<f64> {
+    if y.is_empty() || y.iter().any(|v| v.is_nan()) {
+        return vec![f64::NAN; qs.len()];
+    }
+    let mut sorted = y.to_vec();
+    sorted.sort_unstable_by(f64::total_cmp);
+    qs.iter().map(|&q| quantile_sorted(&sorted, q)).collect()
+}
+
+/// Median: the 0.5 [`quantile`].
+///
+/// ```
+/// use gannet::stats::median;
+///
+/// assert_eq!(median(&[5.0, 1.0, 3.0]), 3.0);
+/// ```
+pub fn median(y: &[f64]) -> f64 {
+    quantile(y, 0.5)
+}
+
+fn quantile_sorted(sorted: &[f64], q: f64) -> f64 {
+    if !(0.0..=1.0).contains(&q) {
+        return f64::NAN;
+    }
+    let pos = q * (sorted.len() - 1) as f64;
+    let lo = pos.floor() as usize;
+    let hi = pos.ceil() as usize;
+    let frac = pos - lo as f64;
+    sorted[lo] + (sorted[hi] - sorted[lo]) * frac
+}
+
+// ----------------------------------------------------------------------
+// Rolling windows
+// ----------------------------------------------------------------------
+
+/// A running sum that values can be added to and removed from. It keeps
+/// a Neumaier compensation term so that sliding a window across a long
+/// series doesn't pile up rounding error, and it counts non-finite
+/// values instead of adding them, so one `NaN` spoils only the windows
+/// that hold it.
+#[derive(Default)]
+struct Running {
+    sum: f64,
+    comp: f64,
+    bad: usize,
+}
+
+impl Running {
+    fn accumulate(&mut self, v: f64) {
+        let t = self.sum + v;
+        self.comp += if self.sum.abs() >= v.abs() {
+            (self.sum - t) + v
+        } else {
+            (v - t) + self.sum
+        };
+        self.sum = t;
+    }
+
+    fn add(&mut self, v: f64) {
+        if v.is_finite() {
+            self.accumulate(v);
+        } else {
+            self.bad += 1;
+        }
+    }
+
+    fn remove(&mut self, v: f64) {
+        if v.is_finite() {
+            self.accumulate(-v);
+        } else {
+            self.bad -= 1;
+        }
+    }
+
+    fn value(&self) -> f64 {
+        if self.bad > 0 {
+            f64::NAN
+        } else {
+            self.sum + self.comp
+        }
+    }
+}
+
+/// Slides a window of `window` points across `y` and calls `emit` with
+/// the running sums of `f(y)` and `f(y)²` once each window is full.
+fn roll_sums(
+    y: &[f64],
+    window: usize,
+    f: impl Fn(f64) -> f64,
+    emit: impl Fn(f64, f64) -> f64,
+) -> Vec<f64> {
+    let n = y.len();
+    let mut out = vec![f64::NAN; n];
+    if window == 0 || window > n {
+        return out;
+    }
+    let (mut s1, mut s2) = (Running::default(), Running::default());
+    for i in 0..n {
+        let v = f(y[i]);
+        s1.add(v);
+        s2.add(v * v);
+        if i >= window {
+            let old = f(y[i - window]);
+            s1.remove(old);
+            s2.remove(old * old);
+        }
+        if i + 1 >= window {
+            out[i] = emit(s1.value(), s2.value());
+        }
+    }
+    out
+}
+
+/// Rolling sum over a trailing window.
+///
+/// Entry `i` is the sum of `y[i + 1 − window ..= i]`. The output has the
+/// same length as `y`, and the first `window − 1` entries are `NaN`
+/// because their window isn't full yet. That is pandas'
+/// `rolling(window).sum()`.
+///
+/// A window that holds a `NaN` or infinite value gives `NaN`; windows on
+/// either side of it are unaffected. A `window` of zero, or one longer
+/// than the series, gives all `NaN`. The other `rolling_*` functions
+/// follow the same rules.
+///
+/// ```
+/// use gannet::stats::rolling_sum;
+///
+/// let s = rolling_sum(&[1.0, 2.0, 3.0, 4.0], 2);
+/// assert!(s[0].is_nan());
+/// assert_eq!(&s[1..], &[3.0, 5.0, 7.0]);
+/// ```
+pub fn rolling_sum(y: &[f64], window: usize) -> Vec<f64> {
+    roll_sums(y, window, |v| v, |s1, _| s1)
+}
+
+/// Rolling mean over a trailing window: a simple moving average.
+///
+/// Same shape and edge rules as [`rolling_sum`]. For a centred moving
+/// average, shift the result back by `(window − 1) / 2` places.
+///
+/// ```
+/// use gannet::stats::rolling_mean;
+///
+/// let m = rolling_mean(&[1.0, 2.0, 3.0, 4.0, 5.0], 3);
+/// assert!(m[0].is_nan() && m[1].is_nan());
+/// assert_eq!(&m[2..], &[2.0, 3.0, 4.0]);
+/// ```
+pub fn rolling_mean(y: &[f64], window: usize) -> Vec<f64> {
+    let w = window as f64;
+    roll_sums(y, window, |v| v, |s1, _| s1 / w)
+}
+
+/// Rolling variance over a trailing window, with `ddof` delta degrees of
+/// freedom as in [`variance`].
+///
+/// Same shape and edge rules as [`rolling_sum`]. Pass `ddof = 1` to
+/// match pandas' `rolling(window).var()`. All `NaN` when
+/// `window <= ddof`.
+///
+/// ```
+/// use gannet::stats::rolling_var;
+///
+/// let v = rolling_var(&[1.0, 2.0, 4.0, 7.0], 2, 1);
+/// assert_eq!(&v[1..], &[0.5, 2.0, 4.5]);
+/// ```
+pub fn rolling_var(y: &[f64], window: usize, ddof: usize) -> Vec<f64> {
+    if window <= ddof {
+        return vec![f64::NAN; y.len()];
+    }
+    // Centre on the overall mean first. The window variance doesn't care
+    // about the shift, and it keeps `s2 − s1² / w` from cancelling badly
+    // when the series sits far from zero.
+    let finite = || y.iter().copied().filter(|v| v.is_finite());
+    let count = finite().count();
+    let shift = if count == 0 {
+        0.0
+    } else {
+        finite().sum::<f64>() / count as f64
+    };
+    let w = window as f64;
+    let denom = (window - ddof) as f64;
+    roll_sums(
+        y,
+        window,
+        |v| v - shift,
+        |s1, s2| {
+            // Rounding can leave a tiny negative. `f64::max` would also
+            // turn a NaN window into zero, so clamp by hand.
+            let v = (s2 - s1 * s1 / w) / denom;
+            if v < 0.0 {
+                0.0
+            } else {
+                v
+            }
+        },
+    )
+}
+
+/// Rolling standard deviation: the square root of [`rolling_var`].
+///
+/// ```
+/// use gannet::stats::rolling_std;
+///
+/// let s = rolling_std(&[1.0, 3.0, 3.0, 7.0], 2, 0);
+/// assert_eq!(&s[1..], &[1.0, 0.0, 2.0]);
+/// ```
+pub fn rolling_std(y: &[f64], window: usize, ddof: usize) -> Vec<f64> {
+    let mut out = rolling_var(y, window, ddof);
+    for v in &mut out {
+        *v = v.sqrt();
+    }
+    out
+}
+
+/// Rolling minimum over a trailing window.
+///
+/// Same shape and edge rules as [`rolling_sum`]. Runs in time linear in
+/// the series length, whatever the window.
+///
+/// ```
+/// use gannet::stats::rolling_min;
+///
+/// let m = rolling_min(&[3.0, 1.0, 4.0, 1.5, 5.0], 2);
+/// assert_eq!(&m[1..], &[1.0, 1.0, 1.5, 1.5]);
+/// ```
+pub fn rolling_min(y: &[f64], window: usize) -> Vec<f64> {
+    rolling_extreme(y, window, |a, b| a <= b)
+}
+
+/// Rolling maximum over a trailing window.
+///
+/// Same shape and edge rules as [`rolling_sum`]. Runs in time linear in
+/// the series length, whatever the window.
+///
+/// ```
+/// use gannet::stats::rolling_max;
+///
+/// let m = rolling_max(&[3.0, 1.0, 4.0, 1.5, 5.0], 2);
+/// assert_eq!(&m[1..], &[3.0, 4.0, 4.0, 5.0]);
+/// ```
+pub fn rolling_max(y: &[f64], window: usize) -> Vec<f64> {
+    rolling_extreme(y, window, |a, b| a >= b)
+}
+
+/// Monotonic-queue rolling extreme. `wins(a, b)` says the newer value
+/// `a` makes the older value `b` irrelevant.
+fn rolling_extreme(y: &[f64], window: usize, wins: impl Fn(f64, f64) -> bool) -> Vec<f64> {
+    let n = y.len();
+    let mut out = vec![f64::NAN; n];
+    if window == 0 || window > n {
+        return out;
+    }
+    // Indices of candidate extremes, best at the front.
+    let mut queue = std::collections::VecDeque::<usize>::new();
+    let mut nans = 0usize;
+    for i in 0..n {
+        if y[i].is_nan() {
+            nans += 1;
+        } else {
+            while queue.back().is_some_and(|&j| wins(y[i], y[j])) {
+                queue.pop_back();
+            }
+            queue.push_back(i);
+        }
+        if i >= window {
+            let gone = i - window;
+            if y[gone].is_nan() {
+                nans -= 1;
+            }
+            if queue.front() == Some(&gone) {
+                queue.pop_front();
+            }
+        }
+        if i + 1 >= window && nans == 0 {
+            out[i] = y[queue[0]];
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn series(n: usize) -> Vec<f64> {
+        (0..n)
+            .map(|t| ((t * t * 7 + 3 * t) % 23) as f64 + 0.1 * t as f64)
+            .collect()
+    }
+
+    fn assert_close(got: &[f64], want: &[f64], tol: f64) {
+        assert_eq!(got.len(), want.len());
+        for (i, (g, w)) in got.iter().zip(want).enumerate() {
+            if w.is_nan() {
+                assert!(g.is_nan(), "index {i}: got {g}, want NaN");
+            } else {
+                assert!((g - w).abs() < tol, "index {i}: got {g}, want {w}");
+            }
+        }
+    }
+
+    // References: NumPy 2.4.4 and SciPy 1.17.1 on `series(60)`.
+    #[test]
+    fn moments_match_numpy_and_scipy() {
+        let y = series(60);
+        assert!((mean(&y) - 12.966666666666667).abs() < 1e-12);
+        assert!((variance(&y, 0) - 44.4238888888889).abs() < 1e-11);
+        assert!((variance(&y, 1) - 45.176836158192096).abs() < 1e-11);
+        assert!((std_dev(&y, 1) - 6.721371597984454).abs() < 1e-12);
+        assert!((skewness(&y) - 0.2816605669232026).abs() < 1e-12);
+        assert!((kurtosis(&y) - -0.7547357425253938).abs() < 1e-12);
+    }
+
+    #[test]
+    fn quantiles_match_numpy() {
+        let y = series(60);
+        let got = quantiles(&y, &[0.0, 0.1, 0.25, 0.5, 0.9, 1.0]);
+        let want = [0.0, 4.57, 8.375, 12.25, 22.720000000000002, 26.4];
+        assert_close(&got, &want, 1e-12);
+        assert_eq!(median(&y), 12.25);
+        assert_eq!(quantile(&y, 0.25), got[2]);
+    }
+
+    #[test]
+    fn undefined_cases_are_nan() {
+        assert!(mean(&[]).is_nan());
+        assert!(variance(&[], 0).is_nan());
+        assert!(variance(&[1.0], 1).is_nan());
+        assert_eq!(variance(&[1.0], 0), 0.0);
+        assert!(skewness(&[]).is_nan());
+        assert!(skewness(&[2.0; 5]).is_nan());
+        assert!(kurtosis(&[2.0; 5]).is_nan());
+        assert!(quantile(&[], 0.5).is_nan());
+        assert!(quantile(&[1.0, f64::NAN], 0.5).is_nan());
+        assert!(quantile(&[1.0, 2.0], 1.1).is_nan());
+        assert!(quantile(&[1.0, 2.0], -0.1).is_nan());
+        assert!(quantile(&[1.0, 2.0], f64::NAN).is_nan());
+        assert_eq!(quantile(&[7.0], 0.3), 7.0);
+        assert!(mean(&[1.0, f64::NAN]).is_nan());
+    }
+
+    // References: pandas 3.0.3, `Series(series(12)).rolling(5).<stat>()`.
+    #[test]
+    fn rolling_matches_pandas() {
+        let y = series(12);
+        let nan = f64::NAN;
+        let pad = [nan, nan, nan, nan];
+        let check = |got: Vec<f64>, tail: [f64; 8]| {
+            let want: Vec<f64> = pad.iter().chain(&tail).copied().collect();
+            assert_close(&got, &want, 1e-12);
+        };
+        check(
+            rolling_mean(&y, 5),
+            [6.8, 8.1, 9.6, 11.3, 13.2, 15.3, 17.6, 15.5],
+        );
+        check(
+            rolling_sum(&y, 5),
+            [34.0, 40.5, 48.0, 56.5, 66.0, 76.5, 88.0, 77.5],
+        );
+        check(
+            rolling_var(&y, 5, 1),
+            [
+                23.874999999999996,
+                10.224999999999998,
+                28.975000000000005,
+                50.22500000000001,
+                30.275000000000013,
+                32.375000000000014,
+                8.225000000000016,
+                30.27500000000002,
+            ],
+        );
+        check(
+            rolling_std(&y, 5, 1),
+            [
+                4.886205071423015,
+                3.197655391063896,
+                5.382843114934709,
+                7.0869598559608065,
+                5.502272257894916,
+                5.689903338370522,
+                2.86792607994,
+                5.502272257894917,
+            ],
+        );
+        check(
+            rolling_min(&y, 5),
+            [0.0, 3.3, 3.3, 3.3, 6.5, 6.5, 12.8, 7.1],
+        );
+        check(
+            rolling_max(&y, 5),
+            [11.2, 11.2, 17.6, 19.7, 19.7, 19.9, 19.9, 19.9],
+        );
+    }
+
+    #[test]
+    fn rolling_agrees_with_direct_windows() {
+        // Long series far from zero: the sliding sums must not drift.
+        let y: Vec<f64> = series(5000).iter().map(|v| v + 1e6).collect();
+        let w = 37;
+        let (m, v) = (rolling_mean(&y, w), rolling_var(&y, w, 1));
+        let (lo, hi) = (rolling_min(&y, w), rolling_max(&y, w));
+        for i in (w - 1..y.len()).step_by(97) {
+            let win = &y[i + 1 - w..=i];
+            assert!((m[i] - mean(win)).abs() < 1e-8, "mean at {i}");
+            assert!((v[i] - variance(win, 1)).abs() < 1e-7, "var at {i}");
+            assert_eq!(lo[i], win.iter().copied().fold(f64::INFINITY, f64::min));
+            assert_eq!(hi[i], win.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+        }
+    }
+
+    #[test]
+    fn rolling_window_edge_cases() {
+        let y = series(6);
+        for w in [0, 7] {
+            assert!(rolling_mean(&y, w).iter().all(|v| v.is_nan()));
+            assert!(rolling_min(&y, w).iter().all(|v| v.is_nan()));
+        }
+        assert_eq!(rolling_mean(&y, 1), y);
+        assert_eq!(rolling_max(&y, 1), y);
+        assert_eq!(rolling_sum(&y, 6)[5], y.iter().sum::<f64>());
+        assert!(rolling_var(&y, 1, 1).iter().all(|v| v.is_nan()));
+        assert!(rolling_mean(&[], 3).is_empty());
+        // A constant window has exactly zero variance, never negative.
+        assert!(rolling_var(&[0.1; 50], 7, 1)[6..].iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn a_nan_spoils_only_the_windows_that_hold_it() {
+        let mut y = series(10);
+        y[4] = f64::NAN;
+        type Roll = fn(&[f64], usize) -> Vec<f64>;
+        let var1: Roll = |y, w| rolling_var(y, w, 1);
+        for f in [rolling_sum, rolling_mean, rolling_min, rolling_max, var1] {
+            let out = f(&y, 3);
+            for (i, v) in out.iter().enumerate() {
+                let expect_nan = i < 2 || (4..=6).contains(&i);
+                assert_eq!(v.is_nan(), expect_nan, "index {i}: {v}");
+            }
+        }
+        // Windows past the NaN match a series that never had one.
+        let clean = series(10);
+        assert_eq!(rolling_mean(&y, 3)[7..], rolling_mean(&clean[5..], 3)[2..]);
+    }
+}

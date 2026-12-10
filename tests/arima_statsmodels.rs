@@ -15,9 +15,9 @@
 //! fixture below; see `python3 -m statsmodels` reproduction notes in
 //! each test.
 
-#![cfg(feature = "tsa")]
+#![cfg(feature = "models")]
 
-use gannet::tsa::{arima, ArimaOpts};
+use gannet::models::{arima, ArimaOpts};
 
 /// 40-point synthetic series with clear trend + small oscillation.
 /// Deterministic and small enough to embed in both languages.

@@ -22,7 +22,7 @@ use crate::smoothing::loess::{
     local_poly_fit_at_xf64_weighted, loess_compute_with_jump,
     loess_compute_with_jump_weighted,
 };
-use crate::tsa::seasonal::{
+use crate::models::seasonal::{
     interpolate_missing, DecomposeMode, Decomposition, Missing, SeasonalWindow, StlOpts,
 };
 

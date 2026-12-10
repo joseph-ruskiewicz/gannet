@@ -1,0 +1,383 @@
+//! Time-series cross-validation splitters.
+//!
+//! Ordinary k-fold cross-validation shuffles rows, which lets a model
+//! train on the future and test on the past. These splitters keep time
+//! order: every fold trains on one stretch of the series and tests on
+//! the stretch right after it. Rolling the split point forward gives
+//! several folds from one series.
+//!
+//! - [`ExpandingWindowSplit`] grows the training set at each fold. It
+//!   always starts at the first observation.
+//! - [`SlidingWindowSplit`] keeps the training set a fixed length and
+//!   slides it forward, dropping the oldest points.
+//!
+//! Both hand back [`Split`]s: a pair of index ranges into the series.
+
+use std::ops::Range;
+
+/// One cross-validation fold: the index ranges to train and test on.
+///
+/// `train` always ends at or before the start of `test`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Split {
+    /// Indices of the training observations.
+    pub train: Range<usize>,
+    /// Indices of the test observations.
+    pub test: Range<usize>,
+}
+
+impl Split {
+    /// The training and test slices of `y` for this fold.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `y` is shorter than the series the split was made for.
+    ///
+    /// ```
+    /// use gannet::evaluation::ExpandingWindowSplit;
+    ///
+    /// let y = [10.0, 11.0, 12.0, 13.0, 14.0];
+    /// let folds = ExpandingWindowSplit::new(3, 1).split(y.len());
+    /// let (train, test) = folds[0].slices(&y);
+    /// assert_eq!(train, &[10.0, 11.0, 12.0]);
+    /// assert_eq!(test, &[13.0]);
+    /// ```
+    pub fn slices<'a, T>(&self, y: &'a [T]) -> (&'a [T], &'a [T]) {
+        (&y[self.train.clone()], &y[self.test.clone()])
+    }
+}
+
+/// Folds for a series of `n` points. Fold `k` trains up to (not
+/// including) `first_end + k·step`, skips `gap` points, and tests on the
+/// next `horizon`. `train_len` fixes the training length, or `None`
+/// starts every fold at index 0. Only folds with a full test window are
+/// kept.
+fn rolling_splits(
+    n: usize,
+    first_end: usize,
+    train_len: Option<usize>,
+    horizon: usize,
+    step: usize,
+    gap: usize,
+) -> Vec<Split> {
+    assert!(first_end > 0, "the training window must hold at least 1 point");
+    assert!(horizon > 0, "horizon must be at least 1");
+    assert!(step > 0, "step must be at least 1");
+
+    let mut out = Vec::new();
+    let mut train_end = first_end;
+    // Overflow-safe form of `train_end + gap + horizon <= n`.
+    while let Some(test_start) = train_end.checked_add(gap) {
+        match test_start.checked_add(horizon) {
+            Some(test_end) if test_end <= n => out.push(Split {
+                train: train_len.map_or(0, |len| train_end - len)..train_end,
+                test: test_start..test_end,
+            }),
+            _ => break,
+        }
+        match train_end.checked_add(step) {
+            Some(next) => train_end = next,
+            None => break,
+        }
+    }
+    out
+}
+
+/// Expanding-window cross-validation: the training set starts at the
+/// first observation and grows at each fold.
+///
+/// ```text
+/// initial_train = 4, horizon = 2, step = 2, n = 10
+///
+/// fold 0   T T T T x x . . . .
+/// fold 1   T T T T T T x x . .
+/// fold 2   T T T T T T T T x x        T = train, x = test
+/// ```
+///
+/// This is how a forecaster is used in practice: refit on everything
+/// seen so far, then forecast ahead. It is also called rolling-origin
+/// evaluation.
+///
+/// ```
+/// use gannet::evaluation::{mae, ExpandingWindowSplit};
+///
+/// let y: Vec<f64> = (0..20).map(|t| t as f64).collect();
+/// let cv = ExpandingWindowSplit::new(12, 4);
+///
+/// let mut errors = Vec::new();
+/// for fold in cv.split(y.len()) {
+///     let (train, test) = fold.slices(&y);
+///     // A naive forecast: repeat the last training value.
+///     let forecast = vec![train[train.len() - 1]; test.len()];
+///     errors.push(mae(test, &forecast));
+/// }
+/// assert_eq!(errors.len(), 2);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExpandingWindowSplit {
+    /// Training points in the first fold.
+    pub initial_train: usize,
+    /// Test points in every fold: the forecast horizon.
+    pub horizon: usize,
+    /// How far the split point moves between folds.
+    pub step: usize,
+    /// Points skipped between the end of training and the start of
+    /// testing.
+    pub gap: usize,
+}
+
+impl ExpandingWindowSplit {
+    /// A splitter whose first fold trains on `initial_train` points and
+    /// whose every fold tests on the next `horizon`.
+    ///
+    /// The step defaults to `horizon`, so the test windows sit end to
+    /// end without overlapping, and the gap to 0.
+    pub fn new(initial_train: usize, horizon: usize) -> Self {
+        ExpandingWindowSplit {
+            initial_train,
+            horizon,
+            step: horizon,
+            gap: 0,
+        }
+    }
+
+    /// Sets how far the split point moves between folds. A step shorter
+    /// than the horizon gives more folds, with overlapping test windows.
+    pub fn with_step(mut self, step: usize) -> Self {
+        self.step = step;
+        self
+    }
+
+    /// Sets the number of points skipped between training and testing.
+    /// Use it when the newest observations aren't available at forecast
+    /// time.
+    pub fn with_gap(mut self, gap: usize) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    /// The folds for a series of `n` observations, earliest first.
+    ///
+    /// Only folds with a full `horizon` of test points are returned, so
+    /// up to `step − 1` observations at the end may go unused. A series
+    /// too short for one fold gives an empty list.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `initial_train`, `horizon`, or `step` is zero.
+    pub fn split(&self, n: usize) -> Vec<Split> {
+        rolling_splits(n, self.initial_train, None, self.horizon, self.step, self.gap)
+    }
+}
+
+/// Sliding-window cross-validation: the training set keeps a fixed
+/// length and moves forward at each fold.
+///
+/// ```text
+/// train_size = 4, horizon = 2, step = 2, n = 10
+///
+/// fold 0   T T T T x x . . . .
+/// fold 1   . . T T T T x x . .
+/// fold 2   . . . . T T T T x x        T = train, x = test
+/// ```
+///
+/// Use it when old data stops being relevant, or to keep the fitting
+/// cost the same at every fold.
+///
+/// ```
+/// use gannet::evaluation::SlidingWindowSplit;
+///
+/// let folds = SlidingWindowSplit::new(4, 2).split(10);
+/// assert_eq!(folds.len(), 3);
+/// assert_eq!(folds[1].train, 2..6);
+/// assert_eq!(folds[1].test, 6..8);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlidingWindowSplit {
+    /// Training points in every fold.
+    pub train_size: usize,
+    /// Test points in every fold: the forecast horizon.
+    pub horizon: usize,
+    /// How far the window moves between folds.
+    pub step: usize,
+    /// Points skipped between the end of training and the start of
+    /// testing.
+    pub gap: usize,
+}
+
+impl SlidingWindowSplit {
+    /// A splitter whose every fold trains on `train_size` points and
+    /// tests on the next `horizon`.
+    ///
+    /// The step defaults to `horizon`, so the test windows sit end to
+    /// end without overlapping, and the gap to 0.
+    pub fn new(train_size: usize, horizon: usize) -> Self {
+        SlidingWindowSplit {
+            train_size,
+            horizon,
+            step: horizon,
+            gap: 0,
+        }
+    }
+
+    /// Sets how far the window moves between folds. A step shorter than
+    /// the horizon gives more folds, with overlapping test windows.
+    pub fn with_step(mut self, step: usize) -> Self {
+        self.step = step;
+        self
+    }
+
+    /// Sets the number of points skipped between training and testing.
+    /// Use it when the newest observations aren't available at forecast
+    /// time.
+    pub fn with_gap(mut self, gap: usize) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    /// The folds for a series of `n` observations, earliest first.
+    ///
+    /// Only folds with a full `horizon` of test points are returned, so
+    /// up to `step − 1` observations at the end may go unused. A series
+    /// too short for one fold gives an empty list.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `train_size`, `horizon`, or `step` is zero.
+    pub fn split(&self, n: usize) -> Vec<Split> {
+        rolling_splits(
+            n,
+            self.train_size,
+            Some(self.train_size),
+            self.horizon,
+            self.step,
+            self.gap,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pairs(folds: &[Split]) -> Vec<(Range<usize>, Range<usize>)> {
+        folds
+            .iter()
+            .map(|s| (s.train.clone(), s.test.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn expanding_matches_the_diagram() {
+        let folds = ExpandingWindowSplit::new(4, 2).split(10);
+        assert_eq!(
+            pairs(&folds),
+            vec![(0..4, 4..6), (0..6, 6..8), (0..8, 8..10)]
+        );
+    }
+
+    #[test]
+    fn sliding_matches_the_diagram() {
+        let folds = SlidingWindowSplit::new(4, 2).split(10);
+        assert_eq!(
+            pairs(&folds),
+            vec![(0..4, 4..6), (2..6, 6..8), (4..8, 8..10)]
+        );
+    }
+
+    #[test]
+    fn step_and_gap() {
+        // Step 1 with horizon 3: overlapping test windows.
+        let folds = ExpandingWindowSplit::new(5, 3).with_step(1).split(10);
+        assert_eq!(
+            pairs(&folds),
+            vec![(0..5, 5..8), (0..6, 6..9), (0..7, 7..10)]
+        );
+        // A gap pushes the test window out and costs folds.
+        let folds = SlidingWindowSplit::new(3, 2).with_gap(2).with_step(3).split(12);
+        assert_eq!(pairs(&folds), vec![(0..3, 5..7), (3..6, 8..10)]);
+        let folds = ExpandingWindowSplit::new(3, 2).with_gap(1).split(8);
+        assert_eq!(pairs(&folds), vec![(0..3, 4..6), (0..5, 6..8)]);
+    }
+
+    #[test]
+    fn leftover_points_are_dropped() {
+        // 11 points: the last one can't fill a horizon of 2.
+        let folds = ExpandingWindowSplit::new(4, 2).split(11);
+        assert_eq!(folds.len(), 3);
+        assert_eq!(folds.last().unwrap().test, 8..10);
+    }
+
+    #[test]
+    fn short_series_give_no_folds() {
+        assert!(ExpandingWindowSplit::new(4, 2).split(5).is_empty());
+        assert!(ExpandingWindowSplit::new(4, 2).split(0).is_empty());
+        assert!(SlidingWindowSplit::new(4, 2).with_gap(1).split(6).is_empty());
+        // Exactly enough for one.
+        assert_eq!(SlidingWindowSplit::new(4, 2).split(6).len(), 1);
+        // Huge settings don't overflow.
+        assert!(ExpandingWindowSplit::new(usize::MAX, 1).split(10).is_empty());
+        assert!(ExpandingWindowSplit::new(1, 1).with_gap(usize::MAX).split(10).is_empty());
+        assert_eq!(
+            SlidingWindowSplit::new(2, 1).with_step(usize::MAX).split(10).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn folds_never_look_ahead() {
+        for n in [0, 1, 7, 30, 101] {
+            for (first, horizon, step, gap) in [(1, 1, 1, 0), (5, 3, 2, 1), (10, 7, 7, 0), (4, 2, 5, 3)] {
+                let exp = ExpandingWindowSplit::new(first, horizon)
+                    .with_step(step)
+                    .with_gap(gap)
+                    .split(n);
+                let sld = SlidingWindowSplit::new(first, horizon)
+                    .with_step(step)
+                    .with_gap(gap)
+                    .split(n);
+                assert_eq!(exp.len(), sld.len());
+                let want = (n + step).saturating_sub(first + gap + horizon) / step;
+                assert_eq!(exp.len(), want, "n {n}");
+                for (k, (e, s)) in exp.iter().zip(&sld).enumerate() {
+                    assert_eq!(e.train.start, 0);
+                    assert_eq!(e.train.end, first + k * step);
+                    assert_eq!(s.train.len(), first);
+                    assert_eq!(s.train.end, e.train.end);
+                    for f in [e, s] {
+                        assert_eq!(f.test.start, f.train.end + gap);
+                        assert_eq!(f.test.len(), horizon);
+                        assert!(f.test.end <= n);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slices_pick_out_the_data() {
+        let y: Vec<u32> = (0..10).collect();
+        let folds = SlidingWindowSplit::new(3, 2).with_gap(1).split(y.len());
+        let (train, test) = folds[1].slices(&y);
+        assert_eq!(train, &[2, 3, 4]);
+        assert_eq!(test, &[6, 7]);
+    }
+
+    #[test]
+    #[should_panic(expected = "step must be at least 1")]
+    fn zero_step_panics() {
+        ExpandingWindowSplit::new(4, 2).with_step(0).split(10);
+    }
+
+    #[test]
+    #[should_panic(expected = "horizon must be at least 1")]
+    fn zero_horizon_panics() {
+        SlidingWindowSplit::new(4, 0).with_step(1).split(10);
+    }
+
+    #[test]
+    #[should_panic(expected = "at least 1 point")]
+    fn zero_training_window_panics() {
+        SlidingWindowSplit::new(0, 2).split(10);
+    }
+}

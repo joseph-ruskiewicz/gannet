@@ -19,15 +19,16 @@ arrow   = { version = "59", optional = true, default-features = false }
 polars  = { version = "0.54", optional = true, default-features = false }
 
 [features]
-default = ["tsa", "catch22"]
-# Time-series analysis: STL, seasonal_decompose, ARIMA, Holt-Winters,
-# diagnostics, and stationarity tests, as `gannet::tsa`.
-tsa     = []
+default = ["models", "catch22", "spectral"]
+# STL, seasonal_decompose, ARIMA, and Holt-Winters, as `gannet::models`.
+models  = []
 # The catch22 / catch24 feature set, as `gannet::catch22`.
 catch22 = ["dep:realfft"]
-# Apache Arrow and Polars adapters. Both wrap `tsa` routines.
-arrow   = ["tsa", "dep:arrow"]
-polars  = ["tsa", "dep:polars"]
+# Periodogram, Welch PSD, and FFT helpers in `gannet::stats`.
+spectral = ["dep:realfft"]
+# Apache Arrow and Polars adapters. Both wrap `models` routines.
+arrow   = ["models", "dep:arrow"]
+polars  = ["models", "dep:polars"]
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -37,27 +38,27 @@ approx = "0.5"
 # Examples that need a feature beyond the always-on modules.
 [[example]]
 name = "arima_workflow"
-required-features = ["tsa"]
+required-features = ["models"]
 
 [[example]]
 name = "arimax"
-required-features = ["tsa"]
+required-features = ["models"]
 
 [[example]]
 name = "bench"
-required-features = ["tsa"]
+required-features = ["models"]
 
 [[example]]
 name = "bench_arima"
-required-features = ["tsa"]
+required-features = ["models"]
 
 [[example]]
 name = "bench_arimax"
-required-features = ["tsa"]
+required-features = ["models"]
 
 [[example]]
 name = "bench_auto_arima"
-required-features = ["tsa"]
+required-features = ["models"]
 
 [[example]]
 name = "bench_catch22"
@@ -65,15 +66,15 @@ required-features = ["catch22"]
 
 [[example]]
 name = "bench_scaling"
-required-features = ["tsa"]
+required-features = ["models"]
 
 [[example]]
 name = "bench_transforms"
-required-features = ["tsa"]
+required-features = ["models"]
 
 [[example]]
 name = "box_cox_workflow"
-required-features = ["tsa"]
+required-features = ["models"]
 
 [[example]]
 name = "catch22_features"
@@ -81,15 +82,15 @@ required-features = ["catch22"]
 
 [[example]]
 name = "decomposition"
-required-features = ["tsa"]
+required-features = ["models"]
 
 [[example]]
 name = "holt_winters"
-required-features = ["tsa"]
+required-features = ["models"]
 
 [[example]]
 name = "stationarity"
-required-features = ["tsa"]
+required-features = ["models"]
 
 [package.metadata.docs.rs]
 all-features = true

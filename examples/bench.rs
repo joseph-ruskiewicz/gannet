@@ -6,7 +6,7 @@
 //!   cargo run --release --features arrow --example bench   # adds batched section
 
 use gannet::smoothing::loess;
-use gannet::tsa::{seasonal_decompose, stl, DecomposeMode, SeasonalDecomposeOpts, StlOpts};
+use gannet::models::{seasonal_decompose, stl, DecomposeMode, SeasonalDecomposeOpts, StlOpts};
 use std::time::Instant;
 
 struct Rng(u64);

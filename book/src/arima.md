@@ -120,5 +120,5 @@ same likelihood, matching R's `arima(xreg = ...)` and statsmodels'
 optimiser failure (`OptimizationFailed`), and ill-conditioned Kalman
 states.
 
-[`arima`]: https://docs.rs/gannet/latest/gannet/tsa/arima/fn.arima.html
-[`arima_with_exog`]: https://docs.rs/gannet/latest/gannet/tsa/arima/fn.arima_with_exog.html
+[`arima`]: https://docs.rs/gannet/latest/gannet/models/arima/fn.arima.html
+[`arima_with_exog`]: https://docs.rs/gannet/latest/gannet/models/arima/fn.arima_with_exog.html

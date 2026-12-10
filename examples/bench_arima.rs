@@ -10,7 +10,7 @@
 //! CSS (gannet default), MLE (Kalman likelihood), CSS-ML (CSS for
 //! initial values then MLE refinement — R's default).
 
-use gannet::tsa::{arima, ArimaMethod, ArimaOpts};
+use gannet::models::{arima, ArimaMethod, ArimaOpts};
 use std::time::Instant;
 
 struct Rng(u64);

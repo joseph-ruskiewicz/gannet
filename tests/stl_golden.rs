@@ -1,4 +1,4 @@
-//! Parity tests for `gannet::tsa::stl` against
+//! Parity tests for `gannet::models::stl` against
 //! `statsmodels.tsa.seasonal.STL(robust=False).fit(inner_iter=2, outer_iter=0)`.
 //!
 //! Both implement Cleveland 1990 STL but differ in low-level numerics
@@ -14,10 +14,10 @@
 //! The reconstruction identity (y = T+S+R or y = T*S*R) is checked tightly
 //! and exposes any internal bug that does not show in component drift.
 
-#![cfg(feature = "tsa")]
+#![cfg(feature = "models")]
 
 use approx::assert_relative_eq;
-use gannet::tsa::{stl, DecomposeMode, SeasonalWindow, StlOpts};
+use gannet::models::{stl, DecomposeMode, SeasonalWindow, StlOpts};
 use serde::Deserialize;
 use std::path::PathBuf;
 

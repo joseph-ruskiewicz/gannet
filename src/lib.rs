@@ -16,31 +16,38 @@
 //!   [`MinMaxScaler`], and [`BoxCox`] fit/transform scalers, and
 //!   [`transformers::catch22`], 22 canonical time-series features (Lubba
 //!   et al. 2019) verified against the canonical C kernel.
-//! - [`tsa`] — time-series analysis:
-//!   - [`tsa::seasonal`] — [`fn@stl`] (Cleveland 1990) and the classical
+//! - [`models`] — time-series analysis:
+//!   - [`models::seasonal`] — [`fn@stl`] (Cleveland 1990) and the classical
 //!     [`fn@seasonal_decompose`].
-//!   - [`mod@tsa::arima`] — [`fn@arima`], [`fn@arima_with_exog`],
+//!   - [`mod@models::arima`] — [`fn@arima`], [`fn@arima_with_exog`],
 //!     [`fn@auto_arima`], with
-//!     [`ArimaFit::forecast`](tsa::arima::ArimaFit::forecast) and
+//!     [`ArimaFit::forecast`](models::arima::ArimaFit::forecast) and
 //!     prediction intervals.
-//!   - [`mod@tsa::holt_winters`] — [`fn@holt_winters`] with multi-step
-//!     [`HoltWintersFit::forecast`](tsa::holt_winters::HoltWintersFit::forecast).
-//!   - [`tsa::diagnostics`] — Ljung-Box test on model residuals.
-//!   - [`tsa::stationarity`] — KPSS test, `ndiffs`/`nsdiffs`,
-//!     `seasonal_strength`.
+//!   - [`mod@models::holt_winters`] — [`fn@holt_winters`] and
+//!     [`fn@auto_holt_winters`], which estimates the smoothing parameters, with multi-step
+//!     [`HoltWintersFit::forecast`](models::holt_winters::HoltWintersFit::forecast).
+//! - [`stats`] — moments, quantiles, and rolling windows; `acf`, `pacf`,
+//!   and `ccf`; the periodogram and Welch PSD.
+//! - [`evaluation`] — forecast accuracy: MAE, RMSE, MAPE, sMAPE, MASE,
+//!   RMSSE, and pinball loss; expanding- and sliding-window
+//!   cross-validation splits.
+//! - [`diagnostics`] — Ljung-Box test on model residuals, KPSS test,
+//!   `ndiffs`/`nsdiffs`, `seasonal_strength`.
 //!
 //! # Cargo features
 //!
-//! [`smoothing`], [`transforms`], and the [`transformers`] namespace are
-//! always built. Features choose the
+//! [`smoothing`], [`transforms`], [`stats`], [`evaluation`],
+//! [`diagnostics`], and the
+//! [`transformers`] namespace are always built. Features choose the
 //! rest:
 //!
 //! | Feature | Default | Enables |
 //! | --- | --- | --- |
-//! | `tsa` | yes | [`tsa`] and its re-exports at the crate root |
+//! | `models` | yes | [`models`] and its re-exports at the crate root |
 //! | `catch22` | yes | [`transformers::catch22`], and the `realfft` dependency |
-//! | `arrow` | no | [`arrow_compat`]: Apache Arrow `Float64Array` / `RecordBatch` in, same out. Turns on `tsa`. |
-//! | `polars` | no | [`polars_compat`]: Polars `Series` / `DataFrame` adapters. Turns on `tsa`. With `arrow`, batched LOESS routes through a shared SIMD kernel. |
+//! | `spectral` | yes | The periodogram, Welch PSD, and FFT helpers in [`stats`], and the `realfft` dependency |
+//! | `arrow` | no | [`arrow_compat`]: Apache Arrow `Float64Array` / `RecordBatch` in, same out. Turns on `models`. |
+//! | `polars` | no | [`polars_compat`]: Polars `Series` / `DataFrame` adapters. Turns on `models`. With `arrow`, batched LOESS routes through a shared SIMD kernel. |
 //!
 //! ```toml
 //! gannet = { version = "0.1", default-features = false, features = ["catch22"] }
@@ -49,7 +56,7 @@
 //! # Quick start
 //!
 //! ```no_run
-//! # #[cfg(feature = "tsa")] {
+//! # #[cfg(feature = "models")] {
 //! use gannet::{stl, StlOpts};
 //!
 //! let y: Vec<f64> = vec![/* monthly observations, period 12 */];
@@ -59,7 +66,7 @@
 //! ```
 //!
 //! ```no_run
-//! # #[cfg(feature = "tsa")] {
+//! # #[cfg(feature = "models")] {
 //! use gannet::{arima, ArimaOpts};
 //!
 //! let y: Vec<f64> = vec![/* ... */];
@@ -74,13 +81,16 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
+pub mod diagnostics;
 pub mod error;
+pub mod evaluation;
 pub mod smoothing;
+pub mod stats;
 pub mod transformers;
 pub mod transforms;
-#[cfg(feature = "tsa")]
-#[cfg_attr(docsrs, doc(cfg(feature = "tsa")))]
-pub mod tsa;
+#[cfg(feature = "models")]
+#[cfg_attr(docsrs, doc(cfg(feature = "models")))]
+pub mod models;
 
 #[cfg(feature = "arrow")]
 #[cfg_attr(docsrs, doc(cfg(feature = "arrow")))]
@@ -96,9 +106,10 @@ pub use error::{
 pub use smoothing::{loess, loess_at};
 pub use transformers::{BoxCox, MinMaxScaler, StandardScaler};
 pub use transforms::{box_cox, center, inv_box_cox, min_max_scale, z_score, BoxCoxOutput, Lambda};
-#[cfg(feature = "tsa")]
-pub use tsa::{
-    arima, arima_with_exog, auto_arima, holt_winters, seasonal_decompose, stl, ArimaFit,
+#[cfg(feature = "models")]
+pub use models::{
+    arima, arima_with_exog, auto_arima, auto_holt_winters, holt_winters, seasonal_decompose, stl,
+    ArimaFit, AutoHoltWintersOpts,
     ArimaMethod, ArimaOpts, AutoArimaOpts, DecomposeMode, Decomposition, ForecastResult,
     HoltWintersFit, HoltWintersOpts, Missing, SeasonalDecomposeOpts, SeasonalWindow, StlOpts,
 };

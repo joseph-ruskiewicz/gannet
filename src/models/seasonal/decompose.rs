@@ -25,7 +25,7 @@
 //! at originally non-finite positions.
 
 use crate::error::SeasonalDecomposeError;
-use crate::tsa::seasonal::{
+use crate::models::seasonal::{
     interpolate_missing, DecomposeMode, Decomposition, Missing, SeasonalDecomposeOpts,
 };
 

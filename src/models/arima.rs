@@ -28,7 +28,7 @@ use crate::error::ArimaError;
 mod auto;
 mod kalman;
 mod lbfgs;
-mod nelder_mead;
+pub(crate) mod nelder_mead;
 mod ols;
 mod transform;
 
@@ -783,7 +783,7 @@ impl ArimaFit {
     /// by the count of ARMA parameters used in the fit
     /// (`p + q + P + Q`), so `LjungBox::p_value` reflects the residual
     /// test for *this* model, not a raw white-noise check.
-    pub fn ljung_box(&self, lags: usize) -> crate::tsa::diagnostics::LjungBox {
+    pub fn ljung_box(&self, lags: usize) -> crate::diagnostics::LjungBox {
         let warmup = (self.opts.d as usize)
             + (self.opts.seasonal_d as usize) * (self.opts.seasonal_period as usize)
             + (self.opts.p as usize).max(self.opts.q as usize)
@@ -794,7 +794,7 @@ impl ArimaFit {
             + self.opts.seasonal_p as usize
             + self.opts.seasonal_q as usize;
         let tail = &self.residuals[warmup.min(self.residuals.len())..];
-        crate::tsa::diagnostics::ljung_box(tail, lags, m)
+        crate::diagnostics::ljung_box(tail, lags, m)
     }
 
     /// Multi-step-ahead point forecasts on the *original* scale.

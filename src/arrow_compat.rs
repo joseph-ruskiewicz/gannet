@@ -17,7 +17,7 @@ use rayon::prelude::*;
 
 use crate::error::{LoessError, SeasonalDecomposeError, StlError};
 use crate::smoothing::loess as loess_core;
-use crate::tsa::{
+use crate::models::{
     seasonal_decompose as sd_core, stl as stl_core, Decomposition,
     SeasonalDecomposeOpts, StlOpts,
 };

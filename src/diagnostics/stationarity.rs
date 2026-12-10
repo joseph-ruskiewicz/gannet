@@ -9,7 +9,8 @@
 //!   decide whether seasonal differencing is needed; the rule of thumb
 //!   is `D = 1` when strength > 0.64.
 
-use crate::tsa::seasonal;
+#[cfg(feature = "models")]
+use crate::models::seasonal;
 
 /// Result of a KPSS test.
 #[derive(Debug, Clone, Copy)]
@@ -139,6 +140,7 @@ fn interp_p_value(statistic: f64, crits: &[f64; 4]) -> f64 {
     0.10
 }
 
+#[cfg(feature = "models")]
 /// Hyndman's strength-of-seasonality measure (Forecasting: Principles
 /// and Practice, §6.7). Decomposes `y` into trend + seasonal + remainder
 /// via classical additive decomposition, then returns
@@ -208,6 +210,7 @@ pub fn ndiffs(y: &[f64], max_d: u32) -> u32 {
     d
 }
 
+#[cfg(feature = "models")]
 /// Choose seasonal differencing order `D` from the seasonal-strength
 /// heuristic, capped at `max_big_d`. Matches
 /// `forecast::nsdiffs(test="seas")`.
@@ -309,6 +312,7 @@ mod tests {
         assert_eq!(ndiffs(&y, 2), 1);
     }
 
+    #[cfg(feature = "models")]
     #[test]
     fn seasonal_strength_high_for_seasonal_series() {
         let period = 12;
@@ -325,6 +329,7 @@ mod tests {
         assert!(s > 0.6, "expected strong seasonality (>0.6), got {s}");
     }
 
+    #[cfg(feature = "models")]
     #[test]
     fn seasonal_strength_low_for_noise() {
         let mut s_rng = 1u64;

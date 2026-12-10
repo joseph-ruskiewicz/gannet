@@ -7,10 +7,10 @@
 //! are not portable and are omitted. The CSV-based regression checks are
 //! covered by our generated parity tests in `tests/stl_golden.rs`.
 
-#![cfg(feature = "tsa")]
+#![cfg(feature = "models")]
 
 use gannet::error::StlError;
-use gannet::tsa::{stl, SeasonalWindow, StlOpts};
+use gannet::models::{stl, SeasonalWindow, StlOpts};
 
 fn dummy_series(n: usize, period: usize) -> Vec<f64> {
     // Cleveland-style: trend + sin seasonal + noise-free.
