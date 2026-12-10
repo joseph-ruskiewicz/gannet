@@ -305,7 +305,8 @@ def merged(path):
             continue
         ratio = ms / ours
         verdict = f"{ratio:,.1f}× faster".replace(",", " ") if ratio >= 1 else f"**{1 / ratio:.1f}× slower**"
-        print(f"| {op} | {n:,} | {fmt(ours)} | {fmt(ms)} | {library} | {verdict} |".replace(",", " "))
+        size = f"{n:,}".replace(",", " ")
+        print(f"| {op} | {size} | {fmt(ours)} | {fmt(ms)} | {library} | {verdict} |")
 
 
 if __name__ == "__main__":
