@@ -256,13 +256,13 @@ impl ArmaSs {
                     let t_p_col0_i = t_p_upd_col0[i];
                     let r_i = self.r_vec[i];
                     let dr_i = dr[i];
-                    let dp_upd_col0_shift_i = if i + 1 < r {
-                        dp_upd[(i + 1) * r]
-                    } else {
-                        0.0
-                    };
+                    let dp_upd_col0_shift_i = if i + 1 < r { dp_upd[(i + 1) * r] } else { 0.0 };
                     let beta_phi = dp_upd_col0_shift_i + dp_upd_00 * phi_i;
-                    let s_x_s_row_base = if i + 1 < r { (i + 1) * r + 1 } else { usize::MAX };
+                    let s_x_s_row_base = if i + 1 < r {
+                        (i + 1) * r + 1
+                    } else {
+                        usize::MAX
+                    };
                     for j in 0..r - 1 {
                         let s_x_s = if s_x_s_row_base == usize::MAX {
                             0.0
@@ -310,7 +310,7 @@ impl ArmaSs {
         let r = self.r;
         let n_params = dt_col0_stack.len();
         let mut out = Vec::with_capacity(n_params);
-        let mut work_a = vec![0.0f64; r * r];
+        let work_a = vec![0.0f64; r * r];
         let mut work_b = vec![0.0f64; r * r];
         for i in 0..n_params {
             let dt_col0 = &dt_col0_stack[i];
@@ -382,10 +382,7 @@ impl ArmaSs {
     /// Inner loop. `COLLECT = true` allocates and fills per-step
     /// prediction/innovation buffers; `false` skips that work so the
     /// likelihood path stays as cheap as before.
-    fn filter_inner<const COLLECT: bool>(
-        &self,
-        y: &[f64],
-    ) -> (f64, f64, Vec<f64>, Vec<f64>) {
+    fn filter_inner<const COLLECT: bool>(&self, y: &[f64]) -> (f64, f64, Vec<f64>, Vec<f64>) {
         let r = self.r;
         let t_col0: Vec<f64> = (0..r).map(|i| self.t_matrix[i * r]).collect();
         let mut a = vec![0.0f64; r];
@@ -402,8 +399,16 @@ impl ArmaSs {
         let mut work_b = vec![0.0f64; r * r];
         let mut scratch_v = vec![0.0f64; r];
 
-        let mut predicted = if COLLECT { Vec::with_capacity(y.len()) } else { Vec::new() };
-        let mut innovations = if COLLECT { Vec::with_capacity(y.len()) } else { Vec::new() };
+        let mut predicted = if COLLECT {
+            Vec::with_capacity(y.len())
+        } else {
+            Vec::new()
+        };
+        let mut innovations = if COLLECT {
+            Vec::with_capacity(y.len())
+        } else {
+            Vec::new()
+        };
 
         for &y_t in y {
             // Innovation v = y_t − a[0], innovation variance F = P[0,0].
@@ -541,11 +546,7 @@ pub(super) fn concentrated_nll_and_grad_with_stacks(
 /// single entry of `T` (for `φ`) or `R` (for `θ`). The gradient is
 /// returned in the order `[∂/∂φ_1, …, ∂/∂φ_p, ∂/∂θ_1, …, ∂/∂θ_q]`.
 #[cfg(test)]
-pub(super) fn concentrated_nll_and_grad(
-    y: &[f64],
-    phi: &[f64],
-    theta: &[f64],
-) -> (f64, Vec<f64>) {
+pub(super) fn concentrated_nll_and_grad(y: &[f64], phi: &[f64], theta: &[f64]) -> (f64, Vec<f64>) {
     let p = phi.len();
     let q = theta.len();
     let n_params = p + q;
@@ -602,9 +603,7 @@ fn t_x_tt(t_col0: &[f64], x: &[f64], out: &mut [f64], scratch: &mut [f64], r: us
         let src_row = &x[(i + 1) * r + 1..(i + 1) * r + r];
         let dst_row = &mut out[i * r..i * r + r];
         for j in 0..r - 1 {
-            dst_row[j] = src_row[j]
-                + alpha_phi * scratch[j]
-                + beta_phi * t_col0[j];
+            dst_row[j] = src_row[j] + alpha_phi * scratch[j] + beta_phi * t_col0[j];
         }
         dst_row[r - 1] = beta_phi * t_col0[r - 1];
     }

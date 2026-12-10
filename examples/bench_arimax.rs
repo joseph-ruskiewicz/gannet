@@ -90,8 +90,7 @@ fn sim_arimax(
 fn bench_one(label: &str, y: &[f64], exog: &[Vec<f64>], order: (u32, u32, u32), iters: usize) {
     let exog_ref: Vec<&[f64]> = exog.iter().map(|v| v.as_slice()).collect();
     for method in [ArimaMethod::Css, ArimaMethod::Mle, ArimaMethod::CssMle] {
-        let mut opts = ArimaOpts::new(order.0, order.1, order.2);
-        opts.method = method;
+        let opts = ArimaOpts::new(order.0, order.1, order.2).with_method(method);
         let secs = time_iters(iters, || {
             let _ = arima_with_exog(y, &exog_ref, opts).unwrap();
         });
@@ -100,7 +99,12 @@ fn bench_one(label: &str, y: &[f64], exog: &[Vec<f64>], order: (u32, u32, u32), 
             ArimaMethod::Mle => "MLE",
             ArimaMethod::CssMle => "CSS-ML",
         };
-        report(&format!("{label} ({m})"), y.len(), &format!("k={}", exog.len()), secs);
+        report(
+            &format!("{label} ({m})"),
+            y.len(),
+            &format!("k={}", exog.len()),
+            secs,
+        );
     }
 }
 
@@ -131,8 +135,7 @@ fn main() {
         let (y, exog) = sim_arimax(n, 100.0, &[5.0], &[], &[-0.4], 1.0, 0xA12A_BBBB);
         let exog_ref: Vec<&[f64]> = exog.iter().map(|v| v.as_slice()).collect();
         for method in [ArimaMethod::Css, ArimaMethod::Mle, ArimaMethod::CssMle] {
-            let mut opts = ArimaOpts::seasonal(0, 1, 1, 0, 1, 1, 12);
-            opts.method = method;
+            let opts = ArimaOpts::seasonal(0, 1, 1, 0, 1, 1, 12).with_method(method);
             let secs = time_iters(iters, || {
                 let _ = arima_with_exog(&y, &exog_ref, opts).unwrap();
             });
@@ -141,12 +144,7 @@ fn main() {
                 ArimaMethod::Mle => "MLE",
                 ArimaMethod::CssMle => "CSS-ML",
             };
-            report(
-                &format!("SARIMAX(0,1,1)(0,1,1)[12] ({m})"),
-                n,
-                "k=1",
-                secs,
-            );
+            report(&format!("SARIMAX(0,1,1)(0,1,1)[12] ({m})"), n, "k=1", secs);
         }
     }
 }

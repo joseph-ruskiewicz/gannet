@@ -51,11 +51,7 @@ fn main() {
     //    (window doesn't fit at the boundaries).
     let sd_add = seasonal_decompose(
         &y,
-        SeasonalDecomposeOpts {
-            period: m as u32,
-            mode: DecomposeMode::Additive,
-            ..SeasonalDecomposeOpts::new(m as u32)
-        },
+        SeasonalDecomposeOpts::new(m as u32).with_mode(DecomposeMode::Additive),
     )
     .unwrap();
     println!("\nseasonal_decompose (additive):");
@@ -65,11 +61,10 @@ fn main() {
     //    LOESS on the cycle subseries → seasonal can evolve over time.
     //    No NaN boundary — STL fits all positions. Default options
     //    (seasonal_window = 7) are the Cleveland 1990 textbook setup.
-    let stl_out = stl(&y, StlOpts {
-        period: m as u32,
-        seasonal_window: SeasonalWindow::Window(7),
-        ..StlOpts::new(m as u32)
-    })
+    let stl_out = stl(
+        &y,
+        StlOpts::new(m as u32).with_seasonal_window(SeasonalWindow::Window(7)),
+    )
     .unwrap();
     println!("\nstl (additive, seasonal_window = 7):");
     print_components(&y, &stl_out.trend, &stl_out.seasonal, &stl_out.residual, m);
@@ -85,15 +80,17 @@ fn main() {
         .collect();
     let sd_mul = seasonal_decompose(
         &y_mult,
-        SeasonalDecomposeOpts {
-            period: m as u32,
-            mode: DecomposeMode::Multiplicative,
-            ..SeasonalDecomposeOpts::new(m as u32)
-        },
+        SeasonalDecomposeOpts::new(m as u32).with_mode(DecomposeMode::Multiplicative),
     )
     .unwrap();
     println!("\nseasonal_decompose (multiplicative on σ∝level series):");
-    print_components(&y_mult, &sd_mul.trend, &sd_mul.seasonal, &sd_mul.residual, m);
+    print_components(
+        &y_mult,
+        &sd_mul.trend,
+        &sd_mul.seasonal,
+        &sd_mul.residual,
+        m,
+    );
 
     // ── 4. Quality check: variance of residual / variance of original
     //    (lower = decomposition explained more of the signal).
@@ -103,8 +100,14 @@ fn main() {
         finite.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / finite.len() as f64
     };
     println!("\nFraction of variance left in the residual:");
-    println!("  seasonal_decompose: {:.3}", var(&sd_add.residual) / var(&y));
-    println!("  stl:                {:.3}", var(&stl_out.residual) / var(&y));
+    println!(
+        "  seasonal_decompose: {:.3}",
+        var(&sd_add.residual) / var(&y)
+    );
+    println!(
+        "  stl:                {:.3}",
+        var(&stl_out.residual) / var(&y)
+    );
     println!("(STL typically explains slightly more thanks to LOESS smoothing of the cycle.)");
 }
 
@@ -112,10 +115,20 @@ fn print_components(y: &[f64], trend: &[f64], seasonal: &[f64], residual: &[f64]
     println!("  first {} obs:", m);
     println!("    i      y       trend      seasonal   residual");
     for i in 0..m {
-        let f = |v: f64| if v.is_finite() { format!("{:8.2}", v) } else { "     NaN".to_string() };
+        let f = |v: f64| {
+            if v.is_finite() {
+                format!("{:8.2}", v)
+            } else {
+                "     NaN".to_string()
+            }
+        };
         println!(
             "    {:2}   {:7.2}   {}   {}   {}",
-            i, y[i], f(trend[i]), f(seasonal[i]), f(residual[i]),
+            i,
+            y[i],
+            f(trend[i]),
+            f(seasonal[i]),
+            f(residual[i]),
         );
     }
 }

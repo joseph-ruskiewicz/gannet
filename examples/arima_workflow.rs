@@ -10,9 +10,7 @@
 //!
 //!   cargo run --release --example arima_workflow
 
-use gannet::{
-    arima, auto_arima, ArimaMethod, ArimaOpts, AutoArimaOpts,
-};
+use gannet::{arima, auto_arima, ArimaMethod, ArimaOpts, AutoArimaOpts};
 
 fn main() {
     // ── Simulate ARIMA(1, 1, 1): random walk with AR/MA noise on the
@@ -47,11 +45,15 @@ fn main() {
         y.push(last + d);
     }
 
-    println!("series: n = {}, y[0] = {:.2}, y[n-1] = {:.2}", n, y[0], y[n - 1]);
+    println!(
+        "series: n = {}, y[0] = {:.2}, y[n-1] = {:.2}",
+        n,
+        y[0],
+        y[n - 1]
+    );
 
     // ── 1. Fit ARIMA(1, 1, 1) with the CSS-ML method. ───────────────
-    let mut opts = ArimaOpts::new(1, 1, 1);
-    opts.method = ArimaMethod::CssMle;
+    let opts = ArimaOpts::new(1, 1, 1).with_method(ArimaMethod::CssMle);
     let fit = arima(&y, opts).unwrap();
     println!("\nARIMA(1, 1, 1) fit:");
     println!("  φ_1   = {:.3}  (truth: 0.5)", fit.phi[0]);
@@ -89,7 +91,11 @@ fn main() {
         let width = f.upper[h] - f.lower[h];
         println!(
             "  {:2}   {:8.2}      [{:8.2}, {:8.2}]    {:7.2}",
-            h + 1, f.mean[h], f.lower[h], f.upper[h], width,
+            h + 1,
+            f.mean[h],
+            f.lower[h],
+            f.upper[h],
+            width,
         );
     }
     println!("(Interval width grows with √h for IMA/ARIMA — expected.)");
@@ -98,10 +104,20 @@ fn main() {
     //    Stepwise selection over (p, d, q) using KPSS-driven d and
     //    AICc as the criterion. May or may not land on (1, 1, 1).
     let auto = auto_arima(&y, AutoArimaOpts::new()).unwrap();
-    println!("\nauto_arima picked: ARIMA({}, {}, {})  AICc = {:.2}",
-        auto.opts.p, auto.opts.d, auto.opts.q, auto.aicc);
-    println!("  ours: ARIMA({}, {}, {})              AICc = {:.2}",
-        fit.opts.p, fit.opts.d, fit.opts.q, fit.aicc);
+    println!(
+        "\nauto_arima picked: ARIMA({}, {}, {})  AICc = {:.2}",
+        auto.opts.p(),
+        auto.opts.d(),
+        auto.opts.q(),
+        auto.aicc
+    );
+    println!(
+        "  ours: ARIMA({}, {}, {})              AICc = {:.2}",
+        fit.opts.p(),
+        fit.opts.d(),
+        fit.opts.q(),
+        fit.aicc
+    );
     if (auto.aicc - fit.aicc).abs() < 0.5 {
         println!("  → auto and the hand-picked model are essentially indistinguishable.");
     } else if auto.aicc < fit.aicc {

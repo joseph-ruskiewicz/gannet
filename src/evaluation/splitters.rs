@@ -12,9 +12,11 @@
 //!   slides it forward, dropping the oldest points.
 //!
 //! Both hand back [`Split`]s: a pair of index ranges into the series.
-//! [`expanding_window_split`] and [`sliding_window_split`] are one-call
-//! shorthands for the default step and no gap.
+//! Use `split_iter` to consume folds lazily, or `split` to collect them
+//! into a `Vec`. [`expanding_window_split`] and [`sliding_window_split`]
+//! are one-call shorthands for the default step and no gap.
 
+use crate::error::SplitError;
 use std::ops::Range;
 
 /// One cross-validation fold: the index ranges to train and test on.
@@ -49,40 +51,90 @@ impl Split {
     }
 }
 
-/// Folds for a series of `n` points. Fold `k` trains up to (not
-/// including) `first_end + k·step`, skips `gap` points, and tests on the
-/// next `horizon`. `train_len` fixes the training length, or `None`
-/// starts every fold at index 0. Only folds with a full test window are
-/// kept.
-fn rolling_splits(
+/// Lazy iterator over time-ordered cross-validation folds.
+///
+/// Created by [`ExpandingWindowSplit::split_iter`] or
+/// [`SlidingWindowSplit::split_iter`]. Each call to [`Iterator::next`]
+/// creates only the next pair of index ranges.
+#[derive(Debug, Clone)]
+pub struct SplitIter {
     n: usize,
-    first_end: usize,
+    train_end: usize,
     train_len: Option<usize>,
     horizon: usize,
     step: usize,
     gap: usize,
-) -> Vec<Split> {
-    assert!(first_end > 0, "the training window must hold at least 1 point");
-    assert!(horizon > 0, "horizon must be at least 1");
-    assert!(step > 0, "step must be at least 1");
+    done: bool,
+}
 
-    let mut out = Vec::new();
-    let mut train_end = first_end;
-    // Overflow-safe form of `train_end + gap + horizon <= n`.
-    while let Some(test_start) = train_end.checked_add(gap) {
-        match test_start.checked_add(horizon) {
-            Some(test_end) if test_end <= n => out.push(Split {
-                train: train_len.map_or(0, |len| train_end - len)..train_end,
-                test: test_start..test_end,
-            }),
-            _ => break,
-        }
-        match train_end.checked_add(step) {
-            Some(next) => train_end = next,
-            None => break,
+impl SplitIter {
+    fn new(
+        n: usize,
+        train_end: usize,
+        train_len: Option<usize>,
+        horizon: usize,
+        step: usize,
+        gap: usize,
+    ) -> Self {
+        Self {
+            n,
+            train_end,
+            train_len,
+            horizon,
+            step,
+            gap,
+            done: false,
         }
     }
-    out
+}
+
+impl Iterator for SplitIter {
+    type Item = Split;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        let Some(test_start) = self.train_end.checked_add(self.gap) else {
+            self.done = true;
+            return None;
+        };
+        let Some(test_end) = test_start.checked_add(self.horizon) else {
+            self.done = true;
+            return None;
+        };
+        if test_end > self.n {
+            self.done = true;
+            return None;
+        }
+
+        let train_end = self.train_end;
+        let split = Split {
+            train: self.train_len.map_or(0, |len| train_end - len)..train_end,
+            test: test_start..test_end,
+        };
+        if let Some(next) = self.train_end.checked_add(self.step) {
+            self.train_end = next;
+        } else {
+            self.done = true;
+        }
+        Some(split)
+    }
+}
+
+impl std::iter::FusedIterator for SplitIter {}
+
+fn validate_split(train_size: usize, horizon: usize, step: usize) -> Result<(), SplitError> {
+    if train_size == 0 {
+        return Err(SplitError::EmptyTrainingWindow);
+    }
+    if horizon == 0 {
+        return Err(SplitError::EmptyHorizon);
+    }
+    if step == 0 {
+        return Err(SplitError::EmptyStep);
+    }
+    Ok(())
 }
 
 /// Expanding-window cross-validation: the training set starts at the
@@ -168,7 +220,41 @@ impl ExpandingWindowSplit {
     ///
     /// Panics if `initial_train`, `horizon`, or `step` is zero.
     pub fn split(&self, n: usize) -> Vec<Split> {
-        rolling_splits(n, self.initial_train, None, self.horizon, self.step, self.gap)
+        assert!(
+            self.initial_train > 0,
+            "the training window must hold at least 1 point"
+        );
+        assert!(self.horizon > 0, "horizon must be at least 1");
+        assert!(self.step > 0, "step must be at least 1");
+        self.try_split(n).expect("validated split settings")
+    }
+
+    /// Lazily iterate over folds, creating each fold only when requested.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `initial_train`, `horizon`, or `step` is zero.
+    pub fn split_iter(&self, n: usize) -> SplitIter {
+        self.try_split_iter(n)
+            .expect("split settings must be positive")
+    }
+
+    /// Checked lazy iterator creation. Returns an error if a required size is zero.
+    pub fn try_split_iter(&self, n: usize) -> Result<SplitIter, SplitError> {
+        validate_split(self.initial_train, self.horizon, self.step)?;
+        Ok(SplitIter::new(
+            n,
+            self.initial_train,
+            None,
+            self.horizon,
+            self.step,
+            self.gap,
+        ))
+    }
+
+    /// Checked split that collects all folds into a vector.
+    pub fn try_split(&self, n: usize) -> Result<Vec<Split>, SplitError> {
+        Ok(self.try_split_iter(n)?.collect())
     }
 }
 
@@ -247,14 +333,41 @@ impl SlidingWindowSplit {
     ///
     /// Panics if `train_size`, `horizon`, or `step` is zero.
     pub fn split(&self, n: usize) -> Vec<Split> {
-        rolling_splits(
+        assert!(
+            self.train_size > 0,
+            "the training window must hold at least 1 point"
+        );
+        assert!(self.horizon > 0, "horizon must be at least 1");
+        assert!(self.step > 0, "step must be at least 1");
+        self.try_split(n).expect("validated split settings")
+    }
+
+    /// Lazily iterate over folds, creating each fold only when requested.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `train_size`, `horizon`, or `step` is zero.
+    pub fn split_iter(&self, n: usize) -> SplitIter {
+        self.try_split_iter(n)
+            .expect("split settings must be positive")
+    }
+
+    /// Checked lazy iterator creation. Returns an error if a required size is zero.
+    pub fn try_split_iter(&self, n: usize) -> Result<SplitIter, SplitError> {
+        validate_split(self.train_size, self.horizon, self.step)?;
+        Ok(SplitIter::new(
             n,
             self.train_size,
             Some(self.train_size),
             self.horizon,
             self.step,
             self.gap,
-        )
+        ))
+    }
+
+    /// Checked split that collects all folds into a vector.
+    pub fn try_split(&self, n: usize) -> Result<Vec<Split>, SplitError> {
+        Ok(self.try_split_iter(n)?.collect())
     }
 }
 
@@ -283,6 +396,29 @@ pub fn expanding_window_split(n: usize, initial_train: usize, horizon: usize) ->
     ExpandingWindowSplit::new(initial_train, horizon).split(n)
 }
 
+/// Lazily generate expanding-window folds for a series of `n` points.
+pub fn expanding_window_split_iter(n: usize, initial_train: usize, horizon: usize) -> SplitIter {
+    ExpandingWindowSplit::new(initial_train, horizon).split_iter(n)
+}
+
+/// Checked lazy expanding-window folds.
+pub fn try_expanding_window_split_iter(
+    n: usize,
+    initial_train: usize,
+    horizon: usize,
+) -> Result<SplitIter, SplitError> {
+    ExpandingWindowSplit::new(initial_train, horizon).try_split_iter(n)
+}
+
+/// Checked expanding-window split. Returns an error for a zero training size or horizon.
+pub fn try_expanding_window_split(
+    n: usize,
+    initial_train: usize,
+    horizon: usize,
+) -> Result<Vec<Split>, SplitError> {
+    ExpandingWindowSplit::new(initial_train, horizon).try_split(n)
+}
+
 /// Sliding-window folds for a series of `n` observations, in one call.
 ///
 /// Every fold trains on `train_size` points and tests on the next
@@ -305,6 +441,29 @@ pub fn expanding_window_split(n: usize, initial_train: usize, horizon: usize) ->
 /// ```
 pub fn sliding_window_split(n: usize, train_size: usize, horizon: usize) -> Vec<Split> {
     SlidingWindowSplit::new(train_size, horizon).split(n)
+}
+
+/// Lazily generate sliding-window folds for a series of `n` points.
+pub fn sliding_window_split_iter(n: usize, train_size: usize, horizon: usize) -> SplitIter {
+    SlidingWindowSplit::new(train_size, horizon).split_iter(n)
+}
+
+/// Checked lazy sliding-window folds.
+pub fn try_sliding_window_split_iter(
+    n: usize,
+    train_size: usize,
+    horizon: usize,
+) -> Result<SplitIter, SplitError> {
+    SlidingWindowSplit::new(train_size, horizon).try_split_iter(n)
+}
+
+/// Checked sliding-window split. Returns an error for a zero training size or horizon.
+pub fn try_sliding_window_split(
+    n: usize,
+    train_size: usize,
+    horizon: usize,
+) -> Result<Vec<Split>, SplitError> {
+    SlidingWindowSplit::new(train_size, horizon).try_split(n)
 }
 
 #[cfg(test)]
@@ -369,7 +528,10 @@ mod tests {
             vec![(0..5, 5..8), (0..6, 6..9), (0..7, 7..10)]
         );
         // A gap pushes the test window out and costs folds.
-        let folds = SlidingWindowSplit::new(3, 2).with_gap(2).with_step(3).split(12);
+        let folds = SlidingWindowSplit::new(3, 2)
+            .with_gap(2)
+            .with_step(3)
+            .split(12);
         assert_eq!(pairs(&folds), vec![(0..3, 5..7), (3..6, 8..10)]);
         let folds = ExpandingWindowSplit::new(3, 2).with_gap(1).split(8);
         assert_eq!(pairs(&folds), vec![(0..3, 4..6), (0..5, 6..8)]);
@@ -387,14 +549,25 @@ mod tests {
     fn short_series_give_no_folds() {
         assert!(ExpandingWindowSplit::new(4, 2).split(5).is_empty());
         assert!(ExpandingWindowSplit::new(4, 2).split(0).is_empty());
-        assert!(SlidingWindowSplit::new(4, 2).with_gap(1).split(6).is_empty());
+        assert!(SlidingWindowSplit::new(4, 2)
+            .with_gap(1)
+            .split(6)
+            .is_empty());
         // Exactly enough for one.
         assert_eq!(SlidingWindowSplit::new(4, 2).split(6).len(), 1);
         // Huge settings don't overflow.
-        assert!(ExpandingWindowSplit::new(usize::MAX, 1).split(10).is_empty());
-        assert!(ExpandingWindowSplit::new(1, 1).with_gap(usize::MAX).split(10).is_empty());
+        assert!(ExpandingWindowSplit::new(usize::MAX, 1)
+            .split(10)
+            .is_empty());
+        assert!(ExpandingWindowSplit::new(1, 1)
+            .with_gap(usize::MAX)
+            .split(10)
+            .is_empty());
         assert_eq!(
-            SlidingWindowSplit::new(2, 1).with_step(usize::MAX).split(10).len(),
+            SlidingWindowSplit::new(2, 1)
+                .with_step(usize::MAX)
+                .split(10)
+                .len(),
             1
         );
     }
@@ -402,7 +575,9 @@ mod tests {
     #[test]
     fn folds_never_look_ahead() {
         for n in [0, 1, 7, 30, 101] {
-            for (first, horizon, step, gap) in [(1, 1, 1, 0), (5, 3, 2, 1), (10, 7, 7, 0), (4, 2, 5, 3)] {
+            for (first, horizon, step, gap) in
+                [(1, 1, 1, 0), (5, 3, 2, 1), (10, 7, 7, 0), (4, 2, 5, 3)]
+            {
                 let exp = ExpandingWindowSplit::new(first, horizon)
                     .with_step(step)
                     .with_gap(gap)

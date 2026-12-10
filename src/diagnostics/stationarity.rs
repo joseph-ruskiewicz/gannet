@@ -21,6 +21,7 @@
 
 #[cfg(feature = "models")]
 use crate::models::seasonal;
+use crate::validation::all_finite;
 
 /// Result of a KPSS test.
 #[derive(Debug, Clone, Copy)]
@@ -343,12 +344,7 @@ impl UnitRootResult {
         }
     }
 
-    fn new(
-        statistic: f64,
-        regression: UnitRootRegression,
-        lags_used: usize,
-        n_obs: usize,
-    ) -> Self {
+    fn new(statistic: f64, regression: UnitRootRegression, lags_used: usize, n_obs: usize) -> Self {
         let [c1, c5, c10] = mackinnon_crit(regression, n_obs);
         UnitRootResult {
             statistic,
@@ -367,13 +363,51 @@ impl UnitRootResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AdfOpts {
     /// Deterministic terms in the regression.
-    pub regression: UnitRootRegression,
+    regression: UnitRootRegression,
     /// Largest number of lagged differences to consider. `None` uses
     /// Schwert's rule, `ceil(12 · (n / 100)^(1/4))`. Either way it is
     /// capped so the regression keeps enough observations.
-    pub max_lag: Option<usize>,
+    max_lag: Option<usize>,
     /// How to choose the lag count up to `max_lag`.
-    pub lag_selection: LagSelection,
+    lag_selection: LagSelection,
+}
+
+impl AdfOpts {
+    /// Set the deterministic regression terms.
+    ///
+    /// Deterministic terms in the regression.
+    pub fn with_regression(mut self, value: UnitRootRegression) -> Self {
+        self.regression = value;
+        self
+    }
+    /// Set the largest lag count, or use `None` for the automatic rule.
+    ///
+    /// Largest number of lagged differences to consider. `None` uses
+    /// Schwert's rule, `ceil(12 · (n / 100)^(1/4))`. Either way it is
+    /// capped so the regression keeps enough observations.
+    pub fn with_max_lag(mut self, value: Option<usize>) -> Self {
+        self.max_lag = value;
+        self
+    }
+    /// Set the lag-selection rule.
+    ///
+    /// How to choose the lag count up to `max_lag`.
+    pub fn with_lag_selection(mut self, value: LagSelection) -> Self {
+        self.lag_selection = value;
+        self
+    }
+    /// Deterministic regression terms.
+    pub fn regression(&self) -> UnitRootRegression {
+        self.regression
+    }
+    /// Maximum lag count.
+    pub fn max_lag(&self) -> Option<usize> {
+        self.max_lag
+    }
+    /// Lag-selection rule.
+    pub fn lag_selection(&self) -> LagSelection {
+        self.lag_selection
+    }
 }
 
 /// Augmented Dickey-Fuller test for a unit root.
@@ -448,7 +482,9 @@ pub(super) fn adf_core(y: &[f64], opts: AdfOpts) -> Option<(f64, usize, usize)> 
             // are comparable.
             let mut best: Option<(f64, usize)> = None;
             for lags in 0..=max_lag {
-                let Some(f) = fit(lags, max_lag) else { continue };
+                let Some(f) = fit(lags, max_lag) else {
+                    continue;
+                };
                 let nobs = f.n as f64;
                 let penalty = match criterion {
                     LagSelection::Bic => nobs.ln(),
@@ -472,10 +508,36 @@ pub(super) fn adf_core(y: &[f64], opts: AdfOpts) -> Option<(f64, usize, usize)> 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PhillipsPerronOpts {
     /// Deterministic terms in the regression.
-    pub regression: UnitRootRegression,
+    regression: UnitRootRegression,
     /// Truncation lag of the Newey-West long-run variance. `None` uses
     /// `ceil(12 · (n / 100)^(1/4))`.
-    pub lags: Option<usize>,
+    lags: Option<usize>,
+}
+
+impl PhillipsPerronOpts {
+    /// Set deterministic regression terms.
+    ///
+    /// Deterministic terms in the regression.
+    pub fn with_regression(mut self, value: UnitRootRegression) -> Self {
+        self.regression = value;
+        self
+    }
+    /// Set the Newey-West truncation lag, or `None` for the automatic rule.
+    ///
+    /// Truncation lag of the Newey-West long-run variance. `None` uses
+    /// `ceil(12 · (n / 100)^(1/4))`.
+    pub fn with_lags(mut self, value: Option<usize>) -> Self {
+        self.lags = value;
+        self
+    }
+    /// Deterministic regression terms.
+    pub fn regression(&self) -> UnitRootRegression {
+        self.regression
+    }
+    /// Newey-West truncation lag.
+    pub fn lags(&self) -> Option<usize> {
+        self.lags
+    }
 }
 
 /// Phillips-Perron test for a unit root (the `Z_τ` form).
@@ -564,16 +626,66 @@ pub enum BreakRegression {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ZivotAndrewsOpts {
     /// What is allowed to break.
-    pub regression: BreakRegression,
+    regression: BreakRegression,
     /// Share of the sample at each end where no break is searched for,
     /// in `[0, 1/3]`.
-    pub trim: f64,
+    trim: f64,
     /// Largest number of lagged differences to consider. `None` uses
     /// Schwert's rule.
-    pub max_lag: Option<usize>,
+    max_lag: Option<usize>,
     /// How to choose the lag count. The search runs once, on an ADF
     /// regression with a constant and trend and no break.
-    pub lag_selection: LagSelection,
+    lag_selection: LagSelection,
+}
+
+impl ZivotAndrewsOpts {
+    /// Set the break regression form.
+    ///
+    /// What is allowed to break.
+    pub fn with_regression(mut self, value: BreakRegression) -> Self {
+        self.regression = value;
+        self
+    }
+    /// Set the sample fraction trimmed at each end.
+    ///
+    /// Share of the sample at each end where no break is searched for,
+    /// in `[0, 1/3]`.
+    pub fn with_trim(mut self, value: f64) -> Self {
+        self.trim = value;
+        self
+    }
+    /// Set the maximum lag count, or `None` for the automatic rule.
+    ///
+    /// Largest number of lagged differences to consider. `None` uses
+    /// Schwert's rule.
+    pub fn with_max_lag(mut self, value: Option<usize>) -> Self {
+        self.max_lag = value;
+        self
+    }
+    /// Set the lag-selection rule.
+    ///
+    /// How to choose the lag count. The search runs once, on an ADF
+    /// regression with a constant and trend and no break.
+    pub fn with_lag_selection(mut self, value: LagSelection) -> Self {
+        self.lag_selection = value;
+        self
+    }
+    /// Break regression form.
+    pub fn regression(&self) -> BreakRegression {
+        self.regression
+    }
+    /// Trim fraction.
+    pub fn trim(&self) -> f64 {
+        self.trim
+    }
+    /// Maximum lag count.
+    pub fn max_lag(&self) -> Option<usize> {
+        self.max_lag
+    }
+    /// Lag-selection rule.
+    pub fn lag_selection(&self) -> LagSelection {
+        self.lag_selection
+    }
 }
 
 impl Default for ZivotAndrewsOpts {
@@ -737,7 +849,9 @@ pub fn zivot_andrews(y: &[f64], opts: ZivotAndrewsOpts) -> ZivotAndrewsResult {
                 };
             }
         }
-        let Some(f) = ols(&cols, endog, true) else { continue };
+        let Some(f) = ols(&cols, endog, true) else {
+            continue;
+        };
         let stat = f.t(0);
         if stat.is_finite() && best.is_none_or(|(b, _)| stat < b) {
             best = Some((stat, bp));
@@ -769,7 +883,7 @@ pub fn zivot_andrews(y: &[f64], opts: ZivotAndrewsOpts) -> ZivotAndrewsResult {
 /// Whether a series can go into a unit-root regression at all: a few
 /// points, all finite, not constant.
 fn testable(y: &[f64]) -> bool {
-    y.len() >= 4 && y.iter().all(|v| v.is_finite()) && y.iter().any(|&v| v != y[0])
+    y.len() >= 4 && all_finite(y) && y.iter().any(|&v| v != y[0])
 }
 
 /// Schwert's rule for the maximum lag: `ceil(12 · (n / 100)^(1/4))`.
@@ -852,7 +966,8 @@ fn ols(cols: &[Vec<f64>], y: &[f64], with_const: bool) -> Option<Ols> {
         a[i * w + p + i] = 1.0;
     }
     for col in 0..p {
-        let pivot = (col..p).max_by(|&r, &s| a[r * w + col].abs().total_cmp(&a[s * w + col].abs()))?;
+        let pivot =
+            (col..p).max_by(|&r, &s| a[r * w + col].abs().total_cmp(&a[s * w + col].abs()))?;
         if a[pivot * w + col].abs() < 1e-11 {
             return None;
         }
@@ -893,7 +1008,9 @@ fn ols(cols: &[Vec<f64>], y: &[f64], with_const: bool) -> Option<Ols> {
     let ssr = resid.iter().map(|r| r * r).sum();
     Some(Ols {
         beta: scaled.iter().zip(&norms).map(|(b, s)| b / s).collect(),
-        inv_diag: (0..p).map(|i| a[i * w + p + i] / (norms[i] * norms[i])).collect(),
+        inv_diag: (0..p)
+            .map(|i| a[i * w + p + i] / (norms[i] * norms[i]))
+            .collect(),
         resid,
         ssr,
         n,
@@ -1079,8 +1196,7 @@ mod tests {
         assert!(
             r.reject_stationarity,
             "expected to reject stationarity for RW, got stat={} crit={}",
-            r.statistic,
-            r.critical_5pct
+            r.statistic, r.critical_5pct
         );
     }
 
@@ -1105,8 +1221,7 @@ mod tests {
         assert!(
             !r.reject_stationarity,
             "white noise flagged: stat={} crit={}",
-            r.statistic,
-            r.critical_5pct
+            r.statistic, r.critical_5pct
         );
     }
 
@@ -1166,7 +1281,10 @@ mod tests {
             })
             .collect();
         let strength = seasonal_strength(&y, 12);
-        assert!(strength < 0.4, "expected weak seasonality (<0.4), got {strength}");
+        assert!(
+            strength < 0.4,
+            "expected weak seasonality (<0.4), got {strength}"
+        );
     }
 
     // ------------------------------------------------------------------
@@ -1223,7 +1341,11 @@ mod tests {
     }
 
     fn check_unit_root(r: UnitRootResult, stat: f64, p: f64, lags: usize, n_obs: usize) {
-        assert!((r.statistic - stat).abs() < 1e-8, "stat {} vs {stat}", r.statistic);
+        assert!(
+            (r.statistic - stat).abs() < 1e-8,
+            "stat {} vs {stat}",
+            r.statistic
+        );
         assert!((r.p_value - p).abs() < 2e-6, "p {} vs {p}", r.p_value);
         assert_eq!(r.lags_used, lags);
         assert_eq!(r.n_obs, n_obs);
@@ -1239,21 +1361,99 @@ mod tests {
         };
         use LagSelection::{Aic, Bic, Fixed};
         let a = ar1(150);
-        check_unit_root(adf(&a, opts(N, Aic, None)), -7.368806491174755, 8.950153827674347e-12, 0, 149);
-        check_unit_root(adf(&a, opts(N, Fixed, Some(4))), -4.77242766768916, 2.9106227190392867e-06, 4, 145);
-        check_unit_root(adf(&a, opts(C, Aic, None)), -7.350274269247941, 1.0102544974896452e-10, 0, 149);
-        check_unit_root(adf(&a, opts(C, Bic, None)), -7.350274269247941, 1.0102544974896452e-10, 0, 149);
-        check_unit_root(adf(&a, opts(C, Fixed, Some(4))), -4.759384175586979, 6.499827906018992e-05, 4, 145);
-        check_unit_root(adf(&a, opts(Ct, Aic, None)), -7.328599543718104, 2.522015660908411e-09, 0, 149);
-        check_unit_root(adf(&a, opts(Ct, Fixed, Some(4))), -4.75528711918379, 0.0005604331144069092, 4, 145);
+        check_unit_root(
+            adf(&a, opts(N, Aic, None)),
+            -7.368806491174755,
+            8.950153827674347e-12,
+            0,
+            149,
+        );
+        check_unit_root(
+            adf(&a, opts(N, Fixed, Some(4))),
+            -4.77242766768916,
+            2.9106227190392867e-06,
+            4,
+            145,
+        );
+        check_unit_root(
+            adf(&a, opts(C, Aic, None)),
+            -7.350274269247941,
+            1.0102544974896452e-10,
+            0,
+            149,
+        );
+        check_unit_root(
+            adf(&a, opts(C, Bic, None)),
+            -7.350274269247941,
+            1.0102544974896452e-10,
+            0,
+            149,
+        );
+        check_unit_root(
+            adf(&a, opts(C, Fixed, Some(4))),
+            -4.759384175586979,
+            6.499827906018992e-05,
+            4,
+            145,
+        );
+        check_unit_root(
+            adf(&a, opts(Ct, Aic, None)),
+            -7.328599543718104,
+            2.522015660908411e-09,
+            0,
+            149,
+        );
+        check_unit_root(
+            adf(&a, opts(Ct, Fixed, Some(4))),
+            -4.75528711918379,
+            0.0005604331144069092,
+            4,
+            145,
+        );
 
         let w = walk(150);
-        check_unit_root(adf(&w, opts(N, Aic, None)), -0.0022684260768742227, 0.6835244788786144, 0, 149);
-        check_unit_root(adf(&w, opts(N, Fixed, Some(4))), 0.18227961876092816, 0.7415431373902235, 4, 145);
-        check_unit_root(adf(&w, opts(C, Aic, None)), -1.7328839731291277, 0.41425423463713124, 0, 149);
-        check_unit_root(adf(&w, opts(C, Fixed, Some(4))), -1.6146897455974634, 0.47551433526363485, 4, 145);
-        check_unit_root(adf(&w, opts(Ct, Bic, None)), -3.2200661627534957, 0.08047691230620341, 0, 149);
-        check_unit_root(adf(&w, opts(Ct, Fixed, Some(4))), -3.048824026080674, 0.1189382340732954, 4, 145);
+        check_unit_root(
+            adf(&w, opts(N, Aic, None)),
+            -0.0022684260768742227,
+            0.6835244788786144,
+            0,
+            149,
+        );
+        check_unit_root(
+            adf(&w, opts(N, Fixed, Some(4))),
+            0.18227961876092816,
+            0.7415431373902235,
+            4,
+            145,
+        );
+        check_unit_root(
+            adf(&w, opts(C, Aic, None)),
+            -1.7328839731291277,
+            0.41425423463713124,
+            0,
+            149,
+        );
+        check_unit_root(
+            adf(&w, opts(C, Fixed, Some(4))),
+            -1.6146897455974634,
+            0.47551433526363485,
+            4,
+            145,
+        );
+        check_unit_root(
+            adf(&w, opts(Ct, Bic, None)),
+            -3.2200661627534957,
+            0.08047691230620341,
+            0,
+            149,
+        );
+        check_unit_root(
+            adf(&w, opts(Ct, Fixed, Some(4))),
+            -3.048824026080674,
+            0.1189382340732954,
+            4,
+            145,
+        );
 
         // The default is statsmodels' `adfuller(y)`.
         assert_eq!(adf(&a, AdfOpts::default()), adf(&a, opts(C, Aic, None)));
@@ -1279,7 +1479,13 @@ mod tests {
             y[t] = y[t - 1] + d[t];
         }
         let aic = adf(&y, AdfOpts::default());
-        check_unit_root(aic, ADF_AR3_AIC.0, ADF_AR3_AIC.1, ADF_AR3_AIC.2, ADF_AR3_AIC.3);
+        check_unit_root(
+            aic,
+            ADF_AR3_AIC.0,
+            ADF_AR3_AIC.1,
+            ADF_AR3_AIC.2,
+            ADF_AR3_AIC.3,
+        );
         let bic = adf(
             &y,
             AdfOpts {
@@ -1287,7 +1493,13 @@ mod tests {
                 ..AdfOpts::default()
             },
         );
-        check_unit_root(bic, ADF_AR3_BIC.0, ADF_AR3_BIC.1, ADF_AR3_BIC.2, ADF_AR3_BIC.3);
+        check_unit_root(
+            bic,
+            ADF_AR3_BIC.0,
+            ADF_AR3_BIC.1,
+            ADF_AR3_BIC.2,
+            ADF_AR3_BIC.3,
+        );
         assert!(aic.lags_used > 0);
     }
 
@@ -1299,10 +1511,22 @@ mod tests {
                 assert!((g - w).abs() < 1e-12, "{got:?} vs {want:?}");
             }
         };
-        close(mackinnon_crit(N, 149), [-2.5809087401468402, -1.942944815533734, -1.6151520288190657]);
-        close(mackinnon_crit(C, 149), [-3.4750180242954167, -2.8811408028842043, -2.577221358046935]);
-        close(mackinnon_crit(Ct, 149), [-4.020850098604906, -3.4403764971618362, -3.1445865794938195]);
-        close(mackinnon_crit(Ct, 145), [-4.022601282135389, -3.441213278199188, -3.1450757476731313]);
+        close(
+            mackinnon_crit(N, 149),
+            [-2.5809087401468402, -1.942944815533734, -1.6151520288190657],
+        );
+        close(
+            mackinnon_crit(C, 149),
+            [-3.4750180242954167, -2.8811408028842043, -2.577221358046935],
+        );
+        close(
+            mackinnon_crit(Ct, 149),
+            [-4.020850098604906, -3.4403764971618362, -3.1445865794938195],
+        );
+        close(
+            mackinnon_crit(Ct, 145),
+            [-4.022601282135389, -3.441213278199188, -3.1450757476731313],
+        );
         let r = adf(&ar1(150), AdfOpts::default());
         close(
             [r.critical_1pct, r.critical_5pct, r.critical_10pct],
@@ -1320,21 +1544,95 @@ mod tests {
         // MacKinnon's p-value surface, which differs from the one used
         // here (for ADF and Phillips-Perron alike) by up to about 0.005.
         let check_pp = check_unit_root;
-        let pp = |y: &[f64], regression, lags| phillips_perron(y, PhillipsPerronOpts { regression, lags });
+        let pp = |y: &[f64], regression, lags| {
+            phillips_perron(y, PhillipsPerronOpts { regression, lags })
+        };
         let a = ar1(150);
-        check_pp(pp(&a, N, None), -6.789535990149851, 1.3490286162493851e-12, 14, 149);
-        check_pp(pp(&a, N, Some(3)), -7.3422616160325465, 6.476677737519226e-15, 3, 149);
-        check_pp(pp(&a, C, None), -6.758064402711813, 5.261461810858505e-10, 14, 149);
-        check_pp(pp(&a, C, Some(3)), -7.322302117180592, 6.94017078761968e-12, 3, 149);
-        check_pp(pp(&a, Ct, None), -6.718095974279137, 1.337898465734537e-08, 14, 149);
-        check_pp(pp(&a, Ct, Some(3)), -7.301111203931528, 1.9920763806687964e-10, 3, 149);
+        check_pp(
+            pp(&a, N, None),
+            -6.789535990149851,
+            1.3490286162493851e-12,
+            14,
+            149,
+        );
+        check_pp(
+            pp(&a, N, Some(3)),
+            -7.3422616160325465,
+            6.476677737519226e-15,
+            3,
+            149,
+        );
+        check_pp(
+            pp(&a, C, None),
+            -6.758064402711813,
+            5.261461810858505e-10,
+            14,
+            149,
+        );
+        check_pp(
+            pp(&a, C, Some(3)),
+            -7.322302117180592,
+            6.94017078761968e-12,
+            3,
+            149,
+        );
+        check_pp(
+            pp(&a, Ct, None),
+            -6.718095974279137,
+            1.337898465734537e-08,
+            14,
+            149,
+        );
+        check_pp(
+            pp(&a, Ct, Some(3)),
+            -7.301111203931528,
+            1.9920763806687964e-10,
+            3,
+            149,
+        );
         let w = walk(150);
-        check_pp(pp(&w, N, None), 0.39607067504406723, 0.7999175711452383, 14, 149);
-        check_pp(pp(&w, N, Some(3)), 0.21081435242713267, 0.749885933037909, 3, 149);
-        check_pp(pp(&w, C, None), -1.4817475993325413, 0.542520445229124, 14, 149);
-        check_pp(pp(&w, C, Some(3)), -1.5766618342333119, 0.4953055266069117, 3, 149);
-        check_pp(pp(&w, Ct, None), -3.2373982628086972, 0.0772038885514623, 14, 149);
-        check_pp(pp(&w, Ct, Some(3)), -3.122091314370203, 0.10107267523250618, 3, 149);
+        check_pp(
+            pp(&w, N, None),
+            0.39607067504406723,
+            0.7999175711452383,
+            14,
+            149,
+        );
+        check_pp(
+            pp(&w, N, Some(3)),
+            0.21081435242713267,
+            0.749885933037909,
+            3,
+            149,
+        );
+        check_pp(
+            pp(&w, C, None),
+            -1.4817475993325413,
+            0.542520445229124,
+            14,
+            149,
+        );
+        check_pp(
+            pp(&w, C, Some(3)),
+            -1.5766618342333119,
+            0.4953055266069117,
+            3,
+            149,
+        );
+        check_pp(
+            pp(&w, Ct, None),
+            -3.2373982628086972,
+            0.0772038885514623,
+            14,
+            149,
+        );
+        check_pp(
+            pp(&w, Ct, Some(3)),
+            -3.122091314370203,
+            0.10107267523250618,
+            3,
+            149,
+        );
 
         assert!(pp(&a, C, None).reject_unit_root);
         assert!(!pp(&w, C, None).reject_unit_root);
@@ -1346,7 +1644,13 @@ mod tests {
         // which is ADF with zero lags.
         for y in [ar1(150), walk(150)] {
             for regression in [N, C, Ct] {
-                let pp = phillips_perron(&y, PhillipsPerronOpts { regression, lags: Some(0) });
+                let pp = phillips_perron(
+                    &y,
+                    PhillipsPerronOpts {
+                        regression,
+                        lags: Some(0),
+                    },
+                );
                 let df = adf(
                     &y,
                     AdfOpts {
@@ -1361,7 +1665,11 @@ mod tests {
     }
 
     fn check_za(r: ZivotAndrewsResult, stat: f64, p: f64, lags: usize, break_index: usize) {
-        assert!((r.statistic - stat).abs() < 1e-7, "stat {} vs {stat}", r.statistic);
+        assert!(
+            (r.statistic - stat).abs() < 1e-7,
+            "stat {} vs {stat}",
+            r.statistic
+        );
         assert!((r.p_value - p).abs() < 1e-7, "p {} vs {p}", r.p_value);
         assert_eq!(r.lags_used, lags);
         assert_eq!(r.break_index, break_index);
@@ -1382,12 +1690,42 @@ mod tests {
         use BreakRegression::{Constant, ConstantTrend, Trend};
         let a = ar1(150);
         check_za(za(&a, Constant), -7.4937967467854865, 1e-05, 0, 36);
-        check_za(za(&a, Trend), -7.388336711805674, 0.0026213323385372504, 0, 48);
-        check_za(za(&a, ConstantTrend), -7.545154691861886, 0.0009652582519020495, 0, 52);
+        check_za(
+            za(&a, Trend),
+            -7.388336711805674,
+            0.0026213323385372504,
+            0,
+            48,
+        );
+        check_za(
+            za(&a, ConstantTrend),
+            -7.545154691861886,
+            0.0009652582519020495,
+            0,
+            52,
+        );
         let w = walk(150);
-        check_za(za(&w, Constant), -3.682100881305329, 0.5596121152798557, 0, 41);
-        check_za(za(&w, Trend), -3.5759216254552415, 0.3119133182884435, 0, 48);
-        check_za(za(&w, ConstantTrend), -4.259309766247437, 0.3376645705934474, 0, 99);
+        check_za(
+            za(&w, Constant),
+            -3.682100881305329,
+            0.5596121152798557,
+            0,
+            41,
+        );
+        check_za(
+            za(&w, Trend),
+            -3.5759216254552415,
+            0.3119133182884435,
+            0,
+            48,
+        );
+        check_za(
+            za(&w, ConstantTrend),
+            -4.259309766247437,
+            0.3376645705934474,
+            0,
+            99,
+        );
 
         // `zivot_andrews(y, autolag=None, maxlag=3, trim=0.1)`.
         let fixed = ZivotAndrewsOpts {
@@ -1396,8 +1734,20 @@ mod tests {
             lag_selection: LagSelection::Fixed,
             ..ZivotAndrewsOpts::default()
         };
-        check_za(zivot_andrews(&a, fixed), -6.141297232483434, 0.0006784425615132812, 3, 40);
-        check_za(zivot_andrews(&w, fixed), -3.130329270012214, 0.8675571559185578, 3, 41);
+        check_za(
+            zivot_andrews(&a, fixed),
+            -6.141297232483434,
+            0.0006784425615132812,
+            3,
+            40,
+        );
+        check_za(
+            zivot_andrews(&w, fixed),
+            -3.130329270012214,
+            0.8675571559185578,
+            3,
+            41,
+        );
 
         let r = za(&a, Constant);
         assert_eq!(
@@ -1448,7 +1798,12 @@ mod tests {
         let moved: Vec<f64> = w.iter().map(|v| 1e6 + 250.0 * v).collect();
         let a = adf(&w, AdfOpts::default());
         let b = adf(&moved, AdfOpts::default());
-        assert!((a.statistic - b.statistic).abs() < 1e-6, "{} {}", a.statistic, b.statistic);
+        assert!(
+            (a.statistic - b.statistic).abs() < 1e-6,
+            "{} {}",
+            a.statistic,
+            b.statistic
+        );
         let a = phillips_perron(&w, PhillipsPerronOpts::default());
         let b = phillips_perron(&moved, PhillipsPerronOpts::default());
         assert!((a.statistic - b.statistic).abs() < 1e-6);
@@ -1461,15 +1816,26 @@ mod tests {
     #[test]
     fn unit_root_tests_report_nan_when_they_cannot_run() {
         let nan_ur = |r: UnitRootResult| {
-            r.statistic.is_nan() && r.p_value.is_nan() && r.critical_5pct.is_nan() && !r.reject_unit_root
+            r.statistic.is_nan()
+                && r.p_value.is_nan()
+                && r.critical_5pct.is_nan()
+                && !r.reject_unit_root
         };
-        let nan_za = |r: ZivotAndrewsResult| r.statistic.is_nan() && r.p_value.is_nan() && !r.reject_unit_root;
+        let nan_za = |r: ZivotAndrewsResult| {
+            r.statistic.is_nan() && r.p_value.is_nan() && !r.reject_unit_root
+        };
         let mut holed = ar1(50);
         holed[20] = f64::NAN;
         for y in [vec![], vec![1.0, 2.0, 4.0], vec![5.0; 40], holed] {
             assert!(nan_ur(adf(&y, AdfOpts::default())), "{y:?}");
-            assert!(nan_ur(phillips_perron(&y, PhillipsPerronOpts::default())), "{y:?}");
-            assert!(nan_za(zivot_andrews(&y, ZivotAndrewsOpts::default())), "{y:?}");
+            assert!(
+                nan_ur(phillips_perron(&y, PhillipsPerronOpts::default())),
+                "{y:?}"
+            );
+            assert!(
+                nan_za(zivot_andrews(&y, ZivotAndrewsOpts::default())),
+                "{y:?}"
+            );
         }
         for trim in [-0.1, 0.4, f64::NAN] {
             let opts = ZivotAndrewsOpts {

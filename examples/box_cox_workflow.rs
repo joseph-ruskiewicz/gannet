@@ -78,16 +78,28 @@ fn main() {
     let mle = box_cox(&y, Lambda::Mle).unwrap();
     let pearson = box_cox(&y, Lambda::Pearsonr).unwrap();
     println!("\nλ comparison:");
-    println!("  Guerrero  = {:.3}   (variance stabilisation)", guerrero.lambda);
-    println!("  MLE       = {:.3}   (marginal Gaussianity, full likelihood)", mle.lambda);
-    println!("  Pearson r = {:.3}   (marginal Gaussianity, rank-based)", pearson.lambda);
+    println!(
+        "  Guerrero  = {:.3}   (variance stabilisation)",
+        guerrero.lambda
+    );
+    println!(
+        "  MLE       = {:.3}   (marginal Gaussianity, full likelihood)",
+        mle.lambda
+    );
+    println!(
+        "  Pearson r = {:.3}   (marginal Gaussianity, rank-based)",
+        pearson.lambda
+    );
 
     // For a forecasting workflow on a seasonal series, prefer Guerrero.
     // The `BoxCox` struct path encapsulates the chosen λ so we can
     // forward-transform once and invert later without threading the
     // value through every call site.
     let bc = BoxCox::fit(&y, Lambda::Guerrero { period: m }).unwrap();
-    println!("\nUsing Guerrero λ = {:.3} for the SARIMA fit.", bc.lambda());
+    println!(
+        "\nUsing Guerrero λ = {:.3} for the SARIMA fit.",
+        bc.lambda()
+    );
 
     let z = bc.transform(&y).unwrap();
 
@@ -119,7 +131,10 @@ fn main() {
     for h in 0..horizon {
         println!(
             "  {:2}  {:8.2}      [{:8.2}, {:8.2}]",
-            h + 1, mean[h], lower[h], upper[h],
+            h + 1,
+            mean[h],
+            lower[h],
+            upper[h],
         );
     }
 
@@ -136,5 +151,8 @@ fn main() {
         .zip(&y_back)
         .map(|(a, b)| (a - b).abs())
         .fold(0.0f64, f64::max);
-    println!("\nForward / inverse round-trip max abs error: {:.2e}", max_err);
+    println!(
+        "\nForward / inverse round-trip max abs error: {:.2e}",
+        max_err
+    );
 }

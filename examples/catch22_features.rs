@@ -79,8 +79,8 @@ fn main() {
     // Build the four signals.
     let signals: [(&str, Vec<f64>); 4] = [
         ("white_noise", white_noise(n, 0xC0FFEE)),
-        ("sine_p20",    sine(n, 20.0)),
-        ("ar1_phi0.8",  ar1(n, 0.8, 0xC0FFEE)),
+        ("sine_p20", sine(n, 20.0)),
+        ("ar1_phi0.8", ar1(n, 0.8, 0xC0FFEE)),
         ("random_walk", random_walk(n, 0xC0FFEE)),
     ];
 

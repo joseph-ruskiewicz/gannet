@@ -61,10 +61,7 @@ fn multiplicative_reconstruction_in_inner_band() {
     let n = y.len();
     let d = seasonal_decompose(
         &y,
-        SeasonalDecomposeOpts {
-            mode: DecomposeMode::Multiplicative,
-            ..SeasonalDecomposeOpts::new(period)
-        },
+        (SeasonalDecomposeOpts::new(period).with_mode(DecomposeMode::Multiplicative)),
     )
     .unwrap();
     for i in half..(n - half) {
@@ -106,10 +103,7 @@ fn validation_paths() {
     assert!(matches!(
         seasonal_decompose(
             &bad,
-            SeasonalDecomposeOpts {
-                mode: DecomposeMode::Multiplicative,
-                ..SeasonalDecomposeOpts::new(4)
-            }
+            (SeasonalDecomposeOpts::new(4).with_mode(DecomposeMode::Multiplicative))
         ),
         Err(SeasonalDecomposeError::NonPositiveForMultiplicative { .. })
     ));
@@ -141,10 +135,7 @@ fn missing_interpolate_fills_residual_nan() {
     y[51] = f64::NAN;
     y[100] = f64::INFINITY;
 
-    let opts = SeasonalDecomposeOpts {
-        missing: Missing::Interpolate,
-        ..SeasonalDecomposeOpts::new(period as u32)
-    };
+    let opts = (SeasonalDecomposeOpts::new(period as u32).with_missing(Missing::Interpolate));
     let d = seasonal_decompose(&y, opts).unwrap();
     let half = period / 2;
 
@@ -154,16 +145,29 @@ fn missing_interpolate_fills_residual_nan() {
         if in_edge {
             assert!(d.trend[i].is_nan(), "trend at edge i={i} should be NaN");
         } else {
-            assert!(d.trend[i].is_finite(), "trend at i={i} should be finite, got {}", d.trend[i]);
+            assert!(
+                d.trend[i].is_finite(),
+                "trend at i={i} should be finite, got {}",
+                d.trend[i]
+            );
         }
         // Seasonal always finite.
-        assert!(d.seasonal[i].is_finite(), "seasonal at i={i} should be finite");
+        assert!(
+            d.seasonal[i].is_finite(),
+            "seasonal at i={i} should be finite"
+        );
         // Residual NaN at edges AND at originally-missing positions; finite elsewhere.
         let was_missing = !y[i].is_finite();
         if in_edge || was_missing {
-            assert!(d.residual[i].is_nan(), "residual at i={i} should be NaN (edge={in_edge}, missing={was_missing})");
+            assert!(
+                d.residual[i].is_nan(),
+                "residual at i={i} should be NaN (edge={in_edge}, missing={was_missing})"
+            );
         } else {
-            assert!(d.residual[i].is_finite(), "residual at i={i} should be finite");
+            assert!(
+                d.residual[i].is_finite(),
+                "residual at i={i} should be finite"
+            );
         }
     }
 }
@@ -181,10 +185,7 @@ fn missing_error_still_default() {
 #[test]
 fn missing_interpolate_all_nan_errors() {
     let y = vec![f64::NAN; 48];
-    let opts = SeasonalDecomposeOpts {
-        missing: Missing::Interpolate,
-        ..SeasonalDecomposeOpts::new(4)
-    };
+    let opts = (SeasonalDecomposeOpts::new(4).with_missing(Missing::Interpolate));
     assert!(matches!(
         seasonal_decompose(&y, opts),
         Err(SeasonalDecomposeError::NonFinite)

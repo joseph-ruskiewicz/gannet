@@ -16,7 +16,9 @@ use std::time::Instant;
 
 struct Rng(u64);
 impl Rng {
-    fn new(s: u64) -> Self { Self(s) }
+    fn new(s: u64) -> Self {
+        Self(s)
+    }
     fn next_u64(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
@@ -41,8 +43,12 @@ fn simulate_arma(n: usize, phi: &[f64], theta: &[f64], sigma: f64, seed: u64) ->
     for t in 0..total {
         eps[t] = sigma * rng.normal();
         let mut yt = eps[t];
-        for i in 0..p.min(t) { yt += phi[i] * y[t - 1 - i]; }
-        for i in 0..q.min(t) { yt += theta[i] * eps[t - 1 - i]; }
+        for i in 0..p.min(t) {
+            yt += phi[i] * y[t - 1 - i];
+        }
+        for i in 0..q.min(t) {
+            yt += theta[i] * eps[t - 1 - i];
+        }
         y[t] = yt;
     }
     y[burn..].to_vec()
@@ -51,7 +57,10 @@ fn simulate_arma(n: usize, phi: &[f64], theta: &[f64], sigma: f64, seed: u64) ->
 fn integrate_once(y: &[f64], start: f64) -> Vec<f64> {
     let mut out = Vec::with_capacity(y.len());
     let mut r = start;
-    for v in y { r += v; out.push(r); }
+    for v in y {
+        r += v;
+        out.push(r);
+    }
     out
 }
 
@@ -76,8 +85,7 @@ fn bench_nonseasonal(method: ArimaMethod, label: &str) {
     for &(n, iters) in &[(144usize, 10), (720, 5), (2880, 2)] {
         let arma = simulate_arma(n, &[0.5], &[-0.3], 1.0, 0xAA1);
         let y = integrate_once(&arma, 100.0);
-        let mut opts = AutoArimaOpts::new();
-        opts.method = method;
+        let opts = AutoArimaOpts::new().with_method(method);
         let secs = time_iters(iters, || {
             let _ = auto_arima(&y, opts).unwrap();
         });
@@ -98,9 +106,10 @@ fn bench_seasonal(method: ArimaMethod, label: &str) {
                 v + trend + 3.0 * phase.sin() + 100.0
             })
             .collect();
-        for k in 1..n { y[k] += y[k - 1] * 0.001; }
-        let mut opts = AutoArimaOpts::seasonal(12);
-        opts.method = method;
+        for k in 1..n {
+            y[k] += y[k - 1] * 0.001;
+        }
+        let opts = AutoArimaOpts::seasonal(12).with_method(method);
         let secs = time_iters(iters, || {
             let _ = auto_arima(&y, opts).unwrap();
         });

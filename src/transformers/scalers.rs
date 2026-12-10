@@ -170,7 +170,7 @@ impl BoxCox {
 
     /// Fit a `BoxCox` to `y` using the supplied [`Lambda`] (or a fixed
     /// numeric λ via `From<f64>`). For `Lambda::Fixed(v)` this is
-    /// equivalent to [`BoxCox::new(v)`] and doesn't actually look at the
+    /// equivalent to `BoxCox::new(v)` and doesn't actually look at the
     /// data; for the estimator variants (`Mle`, `Pearsonr`, `Guerrero`)
     /// `y` is consumed to recover λ.
     pub fn fit(y: &[f64], lambda: impl Into<Lambda>) -> Result<Self, BoxCoxError> {

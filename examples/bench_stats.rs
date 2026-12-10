@@ -98,25 +98,70 @@ fn main() {
         let y = ar1(n, 1);
         report("stats", "skewness", n, time(|| skewness(&y)));
         report("stats", "kurtosis", n, time(|| kurtosis(&y)));
-        report("stats", "quantiles (0.1, 0.5, 0.9)", n, time(|| quantiles(&y, &[0.1, 0.5, 0.9])));
-        report("stats", "rolling_mean (window 50)", n, time(|| rolling_mean(&y, 50)));
-        report("stats", "rolling_std (window 50)", n, time(|| rolling_std(&y, 50, 1)));
-        report("stats", "rolling_max (window 50)", n, time(|| rolling_max(&y, 50)));
+        report(
+            "stats",
+            "quantiles (0.1, 0.5, 0.9)",
+            n,
+            time(|| quantiles(&y, &[0.1, 0.5, 0.9])),
+        );
+        report(
+            "stats",
+            "rolling_mean (window 50)",
+            n,
+            time(|| rolling_mean(&y, 50)),
+        );
+        report(
+            "stats",
+            "rolling_std (window 50)",
+            n,
+            time(|| rolling_std(&y, 50, 1)),
+        );
+        report(
+            "stats",
+            "rolling_max (window 50)",
+            n,
+            time(|| rolling_max(&y, 50)),
+        );
         report("stats", "rfft", n, time(|| rfft(&y)));
-        report("stats", "welch (nperseg 256)", n, time(|| welch(&y, WelchOpts::new(256))));
+        report(
+            "stats",
+            "welch (nperseg 256)",
+            n,
+            time(|| welch(&y, WelchOpts::new(256))),
+        );
         let y = &y[..100_000];
-        report("stats", "periodogram", y.len(), time(|| periodogram(y, 1.0)));
+        report(
+            "stats",
+            "periodogram",
+            y.len(),
+            time(|| periodogram(y, 1.0)),
+        );
     }
 
     // ---- diagnostics ---------------------------------------------------
     for n in [10_000, 100_000] {
         let y = ar1(n, 1);
-        report("diagnostics", "ljung_box (20 lags)", n, time(|| ljung_box(&y, 20, 0)));
+        report(
+            "diagnostics",
+            "ljung_box (20 lags)",
+            n,
+            time(|| ljung_box(&y, 20, 0)),
+        );
     }
     for n in [1_000, 10_000, 100_000] {
         let y = walk(n, 3);
-        report("diagnostics", "adf", n, time(|| adf(&y, AdfOpts::default())));
-        report("diagnostics", "kpss", n, time(|| kpss(&y, KpssRegression::Constant)));
+        report(
+            "diagnostics",
+            "adf",
+            n,
+            time(|| adf(&y, AdfOpts::default())),
+        );
+        report(
+            "diagnostics",
+            "kpss",
+            n,
+            time(|| kpss(&y, KpssRegression::Constant)),
+        );
         report(
             "diagnostics",
             "phillips_perron",
@@ -135,32 +180,67 @@ fn main() {
     }
     {
         let y = ar1(100_000, 1);
-        report("diagnostics", "jarque_bera", y.len(), time(|| jarque_bera(&y)));
-        report("diagnostics", "kolmogorov_smirnov", y.len(), time(|| kolmogorov_smirnov(&y, 0.0, 0.36)));
+        report(
+            "diagnostics",
+            "jarque_bera",
+            y.len(),
+            time(|| jarque_bera(&y)),
+        );
+        report(
+            "diagnostics",
+            "kolmogorov_smirnov",
+            y.len(),
+            time(|| kolmogorov_smirnov(&y, 0.0, 0.36)),
+        );
         let y = &y[..10_000];
         report("diagnostics", "lilliefors", y.len(), time(|| lilliefors(y)));
         let y = &y[..5_000];
-        report("diagnostics", "shapiro_wilk", y.len(), time(|| shapiro_wilk(y)));
+        report(
+            "diagnostics",
+            "shapiro_wilk",
+            y.len(),
+            time(|| shapiro_wilk(y)),
+        );
         let y = &y[..1_000];
-        report("diagnostics", "kolmogorov_smirnov", y.len(), time(|| kolmogorov_smirnov(y, 0.0, 0.36)));
+        report(
+            "diagnostics",
+            "kolmogorov_smirnov",
+            y.len(),
+            time(|| kolmogorov_smirnov(y, 0.0, 0.36)),
+        );
     }
     {
         let n = 10_000;
         let e = noise(n, 4);
         let (a, b, c) = (noise(n, 5), noise(n, 6), noise(n, 7));
         let exog: [&[f64]; 3] = [&a, &b, &c];
-        report("diagnostics", "arch_lm (10 lags)", n, time(|| arch_lm(&e, Some(10))));
+        report(
+            "diagnostics",
+            "arch_lm (10 lags)",
+            n,
+            time(|| arch_lm(&e, Some(10))),
+        );
         report(
             "diagnostics",
             "breusch_pagan (3 regressors)",
             n,
             time(|| breusch_pagan(&e, &exog, BreuschPaganForm::Koenker)),
         );
-        report("diagnostics", "white (3 regressors)", n, time(|| white(&e, &exog)));
+        report(
+            "diagnostics",
+            "white (3 regressors)",
+            n,
+            time(|| white(&e, &exog)),
+        );
     }
     {
         let y = seasonal(12_000, 8, 12);
-        report("diagnostics", "friedman_test (period 12)", y.len(), time(|| friedman_test(&y, 12)));
+        report(
+            "diagnostics",
+            "friedman_test (period 12)",
+            y.len(),
+            time(|| friedman_test(&y, 12)),
+        );
         report(
             "diagnostics",
             "kruskal_wallis_test (period 12)",
@@ -168,11 +248,21 @@ fn main() {
             time(|| kruskal_wallis_test(&y, 12)),
         );
         let y = &y[..1_200];
-        report("diagnostics", "canova_hansen (period 12)", y.len(), time(|| canova_hansen(y, 12)));
+        report(
+            "diagnostics",
+            "canova_hansen (period 12)",
+            y.len(),
+            time(|| canova_hansen(y, 12)),
+        );
     }
     for n in [1_000, 10_000] {
         let (x, y) = (ar1(n, 1), ar1(n, 2));
-        report("diagnostics", "granger_causality (4 lags)", n, time(|| granger_causality(&y, &x, 4)));
+        report(
+            "diagnostics",
+            "granger_causality (4 lags)",
+            n,
+            time(|| granger_causality(&y, &x, 4)),
+        );
         let (a, b, c) = (walk(n, 3), walk(n, 9), walk(n, 10));
         report(
             "diagnostics",
@@ -197,8 +287,18 @@ fn main() {
         report("evaluation", "mae", n, time(|| mae(&actual, &forecast)));
         report("evaluation", "rmse", n, time(|| rmse(&actual, &forecast)));
         report("evaluation", "mape", n, time(|| mape(&actual, &forecast)));
-        report("evaluation", "pinball_loss (q 0.9)", n, time(|| pinball_loss(&actual, &forecast, 0.9)));
-        report("evaluation", "mase", n, time(|| mase(&actual, &forecast, &train, 1)));
+        report(
+            "evaluation",
+            "pinball_loss (q 0.9)",
+            n,
+            time(|| pinball_loss(&actual, &forecast, 0.9)),
+        );
+        report(
+            "evaluation",
+            "mase",
+            n,
+            time(|| mase(&actual, &forecast, &train, 1)),
+        );
         report(
             "evaluation",
             "expanding_window_split (900 folds)",
@@ -219,12 +319,21 @@ fn main() {
     }
     for n in [720, 2_880] {
         let y = walk(n, 3);
-        report("models", "auto_arima", n, time(|| auto_arima(&y, AutoArimaOpts::new()).unwrap()));
+        report(
+            "models",
+            "auto_arima",
+            n,
+            time(|| auto_arima(&y, AutoArimaOpts::new()).unwrap()),
+        );
     }
     {
         let y = seasonal(288, 8, 12);
-        let mut opts = AutoArimaOpts::new();
-        opts.seasonal_period = 12;
-        report("models", "auto_arima (period 12)", y.len(), time(|| auto_arima(&y, opts.clone()).unwrap()));
+        let opts = AutoArimaOpts::new().with_seasonal_period(12);
+        report(
+            "models",
+            "auto_arima (period 12)",
+            y.len(),
+            time(|| auto_arima(&y, opts.clone()).unwrap()),
+        );
     }
 }

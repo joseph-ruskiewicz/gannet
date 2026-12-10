@@ -48,21 +48,21 @@ fn test_parameter_checks_period() {
 fn test_parameter_checks_seasonal() {
     let y = dummy_series(120, 12);
     let mut opts = StlOpts::new(12);
-    opts.seasonal_window = SeasonalWindow::Window(2);
+    opts = opts.with_seasonal_window(SeasonalWindow::Window(2));
     assert!(matches!(
         stl(&y, opts),
         Err(StlError::InvalidSeasonalWindow(2))
     ));
 
     let mut opts = StlOpts::new(12);
-    opts.seasonal_window = SeasonalWindow::Window(8); // even
+    opts = opts.with_seasonal_window(SeasonalWindow::Window(8)); // even
     assert!(matches!(
         stl(&y, opts),
         Err(StlError::InvalidSeasonalWindow(8))
     ));
 
     let mut opts = StlOpts::new(12);
-    opts.seasonal_window = SeasonalWindow::Window(5); // odd but < 7
+    opts = opts.with_seasonal_window(SeasonalWindow::Window(5)); // odd but < 7
     assert!(matches!(
         stl(&y, opts),
         Err(StlError::InvalidSeasonalWindow(5))
@@ -77,7 +77,7 @@ fn test_parameter_checks_seasonal() {
 fn test_parameter_checks_trend() {
     let y = dummy_series(120, 12);
     let mut opts = StlOpts::new(12);
-    opts.trend_window = Some(14); // even
+    opts = opts.with_trend_window(Some(14)); // even
     assert!(matches!(
         stl(&y, opts),
         Err(StlError::InvalidTrendWindow(14))
@@ -100,20 +100,14 @@ fn test_default_trend() {
             expected += 1;
         }
 
-        let opts_default = StlOpts {
-            period,
-            seasonal_window: SeasonalWindow::Window(seasonal),
-            trend_window: None,
-            ..StlOpts::new(period)
-        };
-        let opts_explicit = StlOpts {
-            period,
-            seasonal_window: SeasonalWindow::Window(seasonal),
-            trend_window: Some(expected),
-            ..StlOpts::new(period)
-        };
+        let opts_default = (StlOpts::new(period)
+            .with_seasonal_window(SeasonalWindow::Window(seasonal))
+            .with_trend_window(None));
+        let opts_explicit = (StlOpts::new(period)
+            .with_seasonal_window(SeasonalWindow::Window(seasonal))
+            .with_trend_window(Some(expected)));
 
-        let d_default  = stl(&y, opts_default).unwrap();
+        let d_default = stl(&y, opts_default).unwrap();
         let d_explicit = stl(&y, opts_explicit).unwrap();
 
         for i in 0..y.len() {

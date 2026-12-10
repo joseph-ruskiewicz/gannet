@@ -44,12 +44,9 @@ pub use causality::{
 pub use heteroskedasticity::{
     arch_lm, breusch_pagan, white, BreuschPaganForm, HeteroskedasticityTest,
 };
-pub use normality::{
-    jarque_bera, kolmogorov_smirnov, lilliefors, shapiro_wilk, NormalityTest,
-};
+pub use normality::{jarque_bera, kolmogorov_smirnov, lilliefors, shapiro_wilk, NormalityTest};
 pub use seasonality::{
-    canova_hansen, friedman_test, kruskal_wallis_test, qs_test, CanovaHansenResult,
-    SeasonalityTest,
+    canova_hansen, friedman_test, kruskal_wallis_test, qs_test, CanovaHansenResult, SeasonalityTest,
 };
 pub use stationarity::{
     adf, kpss, ndiffs, phillips_perron, zivot_andrews, AdfOpts, BreakRegression, KpssRegression,

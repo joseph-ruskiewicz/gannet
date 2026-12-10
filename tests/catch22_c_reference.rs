@@ -23,8 +23,8 @@ fn read_input(name: &str) -> Vec<f64> {
     let path: PathBuf = ["tests", "golden", &format!("catch22_c_{name}.in")]
         .iter()
         .collect();
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("failed to read {path:?}: {e}"));
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {path:?}: {e}"));
     text.lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| l.trim().parse::<f64>().expect("non-float line in input"))
@@ -35,14 +35,18 @@ fn read_expected(name: &str) -> HashMap<String, f64> {
     let path: PathBuf = ["tests", "golden", &format!("catch22_c_{name}.out")]
         .iter()
         .collect();
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("failed to read {path:?}: {e}"));
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {path:?}: {e}"));
     text.lines()
         .filter(|l| !l.trim().is_empty())
         .map(|line| {
             // "value, feature_name, time_ms"
             let mut parts = line.splitn(3, ',');
-            let v = parts.next().unwrap().trim().parse::<f64>()
+            let v = parts
+                .next()
+                .unwrap()
+                .trim()
+                .parse::<f64>()
                 .unwrap_or_else(|_| panic!("bad value in {line:?}"));
             let n = parts.next().unwrap().trim().to_string();
             (n, v)

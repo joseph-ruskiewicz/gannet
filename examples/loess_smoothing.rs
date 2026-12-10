@@ -53,9 +53,7 @@ fn main() {
         let smooth = loess(&y, span, degree).unwrap();
         let rmse_truth = rmse(&smooth, &truth);
         let rmse_y = rmse(&smooth, &y);
-        println!(
-            "  {label:30}     {rmse_truth:.3}        {rmse_y:.3}"
-        );
+        println!("  {label:30}     {rmse_truth:.3}        {rmse_y:.3}");
     }
     println!("\n(Smaller RMSE-vs-truth is better — that's the signal recovery.");
     println!(" RMSE-vs-y near σ_noise ≈ 0.3 indicates the smoother is recovering");

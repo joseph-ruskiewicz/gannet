@@ -13,7 +13,7 @@ fn main() {
     // ── Training data covers some range; test data goes both above
     //    and below it so the out-of-range behaviour is visible.
     let y_train = vec![0.0, 5.0, 10.0, 20.0, 25.0, 30.0];
-    let y_test  = vec![-5.0, 15.0, 35.0];
+    let y_test = vec![-5.0, 15.0, 35.0];
 
     // ── 1. Fit on training data. ────────────────────────────────────
     let scaler = MinMaxScaler::fit(&y_train);
@@ -26,14 +26,16 @@ fn main() {
 
     // ── 2. Replay the train-derived scaling on both sets. ───────────
     let z_train = scaler.transform(&y_train);
-    let z_test  = scaler.transform(&y_test);
+    let z_test = scaler.transform(&y_test);
     println!("\nTrain transformed → exactly [0, 1]:");
     println!("  {:?}", z_train);
 
     println!("\nTest transformed — values outside [0, 1] flag out-of-range inputs:");
     println!("  y_test = {:?}", y_test);
-    println!("  z_test = {:?}   ({} < 0 → below train.min; > 1 → above train.max)",
-        z_test, "values");
+    println!(
+        "  z_test = {:?}   ({} < 0 → below train.min; > 1 → above train.max)",
+        z_test, "values"
+    );
 
     // ── 3. Contrast with the free `min_max_scale` function, which
     //    rescales each call against its own min/max — so y_test ends
@@ -56,5 +58,8 @@ fn main() {
         .zip(&back)
         .map(|(a, b)| (a - b).abs())
         .fold(0.0f64, f64::max);
-    println!("\nTrain forward / inverse round-trip max abs error: {:.2e}", max_err);
+    println!(
+        "\nTrain forward / inverse round-trip max abs error: {:.2e}",
+        max_err
+    );
 }

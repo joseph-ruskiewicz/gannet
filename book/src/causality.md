@@ -78,8 +78,9 @@ stationary than they are, so MacKinnon's tables for cointegration
 tests are used. They cover up to six series: `y` and five columns of
 `x`.
 
-`EngleGrangerOpts` has `trend` (a `UnitRootRegression`, default
-`Constant`), `max_lag`, and `lag_selection`, as in `adf`.
+`EngleGrangerOpts::default()` uses a constant. Change it with
+`with_trend` (a `UnitRootRegression`), `with_max_lag`, and
+`with_lag_selection`, as in `adf`.
 
 The test finds at most one relationship, and the result depends on
 which series you put on the left. For more than two series, use

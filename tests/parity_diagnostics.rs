@@ -3,10 +3,10 @@
 
 #![cfg(feature = "models")]
 
-use gannet::smoothing::loess;
 use gannet::models::{
     seasonal_decompose, stl, DecomposeMode, SeasonalDecomposeOpts, SeasonalWindow, StlOpts,
 };
+use gannet::smoothing::loess;
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -67,7 +67,11 @@ fn drift_stats(label: &str, a: &[f64], b: &[f64]) {
         }
         let d = (a[i] - b[i]).abs();
         max_abs = max_abs.max(d);
-        let r = if b[i].abs() > 1e-12 { d / b[i].abs() } else { d };
+        let r = if b[i].abs() > 1e-12 {
+            d / b[i].abs()
+        } else {
+            d
+        };
         max_rel = max_rel.max(r);
         sse += d * d;
     }
@@ -78,20 +82,21 @@ fn drift_stats(label: &str, a: &[f64], b: &[f64]) {
 }
 
 fn drift_stats_optref(label: &str, ours: &[f64], ref_: &[Option<f64>]) {
-    let ref_vec: Vec<f64> = ref_
-        .iter()
-        .map(|o| o.unwrap_or(f64::NAN))
-        .collect();
+    let ref_vec: Vec<f64> = ref_.iter().map(|o| o.unwrap_or(f64::NAN)).collect();
     drift_stats(label, ours, &ref_vec);
 }
 
 fn check_seasonal_decompose(name: &str) {
     let g: SdGolden = load("seasonal_decompose", name);
     let mut opts = SeasonalDecomposeOpts::new(g.period);
-    opts.mode = mode_of(&g.mode);
+    opts = opts.with_mode(mode_of(&g.mode));
     let d = seasonal_decompose(&g.y, opts).unwrap();
-    println!("seasonal_decompose / {name} (mode={}, n={}):", g.mode, g.y.len());
-    drift_stats_optref("trend",    &d.trend,    &g.trend);
+    println!(
+        "seasonal_decompose / {name} (mode={}, n={}):",
+        g.mode,
+        g.y.len()
+    );
+    drift_stats_optref("trend", &d.trend, &g.trend);
     drift_stats_optref("seasonal", &d.seasonal, &g.seasonal);
     drift_stats_optref("residual", &d.residual, &g.residual);
 }
@@ -99,12 +104,17 @@ fn check_seasonal_decompose(name: &str) {
 fn check_stl(name: &str) {
     let g: StlGolden = load("stl", name);
     let mut opts = StlOpts::new(g.period);
-    opts.seasonal_window = SeasonalWindow::Window(g.seasonal_window);
-    opts.inner_iters = 2;
-    opts.mode = mode_of(&g.mode);
+    opts = opts.with_seasonal_window(SeasonalWindow::Window(g.seasonal_window));
+    opts = opts.with_inner_iters(2);
+    opts = opts.with_mode(mode_of(&g.mode));
     let d = stl(&g.y, opts).unwrap();
-    println!("stl / {name} (mode={}, n={}, seasonal={}):", g.mode, g.y.len(), g.seasonal_window);
-    drift_stats("trend",    &d.trend,    &g.trend);
+    println!(
+        "stl / {name} (mode={}, n={}, seasonal={}):",
+        g.mode,
+        g.y.len(),
+        g.seasonal_window
+    );
+    drift_stats("trend", &d.trend, &g.trend);
     drift_stats("seasonal", &d.seasonal, &g.seasonal);
     drift_stats("residual", &d.residual, &g.residual);
 }
@@ -112,7 +122,12 @@ fn check_stl(name: &str) {
 fn check_loess(name: &str) {
     let g: LoessGolden = load("loess", name);
     let out = loess(&g.y, g.span, g.degree).unwrap();
-    println!("loess / {name} (span={}, degree={}, n={}):", g.span, g.degree, g.y.len());
+    println!(
+        "loess / {name} (span={}, degree={}, n={}):",
+        g.span,
+        g.degree,
+        g.y.len()
+    );
     drift_stats("smoothed", &out, &g.smoothed);
 }
 
@@ -137,7 +152,12 @@ fn report_drift() {
         check_stl(name);
     }
     println!();
-    for name in ["smooth_span30", "smooth_span50", "noisy_span30", "noisy_span50"] {
+    for name in [
+        "smooth_span30",
+        "smooth_span50",
+        "noisy_span30",
+        "noisy_span50",
+    ] {
         check_loess(name);
     }
 }

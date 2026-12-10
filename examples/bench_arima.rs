@@ -92,8 +92,7 @@ fn method_label(m: ArimaMethod) -> &'static str {
 
 fn bench_one(label: &str, y: &[f64], base_opts: ArimaOpts, iters: usize) {
     for method in [ArimaMethod::Css, ArimaMethod::Mle, ArimaMethod::CssMle] {
-        let mut opts = base_opts;
-        opts.method = method;
+        let opts = base_opts.with_method(method);
         let secs = time_iters(iters, || {
             let _ = arima(y, opts).unwrap();
         });
@@ -149,14 +148,20 @@ fn bench_sarima_airline() {
     for &(n, iters) in &[(144usize, 10), (288, 5)] {
         // Simulate a roughly-airline-shaped seasonal series.
         let arma = simulate_arma(n, &[], &[-0.4], 1.0, 0xA6);
-        let mut y: Vec<f64> = arma.iter().enumerate().map(|(i, v)| {
-            let trend = 0.05 * i as f64;
-            let phase = 2.0 * std::f64::consts::PI * (i % 12) as f64 / 12.0;
-            let seasonal = 3.0 * phase.sin();
-            v + trend + seasonal + 100.0
-        }).collect();
+        let mut y: Vec<f64> = arma
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                let trend = 0.05 * i as f64;
+                let phase = 2.0 * std::f64::consts::PI * (i % 12) as f64 / 12.0;
+                let seasonal = 3.0 * phase.sin();
+                v + trend + seasonal + 100.0
+            })
+            .collect();
         // Lightly integrate to put first differences in a sensible scale.
-        for i in 1..n { y[i] += y[i - 1] * 0.001; }
+        for i in 1..n {
+            y[i] += y[i - 1] * 0.001;
+        }
         bench_one(
             "SARIMA(0,1,1)(0,1,1)[12]",
             &y,

@@ -16,8 +16,12 @@ fn main() {
     // ── Train and test on the same generating process. ──────────────
     //    Slightly different means / shapes so the train-only fit is
     //    visible in the test output.
-    let y_train: Vec<f64> = (1..=30).map(|i| (i as f64) + (i as f64 * 0.4).sin()).collect();
-    let y_test:  Vec<f64> = (31..=40).map(|i| (i as f64) + (i as f64 * 0.4).sin()).collect();
+    let y_train: Vec<f64> = (1..=30)
+        .map(|i| (i as f64) + (i as f64 * 0.4).sin())
+        .collect();
+    let y_test: Vec<f64> = (31..=40)
+        .map(|i| (i as f64) + (i as f64 * 0.4).sin())
+        .collect();
 
     // ── 1. Fit on training data. The struct now owns (mean, std_dev).
     let scaler = StandardScaler::fit(&y_train);
@@ -29,7 +33,7 @@ fn main() {
 
     // ── 2. Apply the *same* transform to both train and test. ───────
     let z_train = scaler.transform(&y_train);
-    let z_test  = scaler.transform(&y_test);
+    let z_test = scaler.transform(&y_test);
 
     println!("\nTrain mean after scaling ≈ 0 (it was fit on this):");
     let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
@@ -62,5 +66,8 @@ fn main() {
         .zip(&back)
         .map(|(a, b)| (a - b).abs())
         .fold(0.0f64, f64::max);
-    println!("\nTrain forward / inverse round-trip max abs error: {:.2e}", max_err);
+    println!(
+        "\nTrain forward / inverse round-trip max abs error: {:.2e}",
+        max_err
+    );
 }

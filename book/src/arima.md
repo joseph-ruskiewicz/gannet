@@ -43,10 +43,7 @@ let fit = arima(&y, ArimaOpts::seasonal(0, 1, 1, 0, 1, 1, 12))?;
 ```rust,no_run
 use gannet::{arima, ArimaOpts, ArimaMethod};
 
-let fit = arima(&y, ArimaOpts {
-    method: ArimaMethod::CssMle,
-    ..ArimaOpts::new(1, 1, 1)
-})?;
+let fit = arima(&y, ArimaOpts::new(1, 1, 1).with_method(ArimaMethod::CssMle))?;
 # Ok::<(), gannet::ArimaError>(())
 ```
 

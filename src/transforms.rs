@@ -78,7 +78,10 @@ pub fn inv_box_cox(y: &[f64], lmbda: f64) -> Result<Vec<f64>, BoxCoxError> {
         }
         let z = 1.0 + lmbda * v;
         if !v.is_infinite() && z <= 0.0 {
-            return Err(BoxCoxError::NonInvertible { value: v, lambda: lmbda });
+            return Err(BoxCoxError::NonInvertible {
+                value: v,
+                lambda: lmbda,
+            });
         }
         out.push(z.powf(inv));
     }
@@ -348,11 +351,8 @@ fn lambda_guerrero(y: &[f64], period: usize) -> Result<f64, BoxCoxError> {
     for b in 0..n_blocks {
         let block = &y[b * period..(b + 1) * period];
         let mean: f64 = block.iter().sum::<f64>() / period as f64;
-        let var: f64 = block
-            .iter()
-            .map(|v| (v - mean).powi(2))
-            .sum::<f64>()
-            / (period as f64 - 1.0);
+        let var: f64 =
+            block.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (period as f64 - 1.0);
         means.push(mean);
         sds.push(var.sqrt());
     }
@@ -370,11 +370,7 @@ fn lambda_guerrero(y: &[f64], period: usize) -> Result<f64, BoxCoxError> {
         if mean_r == 0.0 {
             return f64::INFINITY;
         }
-        let var_r: f64 = ratios
-            .iter()
-            .map(|v| (v - mean_r).powi(2))
-            .sum::<f64>()
-            / (n_b - 1.0);
+        let var_r: f64 = ratios.iter().map(|v| (v - mean_r).powi(2)).sum::<f64>() / (n_b - 1.0);
         var_r.sqrt() / mean_r.abs()
     };
     Ok(golden_section_minimize(&criterion, -1.0, 2.0, 1e-8, 200))
@@ -1172,7 +1168,12 @@ mod tests {
     fn box_cox_lmbda_zero_is_ln() {
         let out = box_cox(&[1.0, std::f64::consts::E], 0.0).unwrap();
         assert_eq!(out.lambda, 0.0);
-        assert_relative_eq!(out.transformed[0], 0.0, max_relative = 1e-12, epsilon = 1e-12);
+        assert_relative_eq!(
+            out.transformed[0],
+            0.0,
+            max_relative = 1e-12,
+            epsilon = 1e-12
+        );
         assert_relative_eq!(out.transformed[1], 1.0, max_relative = 1e-12);
     }
 
@@ -1180,7 +1181,12 @@ mod tests {
     fn box_cox_lmbda_two() {
         // (x^2 - 1) / 2
         let out = box_cox(&[1.0, 2.0, 3.0], 2.0).unwrap();
-        assert_relative_eq!(out.transformed[0], 0.0, max_relative = 1e-12, epsilon = 1e-12);
+        assert_relative_eq!(
+            out.transformed[0],
+            0.0,
+            max_relative = 1e-12,
+            epsilon = 1e-12
+        );
         assert_relative_eq!(out.transformed[1], 1.5);
         assert_relative_eq!(out.transformed[2], 4.0);
     }
@@ -1213,7 +1219,11 @@ mod tests {
         let out = inv_box_cox(&[0.0, 1.0, 2.0], 0.0).unwrap();
         assert_relative_eq!(out[0], 1.0, max_relative = 1e-12);
         assert_relative_eq!(out[1], std::f64::consts::E, max_relative = 1e-12);
-        assert_relative_eq!(out[2], std::f64::consts::E * std::f64::consts::E, max_relative = 1e-12);
+        assert_relative_eq!(
+            out[2],
+            std::f64::consts::E * std::f64::consts::E,
+            max_relative = 1e-12
+        );
     }
 
     #[test]
@@ -1429,8 +1439,17 @@ mod tests {
     fn make_fixture() -> Vec<f64> {
         // length 11 — guarantees a remainder past any 2/4/8-lane SIMD chunk
         vec![
-            1.0, -2.5, 3.25, f64::NAN, 5.5, 0.0, -7.125, 8.75,
-            f64::NAN, 11.5, -3.0,
+            1.0,
+            -2.5,
+            3.25,
+            f64::NAN,
+            5.5,
+            0.0,
+            -7.125,
+            8.75,
+            f64::NAN,
+            11.5,
+            -3.0,
         ]
     }
 

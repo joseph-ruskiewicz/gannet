@@ -98,11 +98,13 @@ or to `LagSelection::Fixed` with `max_lag: Some(k)` to pin it.
 ```rust,no_run
 use gannet::diagnostics::{adf, AdfOpts, LagSelection, UnitRootRegression};
 
-let r = adf(&y, AdfOpts {
-    regression: UnitRootRegression::ConstantTrend,
-    max_lag: Some(4),
-    lag_selection: LagSelection::Fixed,
-});
+let r = adf(
+    &y,
+    AdfOpts::default()
+        .with_regression(UnitRootRegression::ConstantTrend)
+        .with_max_lag(Some(4))
+        .with_lag_selection(LagSelection::Fixed),
+);
 ```
 
 **Reading two tests together.** KPSS and ADF have opposite nulls, so

@@ -8,13 +8,14 @@ fit plus enough state to forecast forward.
 ```rust,no_run
 use gannet::{holt_winters, HoltWintersOpts, DecomposeMode};
 
-let fit = holt_winters(&y, HoltWintersOpts {
-    alpha: 0.4,
-    beta:  0.1,
-    gamma: 0.3,
-    seasonal_periods: 12,
-    mode: DecomposeMode::Additive,
-})?;
+let fit = holt_winters(
+    &y,
+    HoltWintersOpts::new(0.4) // alpha
+        .with_beta(0.1)
+        .with_gamma(0.3)
+        .with_seasonal_periods(12)
+        .with_mode(DecomposeMode::Additive),
+)?;
 let forecast = fit.forecast(24);   // 24 steps ahead
 # Ok::<(), gannet::HoltWintersError>(())
 ```
@@ -36,16 +37,17 @@ let fit = auto_holt_winters(&y, AutoHoltWintersOpts::holt())?;
 
 // Holt-Winters with a 12-step cycle: estimate α, β, and γ.
 let fit = auto_holt_winters(&y, AutoHoltWintersOpts::seasonal(12))?;
-println!("α = {}, β = {}, γ = {}", fit.opts.alpha, fit.opts.beta, fit.opts.gamma);
+println!("α = {}, β = {}, γ = {}", fit.opts.alpha(), fit.opts.beta(), fit.opts.gamma());
 println!("sse = {}", fit.sse);
 let forecast = fit.forecast(24);
 
 // Multiplicative seasonality, with α held at a value you chose.
-let fit = auto_holt_winters(&y, AutoHoltWintersOpts {
-    mode: DecomposeMode::Multiplicative,
-    alpha: Some(0.3),
-    ..AutoHoltWintersOpts::seasonal(12)
-})?;
+let fit = auto_holt_winters(
+    &y,
+    AutoHoltWintersOpts::seasonal(12)
+        .with_mode(DecomposeMode::Multiplicative)
+        .with_alpha(Some(0.3)),
+)?;
 # Ok::<(), gannet::HoltWintersError>(())
 ```
 

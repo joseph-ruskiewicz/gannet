@@ -22,6 +22,7 @@
 //! matter. Look at the statistic and a histogram as well as the p-value.
 
 use super::dist::chi2_sf;
+use crate::validation::has_non_finite;
 
 /// Result of a normality test.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -124,7 +125,7 @@ pub fn jarque_bera(x: &[f64]) -> NormalityTest {
 /// ```
 pub fn shapiro_wilk(x: &[f64]) -> NormalityTest {
     let n = x.len();
-    if n < 3 || x.iter().any(|v| !v.is_finite()) {
+    if n < 3 || has_non_finite(x) {
         return NormalityTest::undefined();
     }
     let mut sorted = x.to_vec();
@@ -150,10 +151,17 @@ pub fn shapiro_wilk(x: &[f64]) -> NormalityTest {
         let summ2 = 2.0 * m.iter().map(|v| v * v).sum::<f64>();
         let ssumm2 = summ2.sqrt();
         let u = 1.0 / nf.sqrt();
-        let a1 = m[0] / ssumm2 + poly(&[0.0, 0.221157, -0.147981, -2.071190, 4.434685, -2.706056], u);
+        let a1 = m[0] / ssumm2
+            + poly(
+                &[0.0, 0.221157, -0.147981, -2.071190, 4.434685, -2.706056],
+                u,
+            );
         let (start, phi) = if n > 5 {
-            let a2 =
-                m[1] / ssumm2 + poly(&[0.0, 0.042981, -0.293762, -1.752461, 5.682633, -3.582633], u);
+            let a2 = m[1] / ssumm2
+                + poly(
+                    &[0.0, 0.042981, -0.293762, -1.752461, 5.682633, -3.582633],
+                    u,
+                );
             a[1] = a2;
             let phi = (summ2 - 2.0 * m[0] * m[0] - 2.0 * m[1] * m[1])
                 / (1.0 - 2.0 * a1 * a1 - 2.0 * a2 * a2);
@@ -168,7 +176,9 @@ pub fn shapiro_wilk(x: &[f64]) -> NormalityTest {
         }
     }
 
-    let b: f64 = (0..half).map(|i| a[i] * (sorted[n - 1 - i] - sorted[i])).sum();
+    let b: f64 = (0..half)
+        .map(|i| a[i] * (sorted[n - 1 - i] - sorted[i]))
+        .sum();
     let w = (b * b / ss).min(1.0);
 
     let p_value = if n == 3 {
@@ -282,8 +292,7 @@ pub fn lilliefors(x: &[f64]) -> NormalityTest {
         d_adj *= (nf / 100.0).powf(0.49);
         nf = 100.0;
     }
-    let p = (-7.01256 * d_adj * d_adj * (nf + 2.78019)
-        + 2.99587 * d_adj * (nf + 2.78019).sqrt()
+    let p = (-7.01256 * d_adj * d_adj * (nf + 2.78019) + 2.99587 * d_adj * (nf + 2.78019).sqrt()
         - 0.122119
         + 0.974598 / nf.sqrt()
         + 1.67997 / nf)
@@ -490,7 +499,10 @@ mod tests {
 
     /// Right-skewed: the square of a uniform on [0, 1).
     fn skewed(n: usize, seed: u64) -> Vec<f64> {
-        noise(n, seed).iter().map(|v| (v + 0.5) * (v + 0.5)).collect()
+        noise(n, seed)
+            .iter()
+            .map(|v| (v + 0.5) * (v + 0.5))
+            .collect()
     }
 
     fn close(got: f64, want: f64, tol: f64) {
@@ -543,8 +555,16 @@ mod tests {
     fn shapiro_wilk_matches_scipy() {
         for (i, (x, (w, p))) in samples().iter().zip(SW_REF).enumerate() {
             let r = shapiro_wilk(x);
-            assert!((r.statistic - w).abs() < 1e-9, "sample {i}: W {} vs {w}", r.statistic);
-            assert!((r.p_value - p).abs() < 1e-6, "sample {i}: p {} vs {p}", r.p_value);
+            assert!(
+                (r.statistic - w).abs() < 1e-9,
+                "sample {i}: W {} vs {w}",
+                r.statistic
+            );
+            assert!(
+                (r.p_value - p).abs() < 1e-6,
+                "sample {i}: p {} vs {p}",
+                r.p_value
+            );
         }
     }
 
@@ -554,9 +574,17 @@ mod tests {
         // listed in KS_REF.
         for (i, (x, (mean, sd, d, p))) in samples().iter().zip(KS_REF).enumerate() {
             let r = kolmogorov_smirnov(x, mean, sd);
-            assert!((r.statistic - d).abs() < 1e-13, "sample {i}: D {} vs {d}", r.statistic);
+            assert!(
+                (r.statistic - d).abs() < 1e-13,
+                "sample {i}: D {} vs {d}",
+                r.statistic
+            );
             let tol = if x.len() > 1000 { 2e-3 } else { 1e-7 };
-            assert!((r.p_value - p).abs() < tol, "sample {i}: p {} vs {p}", r.p_value);
+            assert!(
+                (r.p_value - p).abs() < tol,
+                "sample {i}: p {} vs {p}",
+                r.p_value
+            );
         }
     }
 
@@ -567,14 +595,26 @@ mod tests {
                 continue;
             }
             let r = lilliefors(x);
-            assert!((r.statistic - d).abs() < 1e-13, "sample {i}: D {} vs {d}", r.statistic);
+            assert!(
+                (r.statistic - d).abs() < 1e-13,
+                "sample {i}: D {} vs {d}",
+                r.statistic
+            );
             if r.p_value <= 0.1 {
-                assert!((r.p_value - p).abs() < 1e-10, "sample {i}: p {} vs {p}", r.p_value);
+                assert!(
+                    (r.p_value - p).abs() < 1e-10,
+                    "sample {i}: p {} vs {p}",
+                    r.p_value
+                );
             } else {
                 // When the formula gives more than 0.1, statsmodels swaps
                 // it for a simulated table. Only the decision is
                 // comparable there.
-                assert!(r.p_value <= 1.0 && p > 0.05, "sample {i}: p {} vs {p}", r.p_value);
+                assert!(
+                    r.p_value <= 1.0 && p > 0.05,
+                    "sample {i}: p {} vs {p}",
+                    r.p_value
+                );
             }
         }
     }
@@ -606,7 +646,8 @@ mod tests {
 
     #[test]
     fn undefined_cases_are_nan() {
-        let nan = |r: NormalityTest| r.statistic.is_nan() && r.p_value.is_nan() && !r.reject_normality;
+        let nan =
+            |r: NormalityTest| r.statistic.is_nan() && r.p_value.is_nan() && !r.reject_normality;
         let mut holed = bell(30, 3);
         holed[4] = f64::NAN;
         for test in [jarque_bera, shapiro_wilk, lilliefors] {
@@ -657,7 +698,12 @@ mod tests {
     // (mean, std_dev, D, p)
     const KS_REF: [(f64, f64, f64, f64); 12] = [
         (0.0, 0.7, 0.1320154096153907, 0.31957507635840643),
-        (0.05, 0.7071067811865476, 0.06959570909429458, 0.0395501361807401),
+        (
+            0.05,
+            0.7071067811865476,
+            0.06959570909429458,
+            0.0395501361807401,
+        ),
         (0.3, 0.3, 0.1587343237380674, 0.08691961303443296),
         (0.0, 0.3, 0.13320999842523418, 0.001482006200335612),
         (0.1, 0.6, 0.3567603213978728, 0.20383407684018195),
@@ -667,7 +713,12 @@ mod tests {
         (0.0, 0.5, 0.4303955481364877, 0.3457063792934807),
         (0.3, 0.7, 0.3460629196875321, 0.48437529518206346),
         (-0.2, 0.9, 0.43580842260463765, 0.14901528788825047),
-        (0.0, 0.7071067811865476, 0.02312848637933329, 0.39267772847646254),
+        (
+            0.0,
+            0.7071067811865476,
+            0.02312848637933329,
+            0.39267772847646254,
+        ),
     ];
     const LF_REF: [(f64, f64); 12] = [
         (0.13188534888075604, 0.029657078396535638),

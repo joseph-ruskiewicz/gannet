@@ -28,6 +28,7 @@ use crate::error::SeasonalDecomposeError;
 use crate::models::seasonal::{
     interpolate_missing, DecomposeMode, Decomposition, Missing, SeasonalDecomposeOpts,
 };
+use crate::validation::{check_finite, check_positive, has_non_finite, InputIssue};
 
 /// Classical centered-MA seasonal decomposition. Faster and simpler
 /// than the [`stl`](super::stl::stl) function but coarser: the seasonal pattern is exactly
@@ -42,10 +43,10 @@ use crate::models::seasonal::{
 /// ```ignore
 /// use gannet::{seasonal_decompose, SeasonalDecomposeOpts, DecomposeMode};
 ///
-/// let d = seasonal_decompose(&y, SeasonalDecomposeOpts {
-///     mode: DecomposeMode::Multiplicative,
-///     ..SeasonalDecomposeOpts::new(12)
-/// })?;
+/// let d = seasonal_decompose(
+///     &y,
+///     SeasonalDecomposeOpts::new(12).with_mode(DecomposeMode::Multiplicative),
+/// )?;
 /// ```
 pub fn seasonal_decompose(
     y: &[f64],
@@ -65,17 +66,14 @@ pub fn seasonal_decompose(
     let mut missing_mask: Option<Vec<bool>> = None;
     let raw: Vec<f64> = match opts.missing {
         Missing::Error => {
-            if y.iter().any(|v| !v.is_finite()) {
-                return Err(SeasonalDecomposeError::NonFinite);
-            }
+            check_finite(y).map_err(|_| SeasonalDecomposeError::NonFinite)?;
             y.to_vec()
         }
         Missing::Interpolate => {
-            let any_missing = y.iter().any(|v| !v.is_finite());
+            let any_missing = has_non_finite(y);
             if any_missing {
                 let mask: Vec<bool> = y.iter().map(|v| !v.is_finite()).collect();
-                let filled = interpolate_missing(y)
-                    .ok_or(SeasonalDecomposeError::NonFinite)?;
+                let filled = interpolate_missing(y).ok_or(SeasonalDecomposeError::NonFinite)?;
                 missing_mask = Some(mask);
                 filled
             } else {
@@ -85,18 +83,17 @@ pub fn seasonal_decompose(
     };
     let n = raw.len();
     if n < 2 * period {
-        return Err(SeasonalDecomposeError::SeriesTooShort {
-            n,
-            min: 2 * period,
-        });
+        return Err(SeasonalDecomposeError::SeriesTooShort { n, min: 2 * period });
     }
 
     let multiplicative = matches!(opts.mode, DecomposeMode::Multiplicative);
     if multiplicative {
-        let min = raw.iter().copied().fold(f64::INFINITY, f64::min);
-        if min <= 0.0 {
-            return Err(SeasonalDecomposeError::NonPositiveForMultiplicative { min });
-        }
+        check_positive(&raw).map_err(|issue| match issue {
+            InputIssue::NonFinite => SeasonalDecomposeError::NonFinite,
+            InputIssue::NonPositive { min } => {
+                SeasonalDecomposeError::NonPositiveForMultiplicative { min }
+            }
+        })?;
     }
 
     let trend = centered_ma(&raw, period);

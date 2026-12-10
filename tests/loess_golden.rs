@@ -21,7 +21,9 @@ struct Golden {
 }
 
 fn load(name: &str) -> Golden {
-    let path: PathBuf = ["tests", "golden", &format!("loess_{name}.json")].iter().collect();
+    let path: PathBuf = ["tests", "golden", &format!("loess_{name}.json")]
+        .iter()
+        .collect();
     let bytes = std::fs::read(&path).unwrap_or_else(|e| {
         panic!("failed to read {path:?}: {e}; did you run tests/golden/generate.py?")
     });
@@ -47,7 +49,19 @@ fn assert_dataset(name: &str, max_abs: f64, max_rmse: f64) {
     assert!(rmse <= max_rmse, "{name} RMSE {rmse} > {max_rmse}");
 }
 
-#[test] fn smooth_span30() { assert_dataset("smooth_span30", 4e-2, 2e-2); }
-#[test] fn smooth_span50() { assert_dataset("smooth_span50", 3e-2, 1e-2); }
-#[test] fn noisy_span30()  { assert_dataset("noisy_span30",  4e-2, 2e-2); }
-#[test] fn noisy_span50()  { assert_dataset("noisy_span50",  3e-2, 1e-2); }
+#[test]
+fn smooth_span30() {
+    assert_dataset("smooth_span30", 4e-2, 2e-2);
+}
+#[test]
+fn smooth_span50() {
+    assert_dataset("smooth_span50", 3e-2, 1e-2);
+}
+#[test]
+fn noisy_span30() {
+    assert_dataset("noisy_span30", 4e-2, 2e-2);
+}
+#[test]
+fn noisy_span50() {
+    assert_dataset("noisy_span50", 3e-2, 1e-2);
+}

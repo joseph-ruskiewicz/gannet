@@ -15,8 +15,8 @@
 //! no SIMD intrinsics in `core::arch`, and Holt-Winters' recurrence
 //! has a hard data dependency between steps).
 
-use gannet::transforms::{box_cox, center, min_max_scale, z_score};
 use gannet::models::{holt_winters, DecomposeMode, HoltWintersOpts};
+use gannet::transforms::{box_cox, center, min_max_scale, z_score};
 use std::time::Instant;
 
 // xorshift64 RNG — same one used by examples/bench.rs.
@@ -167,36 +167,29 @@ fn bench_holt_winters() {
 
         // Holt's linear — α + β.
         let secs = time_iters(iters, || {
-            let opts = HoltWintersOpts {
-                beta: 0.1,
-                ..HoltWintersOpts::new(0.5)
-            };
+            let opts = HoltWintersOpts::new(0.5).with_beta(0.1);
             let _ = holt_winters(&y, opts).unwrap();
         });
         report("hw Holt linear", n, &format!("period={period}"), secs);
 
         // Additive Holt-Winters — α + β + γ.
         let secs = time_iters(iters, || {
-            let opts = HoltWintersOpts {
-                alpha: 0.5,
-                beta: 0.1,
-                gamma: 0.2,
-                seasonal_periods: period as u32,
-                mode: DecomposeMode::Additive,
-            };
+            let opts = HoltWintersOpts::new(0.5)
+                .with_beta(0.1)
+                .with_gamma(0.2)
+                .with_seasonal_periods(period as u32)
+                .with_mode(DecomposeMode::Additive);
             let _ = holt_winters(&y, opts).unwrap();
         });
         report("hw additive", n, &format!("period={period}"), secs);
 
         // Multiplicative Holt-Winters — requires strictly positive y.
         let secs = time_iters(iters, || {
-            let opts = HoltWintersOpts {
-                alpha: 0.5,
-                beta: 0.1,
-                gamma: 0.2,
-                seasonal_periods: period as u32,
-                mode: DecomposeMode::Multiplicative,
-            };
+            let opts = HoltWintersOpts::new(0.5)
+                .with_beta(0.1)
+                .with_gamma(0.2)
+                .with_seasonal_periods(period as u32)
+                .with_mode(DecomposeMode::Multiplicative);
             let _ = holt_winters(&y_pos, opts).unwrap();
         });
         report("hw multiplicative", n, &format!("period={period}"), secs);

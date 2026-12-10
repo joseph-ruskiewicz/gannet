@@ -19,6 +19,7 @@
 
 use super::dist::{chi2_sf, f_sf};
 use super::stationarity::{adf_core, AdfOpts, LagSelection, UnitRootRegression};
+use crate::validation::{all_finite, all_finite_columns};
 
 /// Result of a [`granger_causality`] test.
 ///
@@ -105,7 +106,7 @@ pub fn granger_causality(y: &[f64], x: &[f64], lags: usize) -> GrangerResult {
     };
     let n = y.len();
     let params = 2 * lags + 1;
-    if lags == 0 || n <= lags + params || !finite(y) || !finite(x) {
+    if lags == 0 || n <= lags + params || !all_finite(y) || !all_finite(x) {
         return undefined;
     }
     let rows = n - lags;
@@ -152,12 +153,50 @@ pub fn granger_causality(y: &[f64], x: &[f64], lags: usize) -> GrangerResult {
 pub struct EngleGrangerOpts {
     /// Deterministic terms in the cointegrating regression. The default
     /// is a constant.
-    pub trend: UnitRootRegression,
+    trend: UnitRootRegression,
     /// Largest number of lagged differences in the unit-root regression
     /// on the residuals. `None` uses Schwert's rule.
-    pub max_lag: Option<usize>,
+    max_lag: Option<usize>,
     /// How to choose the lag count up to `max_lag`.
-    pub lag_selection: LagSelection,
+    lag_selection: LagSelection,
+}
+
+impl EngleGrangerOpts {
+    /// Set deterministic terms in the cointegrating regression.
+    ///
+    /// Deterministic terms in the cointegrating regression. The default
+    /// is a constant.
+    pub fn with_trend(mut self, value: UnitRootRegression) -> Self {
+        self.trend = value;
+        self
+    }
+    /// Set the maximum residual-regression lag, or `None` for automatic selection.
+    ///
+    /// Largest number of lagged differences in the unit-root regression
+    /// on the residuals. `None` uses Schwert's rule.
+    pub fn with_max_lag(mut self, value: Option<usize>) -> Self {
+        self.max_lag = value;
+        self
+    }
+    /// Set the residual-regression lag-selection rule.
+    ///
+    /// How to choose the lag count up to `max_lag`.
+    pub fn with_lag_selection(mut self, value: LagSelection) -> Self {
+        self.lag_selection = value;
+        self
+    }
+    /// Deterministic terms in the cointegrating regression.
+    pub fn trend(&self) -> UnitRootRegression {
+        self.trend
+    }
+    /// Maximum residual-regression lag.
+    pub fn max_lag(&self) -> Option<usize> {
+        self.max_lag
+    }
+    /// Lag-selection rule.
+    pub fn lag_selection(&self) -> LagSelection {
+        self.lag_selection
+    }
 }
 
 /// Result of an [`engle_granger`] test.
@@ -245,7 +284,12 @@ pub fn engle_granger(y: &[f64], x: &[&[f64]], opts: EngleGrangerOpts) -> Cointeg
     }
     let n = y.len();
     let series = x.len() + 1;
-    if x.is_empty() || series > 6 || n < 4 || !finite(y) || x.iter().any(|c| !finite(c)) {
+    if x.is_empty()
+        || series > 6
+        || n < 4
+        || !all_finite(y)
+        || !all_finite_columns(x.iter().copied())
+    {
         return CointegrationResult::undefined();
     }
     let trend = opts.trend;
@@ -290,11 +334,10 @@ pub fn engle_granger(y: &[f64], x: &[&[f64]], opts: EngleGrangerOpts) -> Cointeg
     let (statistic, lags_used) = if ssr / tss <= 100.0 * f64::EPSILON.sqrt() {
         (f64::NEG_INFINITY, 0)
     } else {
-        let adf_opts = AdfOpts {
-            regression: UnitRootRegression::None,
-            max_lag: opts.max_lag,
-            lag_selection: opts.lag_selection,
-        };
+        let adf_opts = AdfOpts::default()
+            .with_regression(UnitRootRegression::None)
+            .with_max_lag(opts.max_lag)
+            .with_lag_selection(opts.lag_selection);
         match adf_core(&resid, adf_opts) {
             Some((stat, lags, _)) => (stat, lags),
             None => return CointegrationResult::undefined(),
@@ -422,7 +465,7 @@ pub fn johansen(series: &[&[f64]], trend: JohansenTrend, lags: usize) -> Option<
     for (i, s) in series.iter().enumerate() {
         assert_eq!(s.len(), n, "series {i} differs in length from series 0");
     }
-    if !(2..=12).contains(&k) || series.iter().any(|s| !finite(s)) {
+    if !(2..=12).contains(&k) || !all_finite_columns(series.iter().copied()) {
         return None;
     }
     // Rows left after differencing and lagging, and enough of them to
@@ -479,7 +522,8 @@ pub fn johansen(series: &[&[f64]], trend: JohansenTrend, lags: usize) -> Option<
         let mut m = vec![0.0; k * k];
         for i in 0..k {
             for j in 0..k {
-                m[i * k + j] = a[i].iter().zip(&b[j]).map(|(x, y)| x * y).sum::<f64>() / rows as f64;
+                m[i * k + j] =
+                    a[i].iter().zip(&b[j]).map(|(x, y)| x * y).sum::<f64>() / rows as f64;
             }
         }
         m
@@ -549,10 +593,6 @@ pub fn johansen(series: &[&[f64]], trend: JohansenTrend, lags: usize) -> Option<
         eigenvectors,
         rank,
     })
-}
-
-fn finite(v: &[f64]) -> bool {
-    v.iter().all(|x| x.is_finite())
 }
 
 /// An orthonormal basis for the span of `cols`, by Gram-Schmidt.
@@ -949,7 +989,9 @@ mod tests {
         Data {
             a: (0..N).map(|t| w[t] + 0.5 * e1[t]).collect(),
             b: (0..N).map(|t| 0.5 * w[t] + 0.5 * e2[t] + 1.0).collect(),
-            c: (0..N).map(|t| -w[t] + 0.3 * e3[t] + 0.01 * t as f64).collect(),
+            c: (0..N)
+                .map(|t| -w[t] + 0.3 * e3[t] + 0.01 * t as f64)
+                .collect(),
             ind: walk(9),
             ind2: walk(10),
         }
@@ -977,8 +1019,13 @@ mod tests {
     #[test]
     fn granger_matches_statsmodels() {
         let (y, x) = granger_pair();
-        let cases: [(&[f64], &[f64], usize); 5] =
-            [(&y, &x, 1), (&y, &x, 3), (&x, &y, 1), (&x, &y, 4), (&y, &x, 8)];
+        let cases: [(&[f64], &[f64], usize); 5] = [
+            (&y, &x, 1),
+            (&y, &x, 3),
+            (&x, &y, 1),
+            (&x, &y, 4),
+            (&y, &x, 8),
+        ];
         for ((effect, cause, lags), want) in cases.into_iter().zip(GRANGER_REF) {
             let r = granger_causality(effect, cause, lags);
             close(r.f_statistic, want.0, 1e-9);
@@ -1030,10 +1077,24 @@ mod tests {
             ),
         ];
         for (i, (r, (stat, p, crit))) in results.iter().zip(EG_REF).enumerate() {
-            assert!((r.statistic - stat).abs() < 1e-7, "case {i}: {} vs {stat}", r.statistic);
-            assert!((r.p_value - p).abs() < 2e-6, "case {i}: p {} vs {p}", r.p_value);
-            for (g, w) in [r.critical_1pct, r.critical_5pct, r.critical_10pct].iter().zip(crit) {
-                assert!(g.is_nan() == w.is_nan() && (w.is_nan() || (g - w).abs() < 1e-12), "case {i}");
+            assert!(
+                (r.statistic - stat).abs() < 1e-7,
+                "case {i}: {} vs {stat}",
+                r.statistic
+            );
+            assert!(
+                (r.p_value - p).abs() < 2e-6,
+                "case {i}: p {} vs {p}",
+                r.p_value
+            );
+            for (g, w) in [r.critical_1pct, r.critical_5pct, r.critical_10pct]
+                .iter()
+                .zip(crit)
+            {
+                assert!(
+                    g.is_nan() == w.is_nan() && (w.is_nan() || (g - w).abs() < 1e-12),
+                    "case {i}"
+                );
             }
             assert_eq!(r.cointegrated, p < 0.05, "case {i}");
         }
@@ -1079,21 +1140,61 @@ mod tests {
     fn johansen_matches_statsmodels() {
         let d = data();
         let r = johansen(&[&d.a, &d.b], JohansenTrend::Constant, 1).unwrap();
-        check_johansen(&r, &J2_EIG, &J2_TRACE, &J2_MAX, &J2_CVT, &J2_CVM, &rows(&J2_VEC));
+        check_johansen(
+            &r,
+            &J2_EIG,
+            &J2_TRACE,
+            &J2_MAX,
+            &J2_CVT,
+            &J2_CVM,
+            &rows(&J2_VEC),
+        );
         assert_eq!(r.rank, 1);
 
         let r = johansen(&[&d.a, &d.b, &d.ind], JohansenTrend::Constant, 2).unwrap();
-        check_johansen(&r, &J3_EIG, &J3_TRACE, &J3_MAX, &J3_CVT, &J3_CVM, &rows(&J3_VEC));
+        check_johansen(
+            &r,
+            &J3_EIG,
+            &J3_TRACE,
+            &J3_MAX,
+            &J3_CVT,
+            &J3_CVM,
+            &rows(&J3_VEC),
+        );
         assert_eq!(r.rank, 1);
 
         let r = johansen(&[&d.a, &d.b, &d.c], JohansenTrend::Trend, 1).unwrap();
-        check_johansen(&r, &J3T_EIG, &J3T_TRACE, &J3T_MAX, &J3T_CVT, &J3T_CVM, &rows(&J3T_VEC));
+        check_johansen(
+            &r,
+            &J3T_EIG,
+            &J3T_TRACE,
+            &J3T_MAX,
+            &J3T_CVT,
+            &J3T_CVM,
+            &rows(&J3T_VEC),
+        );
 
         let r = johansen(&[&d.a, &d.ind, &d.ind2], JohansenTrend::None, 0).unwrap();
-        check_johansen(&r, &J3N_EIG, &J3N_TRACE, &J3N_MAX, &J3N_CVT, &J3N_CVM, &rows(&J3N_VEC));
+        check_johansen(
+            &r,
+            &J3N_EIG,
+            &J3N_TRACE,
+            &J3N_MAX,
+            &J3N_CVT,
+            &J3N_CVM,
+            &rows(&J3N_VEC),
+        );
 
         let r = johansen(&[&d.a, &d.b, &d.c, &d.ind], JohansenTrend::Constant, 3).unwrap();
-        check_johansen(&r, &J4_EIG, &J4_TRACE, &J4_MAX, &J4_CVT, &J4_CVM, &rows(&J4_VEC));
+        check_johansen(
+            &r,
+            &J4_EIG,
+            &J4_TRACE,
+            &J4_MAX,
+            &J4_CVT,
+            &J4_CVM,
+            &rows(&J4_VEC),
+        );
     }
 
     #[test]
@@ -1138,12 +1239,17 @@ mod tests {
         holed[30] = f64::NAN;
         assert!(nan_g(granger_causality(&y, &holed, 2)));
 
-        let nan_c = |r: CointegrationResult| r.statistic.is_nan() && r.p_value.is_nan() && !r.cointegrated;
+        let nan_c =
+            |r: CointegrationResult| r.statistic.is_nan() && r.p_value.is_nan() && !r.cointegrated;
         let opts = EngleGrangerOpts::default();
         assert!(nan_c(engle_granger(&d.a, &[], opts)));
         assert!(nan_c(engle_granger(&d.a, &[&holed], opts)));
         assert!(nan_c(engle_granger(&d.a, &[&vec![2.0; N]], opts)));
-        assert!(nan_c(engle_granger(&d.a, &[&d.b, &d.c, &d.ind, &d.ind2, &x, &y], opts)));
+        assert!(nan_c(engle_granger(
+            &d.a,
+            &[&d.b, &d.c, &d.ind, &d.ind2, &x, &y],
+            opts
+        )));
         assert!(nan_c(engle_granger(&d.a[..3], &[&d.b[..3]], opts)));
         // y is an exact combination of x: the edge statsmodels warns on.
         let twice: Vec<f64> = d.a.iter().map(|v| 2.0 * v + 1.0).collect();
@@ -1180,51 +1286,244 @@ mod tests {
 
     // (F, p, df_denom, chi2, p, LR, p)
     const GRANGER_REF: [(f64, f64, usize, f64, f64, f64, f64); 5] = [
-        (15.862578401454732, 9.30875906812124e-05, 216, 16.082891990363827, 6.0629292092826744e-05, 15.519753427376372, 8.164757754812352e-05),
-        (5.248307392739165, 0.001639152225119134, 210, 16.269752917491413, 0.000998339782695764, 15.688702500898955, 0.001313394439155049),
-        (0.17107335035633586, 0.679570001632644, 216, 0.17344936911128497, 0.6770642636593573, 0.17338071886422313, 0.677124568502089),
-        (0.27030086910633677, 0.8968678985061351, 207, 1.1282123232264492, 0.8897705633098645, 1.1252761008796597, 0.8902414157091685),
-        (3.40126902130588, 0.0011108544950512679, 195, 29.582319282742425, 0.00025048598371296216, 27.69228947000846, 0.0005364370103387601),
+        (
+            15.862578401454732,
+            9.30875906812124e-05,
+            216,
+            16.082891990363827,
+            6.0629292092826744e-05,
+            15.519753427376372,
+            8.164757754812352e-05,
+        ),
+        (
+            5.248307392739165,
+            0.001639152225119134,
+            210,
+            16.269752917491413,
+            0.000998339782695764,
+            15.688702500898955,
+            0.001313394439155049,
+        ),
+        (
+            0.17107335035633586,
+            0.679570001632644,
+            216,
+            0.17344936911128497,
+            0.6770642636593573,
+            0.17338071886422313,
+            0.677124568502089,
+        ),
+        (
+            0.27030086910633677,
+            0.8968678985061351,
+            207,
+            1.1282123232264492,
+            0.8897705633098645,
+            1.1252761008796597,
+            0.8902414157091685,
+        ),
+        (
+            3.40126902130588,
+            0.0011108544950512679,
+            195,
+            29.582319282742425,
+            0.00025048598371296216,
+            27.69228947000846,
+            0.0005364370103387601,
+        ),
     ];
     // (statistic, p, [1%, 5%, 10%])
     const EG_REF: [(f64, f64, [f64; 3]); 8] = [
-        (-14.544078885260934, 4.529159828780504e-26, [-3.9471477229415566, -3.3641722614207374, -3.0638729227914347]),
-        (-2.225543024868125, 0.4112332564994938, [-3.9471477229415566, -3.3641722614207374, -3.0638729227914347]),
-        (-14.448706177479536, 1.8118096499036638e-28, [-4.398860263964471, -3.8242491434707366, -3.5288007015393688]),
-        (-1.3086682228063906, 0.5621001301832201, [f64::NAN, f64::NAN, f64::NAN]),
-        (-2.1156974928250847, 0.681819198431578, [-4.3603426774037, -3.7799849729636685, -3.480633320406163]),
-        (-2.142974036360083, 0.841896706537827, [-4.7497805560768125, -4.173591722146009, -3.8767099675249836]),
-        (-9.16350093703022, 3.325360481164595e-14, [-3.9471477229415566, -3.3641722614207374, -3.0638729227914347]),
-        (-10.706678810810502, 1.0862932341011668e-17, [-5.058447798419549, -4.479564064343946, -4.18069775588499]),
+        (
+            -14.544078885260934,
+            4.529159828780504e-26,
+            [
+                -3.9471477229415566,
+                -3.3641722614207374,
+                -3.0638729227914347,
+            ],
+        ),
+        (
+            -2.225543024868125,
+            0.4112332564994938,
+            [
+                -3.9471477229415566,
+                -3.3641722614207374,
+                -3.0638729227914347,
+            ],
+        ),
+        (
+            -14.448706177479536,
+            1.8118096499036638e-28,
+            [-4.398860263964471, -3.8242491434707366, -3.5288007015393688],
+        ),
+        (
+            -1.3086682228063906,
+            0.5621001301832201,
+            [f64::NAN, f64::NAN, f64::NAN],
+        ),
+        (
+            -2.1156974928250847,
+            0.681819198431578,
+            [-4.3603426774037, -3.7799849729636685, -3.480633320406163],
+        ),
+        (
+            -2.142974036360083,
+            0.841896706537827,
+            [-4.7497805560768125, -4.173591722146009, -3.8767099675249836],
+        ),
+        (
+            -9.16350093703022,
+            3.325360481164595e-14,
+            [
+                -3.9471477229415566,
+                -3.3641722614207374,
+                -3.0638729227914347,
+            ],
+        ),
+        (
+            -10.706678810810502,
+            1.0862932341011668e-17,
+            [-5.058447798419549, -4.479564064343946, -4.18069775588499],
+        ),
     ];
     const J2_EIG: [f64; 2] = [0.3529877539887098, 0.012444762959298417];
     const J2_TRACE: [f64; 2] = [97.64501324931238, 2.7299807609917353];
     const J2_MAX: [f64; 2] = [94.91503248832065, 2.7299807609917353];
     const J2_CVT: [[f64; 3]; 2] = [[13.4294, 15.4943, 19.9349], [2.7055, 3.8415, 6.6349]];
     const J2_CVM: [[f64; 3]; 2] = [[12.2971, 14.2639, 18.52], [2.7055, 3.8415, 6.6349]];
-    const J2_VEC: [[f64; 2]; 2] = [[4.518675440896503, -9.099676202334592], [-0.5935762574897534, -0.23784355696144702]];
-    const J3_EIG: [f64; 3] = [0.3249670159579728, 0.04455052123234115, 0.0028031364610916825];
+    const J2_VEC: [[f64; 2]; 2] = [
+        [4.518675440896503, -9.099676202334592],
+        [-0.5935762574897534, -0.23784355696144702],
+    ];
+    const J3_EIG: [f64; 3] = [
+        0.3249670159579728,
+        0.04455052123234115,
+        0.0028031364610916825,
+    ];
     const J3_TRACE: [f64; 3] = [95.7781986858558, 10.498560565697993, 0.6091347553983185];
     const J3_MAX: [f64; 3] = [85.2796381201578, 9.889425810299674, 0.6091347553983185];
-    const J3_CVT: [[f64; 3]; 3] = [[27.0669, 29.7961, 35.4628], [13.4294, 15.4943, 19.9349], [2.7055, 3.8415, 6.6349]];
-    const J3_CVM: [[f64; 3]; 3] = [[18.8928, 21.1314, 25.865], [12.2971, 14.2639, 18.52], [2.7055, 3.8415, 6.6349]];
-    const J3_VEC: [[f64; 3]; 3] = [[5.616702772465522, -11.418045055040723, 0.020969326175739725], [-1.0119409657683063, 0.11014810278406367, 0.29192196638495654], [-0.12637337975868704, -0.20352190321153554, -0.19423865008579227]];
+    const J3_CVT: [[f64; 3]; 3] = [
+        [27.0669, 29.7961, 35.4628],
+        [13.4294, 15.4943, 19.9349],
+        [2.7055, 3.8415, 6.6349],
+    ];
+    const J3_CVM: [[f64; 3]; 3] = [
+        [18.8928, 21.1314, 25.865],
+        [12.2971, 14.2639, 18.52],
+        [2.7055, 3.8415, 6.6349],
+    ];
+    const J3_VEC: [[f64; 3]; 3] = [
+        [5.616702772465522, -11.418045055040723, 0.020969326175739725],
+        [
+            -1.0119409657683063,
+            0.11014810278406367,
+            0.29192196638495654,
+        ],
+        [
+            -0.12637337975868704,
+            -0.20352190321153554,
+            -0.19423865008579227,
+        ],
+    ];
     const J3T_EIG: [f64; 3] = [0.4065035199527753, 0.3569098881593519, 0.01874153262117889];
     const J3T_TRACE: [f64; 3] = [214.1008080223611, 100.36497694042158, 4.124425002820121];
     const J3T_MAX: [f64; 3] = [113.73583108193952, 96.24055193760147, 4.124425002820121];
-    const J3T_CVT: [[f64; 3]; 3] = [[32.0645, 35.0116, 41.0815], [16.1619, 18.3985, 23.1485], [2.7055, 3.8415, 6.6349]];
-    const J3T_CVM: [[f64; 3]; 3] = [[21.8731, 24.2522, 29.2631], [15.0006, 17.1481, 21.7465], [2.7055, 3.8415, 6.6349]];
-    const J3T_VEC: [[f64; 3]; 3] = [[7.301113299395432, 4.381508450670283, 9.475904507283621], [-4.975097450970973, 8.842679378538742, -0.6028180790842074], [-0.2891765246963365, 0.14563610466787438, 0.5906295728634833]];
-    const J3N_EIG: [f64; 3] = [0.0806558034398509, 0.021425435482492473, 0.009120411552852611];
+    const J3T_CVT: [[f64; 3]; 3] = [
+        [32.0645, 35.0116, 41.0815],
+        [16.1619, 18.3985, 23.1485],
+        [2.7055, 3.8415, 6.6349],
+    ];
+    const J3T_CVM: [[f64; 3]; 3] = [
+        [21.8731, 24.2522, 29.2631],
+        [15.0006, 17.1481, 21.7465],
+        [2.7055, 3.8415, 6.6349],
+    ];
+    const J3T_VEC: [[f64; 3]; 3] = [
+        [7.301113299395432, 4.381508450670283, 9.475904507283621],
+        [-4.975097450970973, 8.842679378538742, -0.6028180790842074],
+        [-0.2891765246963365, 0.14563610466787438, 0.5906295728634833],
+    ];
+    const J3N_EIG: [f64; 3] = [
+        0.0806558034398509,
+        0.021425435482492473,
+        0.009120411552852611,
+    ];
     const J3N_TRACE: [f64; 3] = [25.166438053203915, 6.749700297382382, 2.0065343121779913];
     const J3N_MAX: [f64; 3] = [18.416737755821533, 4.7431659852043895, 2.0065343121779913];
-    const J3N_CVT: [[f64; 3]; 3] = [[21.7781, 24.2761, 29.5147], [10.4741, 12.3212, 16.364], [2.9762, 4.1296, 6.9406]];
-    const J3N_CVM: [[f64; 3]; 3] = [[15.7175, 17.7961, 22.2519], [9.4748, 11.2246, 15.0923], [2.9762, 4.1296, 6.9406]];
-    const J3N_VEC: [[f64; 3]; 3] = [[0.5988521709121124, 0.18745106552329355, 1.376079162761022], [0.6681904562289004, 0.014357860231870925, -0.01740047777841593], [-0.2047270646234429, 0.18815558918737785, 0.2227616412499879]];
-    const J4_EIG: [f64; 4] = [0.2879789930053578, 0.05993530247458018, 0.03298709361834262, 0.0005368081916361023];
-    const J4_TRACE: [f64; 4] = [94.07552367895421, 20.711585098274384, 7.361364048991458, 0.11598170214318823];
-    const J4_MAX: [f64; 4] = [73.36393858067981, 13.350221049282927, 7.24538234684827, 0.11598170214318823];
-    const J4_CVT: [[f64; 3]; 4] = [[44.4929, 47.8545, 54.6815], [27.0669, 29.7961, 35.4628], [13.4294, 15.4943, 19.9349], [2.7055, 3.8415, 6.6349]];
-    const J4_CVM: [[f64; 3]; 4] = [[25.1236, 27.5858, 32.7172], [18.8928, 21.1314, 25.865], [12.2971, 14.2639, 18.52], [2.7055, 3.8415, 6.6349]];
-    const J4_VEC: [[f64; 4]; 4] = [[6.707597098327018, -14.147612576846821, -0.2315857705497003, -0.0026800940083286273], [-1.9004396907294496, -1.0820130522641669, -3.5961002366301953, -0.8752360780435089], [4.058773665203577, 0.0358096168042733, 3.8508455793759664, 0.5537511420008642], [-1.4223562059507753, 0.06726394496454878, -1.6498907756575805, -0.06108707618316129]];
+    const J3N_CVT: [[f64; 3]; 3] = [
+        [21.7781, 24.2761, 29.5147],
+        [10.4741, 12.3212, 16.364],
+        [2.9762, 4.1296, 6.9406],
+    ];
+    const J3N_CVM: [[f64; 3]; 3] = [
+        [15.7175, 17.7961, 22.2519],
+        [9.4748, 11.2246, 15.0923],
+        [2.9762, 4.1296, 6.9406],
+    ];
+    const J3N_VEC: [[f64; 3]; 3] = [
+        [0.5988521709121124, 0.18745106552329355, 1.376079162761022],
+        [
+            0.6681904562289004,
+            0.014357860231870925,
+            -0.01740047777841593,
+        ],
+        [-0.2047270646234429, 0.18815558918737785, 0.2227616412499879],
+    ];
+    const J4_EIG: [f64; 4] = [
+        0.2879789930053578,
+        0.05993530247458018,
+        0.03298709361834262,
+        0.0005368081916361023,
+    ];
+    const J4_TRACE: [f64; 4] = [
+        94.07552367895421,
+        20.711585098274384,
+        7.361364048991458,
+        0.11598170214318823,
+    ];
+    const J4_MAX: [f64; 4] = [
+        73.36393858067981,
+        13.350221049282927,
+        7.24538234684827,
+        0.11598170214318823,
+    ];
+    const J4_CVT: [[f64; 3]; 4] = [
+        [44.4929, 47.8545, 54.6815],
+        [27.0669, 29.7961, 35.4628],
+        [13.4294, 15.4943, 19.9349],
+        [2.7055, 3.8415, 6.6349],
+    ];
+    const J4_CVM: [[f64; 3]; 4] = [
+        [25.1236, 27.5858, 32.7172],
+        [18.8928, 21.1314, 25.865],
+        [12.2971, 14.2639, 18.52],
+        [2.7055, 3.8415, 6.6349],
+    ];
+    const J4_VEC: [[f64; 4]; 4] = [
+        [
+            6.707597098327018,
+            -14.147612576846821,
+            -0.2315857705497003,
+            -0.0026800940083286273,
+        ],
+        [
+            -1.9004396907294496,
+            -1.0820130522641669,
+            -3.5961002366301953,
+            -0.8752360780435089,
+        ],
+        [
+            4.058773665203577,
+            0.0358096168042733,
+            3.8508455793759664,
+            0.5537511420008642,
+        ],
+        [
+            -1.4223562059507753,
+            0.06726394496454878,
+            -1.6498907756575805,
+            -0.06108707618316129,
+        ],
+    ];
 }

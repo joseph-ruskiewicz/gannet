@@ -65,7 +65,10 @@ pub fn rfft(y: &[f64]) -> Vec<Complex<f64>> {
 /// ```
 pub fn irfft(spectrum: &[Complex<f64>], n: usize) -> Vec<f64> {
     if n == 0 {
-        assert!(spectrum.is_empty(), "irfft: spectrum must be empty when n is 0");
+        assert!(
+            spectrum.is_empty(),
+            "irfft: spectrum must be empty when n is 0"
+        );
         return Vec::new();
     }
     assert_eq!(
@@ -232,18 +235,18 @@ pub fn periodogram(y: &[f64], fs: f64) -> Psd {
 pub struct WelchOpts {
     /// Samples per unit of time. `1.0` reads frequencies in cycles per
     /// observation.
-    pub fs: f64,
+    fs: f64,
     /// Points per segment. Longer segments resolve nearby frequencies
     /// better, and leave fewer segments to average. Capped at the series
     /// length.
-    pub nperseg: usize,
+    nperseg: usize,
     /// Points shared by neighbouring segments. `None` means half a
     /// segment, `nperseg / 2`.
-    pub noverlap: Option<usize>,
+    noverlap: Option<usize>,
     /// Taper applied to each segment.
-    pub window: Window,
+    window: Window,
     /// What to remove from each segment first.
-    pub detrend: Detrend,
+    detrend: Detrend,
 }
 
 impl Default for WelchOpts {
@@ -261,6 +264,66 @@ impl Default for WelchOpts {
 }
 
 impl WelchOpts {
+    /// Set the sampling frequency.
+    ///
+    /// Samples per unit of time. `1.0` reads frequencies in cycles per
+    /// observation.
+    pub fn with_fs(mut self, value: f64) -> Self {
+        self.fs = value;
+        self
+    }
+    /// Set the segment length.
+    ///
+    /// Points per segment. Longer segments resolve nearby frequencies
+    /// better, and leave fewer segments to average. Capped at the series
+    /// length.
+    pub fn with_nperseg(mut self, value: usize) -> Self {
+        self.nperseg = value;
+        self
+    }
+    /// Set overlap points (`None` selects half the segment length).
+    ///
+    /// Points shared by neighbouring segments. `None` means half a
+    /// segment, `nperseg / 2`.
+    pub fn with_noverlap(mut self, value: Option<usize>) -> Self {
+        self.noverlap = value;
+        self
+    }
+    /// Set the segment window.
+    ///
+    /// Taper applied to each segment.
+    pub fn with_window(mut self, value: Window) -> Self {
+        self.window = value;
+        self
+    }
+    /// Set segment detrending.
+    ///
+    /// What to remove from each segment first.
+    pub fn with_detrend(mut self, value: Detrend) -> Self {
+        self.detrend = value;
+        self
+    }
+    /// Sampling frequency.
+    pub fn fs(&self) -> f64 {
+        self.fs
+    }
+    /// Segment length.
+    pub fn nperseg(&self) -> usize {
+        self.nperseg
+    }
+    /// Overlap setting.
+    pub fn noverlap(&self) -> Option<usize> {
+        self.noverlap
+    }
+    /// Segment window.
+    pub fn window(&self) -> Window {
+        self.window
+    }
+    /// Detrending mode.
+    pub fn detrend(&self) -> Detrend {
+        self.detrend
+    }
+
     /// The defaults with segments of `nperseg` points.
     pub fn new(nperseg: usize) -> Self {
         WelchOpts {
@@ -516,7 +579,12 @@ mod tests {
         assert_eq!(p.freqs.len(), 17);
         assert_close(
             &p.freqs[..4],
-            &[0.0, 0.06060606060606061, 0.12121212121212122, 0.18181818181818182],
+            &[
+                0.0,
+                0.06060606060606061,
+                0.12121212121212122,
+                0.18181818181818182,
+            ],
             1e-15,
         );
         assert!((p.freqs[16] - 0.9696969696969697).abs() < 1e-15);
@@ -536,7 +604,11 @@ mod tests {
 
         // Even length: the Nyquist bin is not doubled.
         let p = periodogram(&series(32), 1.0);
-        assert_close(&p.power[1..3], &[4.2512316864920745, 40.8471341031312], 1e-11);
+        assert_close(
+            &p.power[1..3],
+            &[4.2512316864920745, 40.8471341031312],
+            1e-11,
+        );
         assert_close(
             &p.power[15..],
             &[46.42611917934911, 0.21124999999999855],

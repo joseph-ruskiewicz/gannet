@@ -118,8 +118,14 @@ fn z_score_matches_r_scale_wikipedia_example() {
     // mean = 5, sum_sq = 32, ddof=1 var = 32/7, sd = sqrt(32/7).
     let sd = (32.0_f64 / 7.0).sqrt();
     let expected = [
-        -3.0 / sd, -1.0 / sd, -1.0 / sd, -1.0 / sd,
-         0.0,       0.0,       2.0 / sd,  4.0 / sd,
+        -3.0 / sd,
+        -1.0 / sd,
+        -1.0 / sd,
+        -1.0 / sd,
+        0.0,
+        0.0,
+        2.0 / sd,
+        4.0 / sd,
     ];
     for (i, (&a, &e)) in out.iter().zip(expected.iter()).enumerate() {
         approx_eq(a, e, 10, &format!("z_score[{i}]"));
@@ -180,7 +186,9 @@ fn min_max_matches_sklearn_signed() {
 /// because of how the formula is structured).
 #[test]
 fn min_max_endpoints_are_exact() {
-    let y: Vec<f64> = (0..50).map(|i| ((i as f64) * 0.37).sin() * 10.0 + 2.0).collect();
+    let y: Vec<f64> = (0..50)
+        .map(|i| ((i as f64) * 0.37).sin() * 10.0 + 2.0)
+        .collect();
     let out = min_max_scale(&y);
     let lo = out.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = out.iter().copied().fold(f64::NEG_INFINITY, f64::max);

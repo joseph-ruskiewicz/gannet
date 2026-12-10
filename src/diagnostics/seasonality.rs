@@ -21,6 +21,7 @@
 //! the series needs seasonal differencing.
 
 use super::dist::chi2_sf;
+use crate::validation::has_non_finite;
 
 /// Result of a test for the presence of seasonality ([`qs_test`],
 /// [`friedman_test`], or [`kruskal_wallis_test`]).
@@ -293,7 +294,7 @@ pub struct CanovaHansenResult {
 /// ```
 pub fn canova_hansen(y: &[f64], period: usize) -> CanovaHansenResult {
     let n = y.len();
-    if period < 2 || n < 2 * period + 5 || y.iter().any(|v| !v.is_finite()) {
+    if period < 2 || n < 2 * period + 5 || has_non_finite(y) {
         return CanovaHansenResult {
             statistic: f64::NAN,
             critical_5pct: f64::NAN,
@@ -631,7 +632,9 @@ mod tests {
     fn rank_tests_handle_ties_like_scipy() {
         // Heavily tied integers. `friedmanchisquare` and `kruskal` with
         // one argument per season, period 4.
-        let y: Vec<f64> = (0..48).map(|t| ((t * 5 + t / 4) % 4 + (t % 4) / 2) as f64).collect();
+        let y: Vec<f64> = (0..48)
+            .map(|t| ((t * 5 + t / 4) % 4 + (t % 4) / 2) as f64)
+            .collect();
         let f = friedman_test(&y, 4);
         close(f.statistic, TIES_REF.0, 1e-11);
         close(f.p_value, TIES_REF.1, 1e-10);
@@ -646,7 +649,10 @@ mod tests {
         // Friedman drops the 4 points past the last full cycle.
         assert_eq!(friedman_test(&y, 12), friedman_test(&y[..96], 12));
         // Kruskal-Wallis uses them.
-        assert_ne!(kruskal_wallis_test(&y, 12), kruskal_wallis_test(&y[..96], 12));
+        assert_ne!(
+            kruskal_wallis_test(&y, 12),
+            kruskal_wallis_test(&y[..96], 12)
+        );
     }
 
     #[test]
@@ -690,11 +696,36 @@ mod tests {
     }
 
     const RANK_REF: [(f64, f64, f64, f64); 5] = [
-        (107.11538461538464, 6.892369545138604e-18, 116.73151340996174, 8.224821965786574e-20),
-        (17.243589743589723, 0.10087390305466262, 16.83095262353544, 0.11297636982162906),
-        (59.290909090909054, 8.331528652838163e-13, 69.09705367096666, 6.661767340005056e-15),
-        (96.51428571428573, 1.3374468847831948e-18, 108.70364741641345, 3.807838155553069e-21),
-        (133.56410256410254, 3.302520693589856e-23, 139.88658072437067, 1.717728340178697e-24),
+        (
+            107.11538461538464,
+            6.892369545138604e-18,
+            116.73151340996174,
+            8.224821965786574e-20,
+        ),
+        (
+            17.243589743589723,
+            0.10087390305466262,
+            16.83095262353544,
+            0.11297636982162906,
+        ),
+        (
+            59.290909090909054,
+            8.331528652838163e-13,
+            69.09705367096666,
+            6.661767340005056e-15,
+        ),
+        (
+            96.51428571428573,
+            1.3374468847831948e-18,
+            108.70364741641345,
+            3.807838155553069e-21,
+        ),
+        (
+            133.56410256410254,
+            3.302520693589856e-23,
+            139.88658072437067,
+            1.717728340178697e-24,
+        ),
     ];
     const QS_REF: [(f64, f64); 5] = [
         (152.7892295167559, 6.641105253120148e-34),
@@ -703,7 +734,12 @@ mod tests {
         (147.53249925721184, 9.198665693280675e-33),
         (292.56798041841864, 2.948969367647121e-64),
     ];
-    const TIES_REF: (f64, f64, f64, f64) = (2.1891891891891953, 0.5340809017609252, 7.1080246913580245, 0.06853320960647609);
+    const TIES_REF: (f64, f64, f64, f64) = (
+        2.1891891891891953,
+        0.5340809017609252,
+        7.1080246913580245,
+        0.06853320960647609,
+    );
     const CHI2_REF: [(f64, f64, f64); 8] = [
         (0.5, 1.0, 0.47950012218695337),
         (3.841, 1.0, 0.05001368376395669),

@@ -64,10 +64,10 @@ use gannet::polars_compat;
 use gannet::{StlOpts, Missing};
 
 // STL: per-opts
-let d = polars_compat::stl(&y_with_nulls, StlOpts {
-    missing: Missing::Interpolate,
-    ..StlOpts::new(12)
-})?;
+let d = polars_compat::stl(
+    &y_with_nulls,
+    StlOpts::new(12).with_missing(Missing::Interpolate),
+)?;
 // trend / seasonal are finite everywhere; residual is NaN at the rows
 // that were originally null (so callers can still see which rows were
 // imputed).

@@ -39,13 +39,14 @@ use gannet::stats::{welch, Detrend, WelchOpts, Window};
 
 let psd = welch(&y, WelchOpts::new(128));
 
-let psd = welch(&y, WelchOpts {
-    fs: 12.0,
-    nperseg: 120,
-    noverlap: Some(60),
-    window: Window::Hamming,
-    detrend: Detrend::Linear,
-});
+let psd = welch(
+    &y,
+    WelchOpts::new(120)
+        .with_fs(12.0)
+        .with_noverlap(Some(60))
+        .with_window(Window::Hamming)
+        .with_detrend(Detrend::Linear),
+);
 ```
 
 `welch` cuts the series into overlapping segments, tapers each one,

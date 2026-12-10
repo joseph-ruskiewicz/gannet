@@ -21,6 +21,7 @@
 //! Lagrange-multiplier statistic.
 
 use super::dist::chi2_sf;
+use crate::validation::{all_finite, all_finite_columns, has_non_finite};
 
 /// Result of a heteroskedasticity test.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -99,7 +100,7 @@ impl HeteroskedasticityTest {
 pub fn arch_lm(resid: &[f64], lags: Option<usize>) -> HeteroskedasticityTest {
     let n = resid.len();
     let lags = lags.unwrap_or_else(|| 10.min(n / 5));
-    if lags == 0 || n <= 2 * lags + 1 || resid.iter().any(|v| !v.is_finite()) {
+    if lags == 0 || n <= 2 * lags + 1 || has_non_finite(resid) {
         return HeteroskedasticityTest::undefined(lags);
     }
     let sq: Vec<f64> = resid.iter().map(|e| e * e).collect();
@@ -174,7 +175,7 @@ pub fn breusch_pagan(
 ) -> HeteroskedasticityTest {
     check_lengths(resid, exog);
     let n = resid.len();
-    if !all_finite(resid, exog) {
+    if !all_finite_inputs(resid, exog) {
         return HeteroskedasticityTest::undefined(exog.len());
     }
     let mut sq: Vec<f64> = resid.iter().map(|e| e * e).collect();
@@ -238,7 +239,7 @@ pub fn white(resid: &[f64], exog: &[&[f64]]) -> HeteroskedasticityTest {
     let n = resid.len();
     let k = exog.len();
     let terms = k * (k + 3) / 2;
-    if !all_finite(resid, exog) {
+    if !all_finite_inputs(resid, exog) {
         return HeteroskedasticityTest::undefined(terms);
     }
     let sq: Vec<f64> = resid.iter().map(|e| e * e).collect();
@@ -265,8 +266,8 @@ fn check_lengths(resid: &[f64], exog: &[&[f64]]) {
     }
 }
 
-fn all_finite(resid: &[f64], exog: &[&[f64]]) -> bool {
-    resid.iter().all(|v| v.is_finite()) && exog.iter().all(|c| c.iter().all(|v| v.is_finite()))
+fn all_finite_inputs(resid: &[f64], exog: &[&[f64]]) -> bool {
+    all_finite(resid) && all_finite_columns(exog.iter().copied())
 }
 
 /// What the tests need from a regression of `y` on a constant and some
@@ -334,7 +335,11 @@ fn fit(cols: &[Vec<f64>], y: &[f64]) -> Option<Fit> {
     if rank == 0 || n <= rank + 1 {
         return None;
     }
-    let ess = basis.iter().map(|q| dot(q, &yc).powi(2)).sum::<f64>().min(tss);
+    let ess = basis
+        .iter()
+        .map(|q| dot(q, &yc).powi(2))
+        .sum::<f64>()
+        .min(tss);
     Some(Fit { ess, tss, rank })
 }
 
@@ -391,7 +396,11 @@ mod tests {
 
     fn check(r: HeteroskedasticityTest, reference: (f64, f64), df: usize) {
         let (stat, p) = reference;
-        assert!((r.statistic - stat).abs() < 1e-9 * stat.abs().max(1.0), "stat {} vs {stat}", r.statistic);
+        assert!(
+            (r.statistic - stat).abs() < 1e-9 * stat.abs().max(1.0),
+            "stat {} vs {stat}",
+            r.statistic
+        );
         assert!((r.p_value - p).abs() < 1e-10, "p {} vs {p}", r.p_value);
         assert_eq!(r.df, df);
         assert_eq!(r.reject_homoskedasticity, p < 0.05);
@@ -415,9 +424,21 @@ mod tests {
         check(breusch_pagan(&flat(), &[&time], Koenker), BP_REF[0], 1);
         check(breusch_pagan(&fanning(), &[&time], Koenker), BP_REF[1], 1);
         check(breusch_pagan(&fanning(), &[&time], Original), BP_REF[2], 1);
-        check(breusch_pagan(&fanning(), &[&time, &x2, &dummy], Koenker), BP_REF[3], 3);
-        check(breusch_pagan(&fanning(), &[&time, &x2, &dummy], Original), BP_REF[4], 3);
-        check(breusch_pagan(&clustered(), &[&x2, &dummy], Koenker), BP_REF[5], 2);
+        check(
+            breusch_pagan(&fanning(), &[&time, &x2, &dummy], Koenker),
+            BP_REF[3],
+            3,
+        );
+        check(
+            breusch_pagan(&fanning(), &[&time, &x2, &dummy], Original),
+            BP_REF[4],
+            3,
+        );
+        check(
+            breusch_pagan(&clustered(), &[&x2, &dummy], Koenker),
+            BP_REF[5],
+            2,
+        );
     }
 
     #[test]
@@ -436,8 +457,12 @@ mod tests {
         let (time, _, _) = regressors();
         assert!(!arch_lm(&flat(), None).reject_homoskedasticity);
         assert!(arch_lm(&clustered(), None).reject_homoskedasticity);
-        assert!(!breusch_pagan(&flat(), &[&time], BreuschPaganForm::Koenker).reject_homoskedasticity);
-        assert!(breusch_pagan(&fanning(), &[&time], BreuschPaganForm::Koenker).reject_homoskedasticity);
+        assert!(
+            !breusch_pagan(&flat(), &[&time], BreuschPaganForm::Koenker).reject_homoskedasticity
+        );
+        assert!(
+            breusch_pagan(&fanning(), &[&time], BreuschPaganForm::Koenker).reject_homoskedasticity
+        );
         assert!(!white(&flat(), &[&time]).reject_homoskedasticity);
         assert!(white(&fanning(), &[&time]).reject_homoskedasticity);
     }
@@ -471,7 +496,12 @@ mod tests {
             (white(&e, &[&time, &x2]), white(&scaled, &[&time, &x2])),
         ];
         for (a, b) in pairs {
-            assert!((a.statistic - b.statistic).abs() < 1e-8, "{} {}", a.statistic, b.statistic);
+            assert!(
+                (a.statistic - b.statistic).abs() < 1e-8,
+                "{} {}",
+                a.statistic,
+                b.statistic
+            );
         }
     }
 
@@ -484,7 +514,9 @@ mod tests {
         let mut holed = flat();
         holed[9] = f64::NAN;
         let ones = vec![1.0; N];
-        let signs: Vec<f64> = (0..N).map(|t| if t % 2 == 0 { 1.0 } else { -1.0 }).collect();
+        let signs: Vec<f64> = (0..N)
+            .map(|t| if t % 2 == 0 { 1.0 } else { -1.0 })
+            .collect();
 
         assert!(nan(arch_lm(&[], None)));
         assert!(nan(arch_lm(&flat(), Some(0))));

@@ -63,18 +63,19 @@ fn main() {
 # fn monthly_series() -> Vec<f64> { vec![0.0; 144] }
 ```
 
-Common options use struct-update syntax. For example, robust STL on
+Common options are set with `with_*` builder methods. For example, robust STL on
 data with outliers, with a stationary seasonal pattern and NaN handling:
 
 ```rust
 use gannet::{stl, StlOpts, SeasonalWindow, Missing};
 
-let d = stl(&y, StlOpts {
-    seasonal_window: SeasonalWindow::Periodic,
-    outer_iters:     15,                  // R's `robust = TRUE` default
-    missing:         Missing::Interpolate, // linear-fill NaNs
-    ..StlOpts::new(12)
-})?;
+let d = stl(
+    &y,
+    StlOpts::new(12)
+        .with_seasonal_window(SeasonalWindow::Periodic)
+        .with_outer_iters(15) // R's `robust = TRUE` default
+        .with_missing(Missing::Interpolate), // linear-fill NaNs
+)?;
 ```
 
 For multiplicative series (e.g. AirPassengers, where seasonal amplitude
@@ -83,10 +84,7 @@ grows with the level):
 ```rust
 use gannet::{stl, StlOpts, DecomposeMode};
 
-let d = stl(&y, StlOpts {
-    mode: DecomposeMode::Multiplicative,
-    ..StlOpts::new(12)
-})?;
+let d = stl(&y, StlOpts::new(12).with_mode(DecomposeMode::Multiplicative))?;
 // d.trend in original units; d.seasonal and d.residual are
 // dimensionless ratios centred around 1.
 // y[i] == d.trend[i] * d.seasonal[i] * d.residual[i]
@@ -248,17 +246,17 @@ input schema.
 Validation runs up front: input columns must be `Float64`. By default
 any Polars null returns `PolarsCompatError::HasNulls`. To linearly fill
 nulls instead, pass `Missing::Interpolate` — for `stl` /
-`seasonal_decompose` it lives on `opts.missing`, for `loess` /
+`seasonal_decompose` it is set with `.with_missing(...)` on the options, for `loess` /
 `loess_batch` it's a function parameter:
 
 ```rust
 use gannet::{StlOpts, Missing};
 
 // STL: per-opts
-let d = polars_compat::stl(&y_with_nulls, StlOpts {
-    missing: Missing::Interpolate,
-    ..StlOpts::new(12)
-})?;
+let d = polars_compat::stl(
+    &y_with_nulls,
+    StlOpts::new(12).with_missing(Missing::Interpolate),
+)?;
 // trend / seasonal are finite everywhere; residual is NaN at the rows
 // that were originally null (so callers can still see which rows the
 // decomposition imputed).
@@ -270,10 +268,10 @@ let smoothed = polars_compat::loess(&y_with_nulls, 0.3, 1, Missing::Interpolate)
 
 // Batched variants too:
 let smoothed_df = polars_compat::loess_batch(&prices_with_gaps, 0.3, 1, Missing::Interpolate)?;
-let decomp     = polars_compat::stl_batch(&prices_with_gaps, StlOpts {
-    missing: Missing::Interpolate,
-    ..StlOpts::new(252)
-})?;
+let decomp = polars_compat::stl_batch(
+    &prices_with_gaps,
+    StlOpts::new(252).with_missing(Missing::Interpolate),
+)?;
 ```
 
 When both `polars` and `arrow` features are on, `loess_batch` routes

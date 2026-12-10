@@ -34,12 +34,7 @@ const ALPHA_MIN_RESOLUTION: f64 = 1e-15;
 /// Minimise `f` from `x0` by L-BFGS with strong-Wolfe line search.
 /// Returns `(x_star, f_star, converged)`; `converged` is true iff
 /// `‖∇f‖₂ < grad_tol` within `max_iter` outer steps.
-pub fn minimize<F>(
-    x0: &[f64],
-    f: &F,
-    max_iter: usize,
-    grad_tol: f64,
-) -> (Vec<f64>, f64, bool)
+pub fn minimize<F>(x0: &[f64], f: &F, max_iter: usize, grad_tol: f64) -> (Vec<f64>, f64, bool)
 where
     F: Fn(&[f64]) -> f64,
 {
@@ -82,7 +77,11 @@ where
         // initial α = 1.
         let alpha_init = if s_hist.is_empty() {
             let dir_norm: f64 = direction.iter().map(|d| d * d).sum::<f64>().sqrt();
-            if dir_norm > 1.0 { 1.0 / dir_norm } else { 1.0 }
+            if dir_norm > 1.0 {
+                1.0 / dir_norm
+            } else {
+                1.0
+            }
         } else {
             1.0
         };
@@ -163,7 +162,11 @@ where
         }
         let alpha_init = if s_hist.is_empty() {
             let dir_norm: f64 = direction.iter().map(|d| d * d).sum::<f64>().sqrt();
-            if dir_norm > 1.0 { 1.0 / dir_norm } else { 1.0 }
+            if dir_norm > 1.0 {
+                1.0 / dir_norm
+            } else {
+                1.0
+            }
         } else {
             1.0
         };
@@ -226,9 +229,7 @@ where
             x_try[j] = x[j] + alpha * direction[j];
         }
         let fx_try = f(&x_try);
-        if !fx_try.is_finite()
-            || fx_try > fx + C1 * alpha * g_dot_d
-            || (i > 0 && fx_try >= fx_prev)
+        if !fx_try.is_finite() || fx_try > fx + C1 * alpha * g_dot_d || (i > 0 && fx_try >= fx_prev)
         {
             return zoom_with_grad(
                 f, fg, x, fx, direction, g_dot_d, alpha_prev, alpha, fx_prev, fx_try,
@@ -349,7 +350,11 @@ fn two_loop(grad: &[f64], s_hist: &[Vec<f64>], y_hist: &[Vec<f64>], rho_hist: &[
             .map(|(a, b)| a * b)
             .sum();
         let yy: f64 = y_hist[last].iter().map(|v| v * v).sum();
-        if yy > 1e-10 { sy / yy } else { 1.0 }
+        if yy > 1e-10 {
+            sy / yy
+        } else {
+            1.0
+        }
     } else {
         1.0
     };
@@ -396,9 +401,7 @@ fn strong_wolfe<F: Fn(&[f64]) -> f64>(
         let fx_try = f(&x_try);
 
         // Armijo failure or non-monotone: zoom in [α_prev, α].
-        if !fx_try.is_finite()
-            || fx_try > fx + C1 * alpha * g_dot_d
-            || (i > 0 && fx_try >= fx_prev)
+        if !fx_try.is_finite() || fx_try > fx + C1 * alpha * g_dot_d || (i > 0 && fx_try >= fx_prev)
         {
             return zoom(
                 f, x, fx, direction, g_dot_d, alpha_prev, alpha, fx_prev, fx_try,

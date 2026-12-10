@@ -18,13 +18,13 @@
 //! (R's `s.window = "periodic"`).
 
 use crate::error::StlError;
-use crate::smoothing::loess::{
-    local_poly_fit_at_xf64_weighted, loess_compute_with_jump,
-    loess_compute_with_jump_weighted,
-};
 use crate::models::seasonal::{
     interpolate_missing, DecomposeMode, Decomposition, Missing, SeasonalWindow, StlOpts,
 };
+use crate::smoothing::loess::{
+    local_poly_fit_at_xf64_weighted, loess_compute_with_jump, loess_compute_with_jump_weighted,
+};
+use crate::validation::{check_finite, check_positive, has_non_finite, InputIssue};
 
 /// Cleveland 1990 STL.
 ///
@@ -42,21 +42,19 @@ use crate::models::seasonal::{
 /// ratios centred around 1 — see [`DecomposeMode::Multiplicative`].
 ///
 /// All tunable parameters live on [`StlOpts`] — use `StlOpts::new(period)`
-/// for Cleveland 1990 defaults and override fields with struct-update
-/// syntax:
+/// for Cleveland 1990 defaults and adjust settings with builder
+/// methods:
 ///
 /// ```ignore
 /// use gannet::{stl, StlOpts, SeasonalWindow, DecomposeMode, Missing};
 ///
 /// // Robust STL with a stationary seasonal pattern, multiplicative
 /// // model, and NaN handling:
-/// let d = stl(&y, StlOpts {
-///     seasonal_window: SeasonalWindow::Periodic,
-///     outer_iters:     15,
-///     mode:            DecomposeMode::Multiplicative,
-///     missing:         Missing::Interpolate,
-///     ..StlOpts::new(12)
-/// })?;
+/// let d = stl(&y, StlOpts::new(12)
+///     .with_seasonal_window(SeasonalWindow::Periodic)
+///     .with_outer_iters(15)
+///     .with_mode(DecomposeMode::Multiplicative)
+///     .with_missing(Missing::Interpolate))?;
 /// ```
 pub fn stl(y: &[f64], opts: StlOpts) -> Result<Decomposition, StlError> {
     if opts.period < 2 {
@@ -114,7 +112,7 @@ pub fn stl(y: &[f64], opts: StlOpts) -> Result<Decomposition, StlError> {
         return Err(StlError::InvalidJump { which: "low_pass" });
     }
     let seasonal_jump = opts.seasonal_jump as usize;
-    let trend_jump    = opts.trend_jump    as usize;
+    let trend_jump = opts.trend_jump as usize;
     let low_pass_jump = opts.low_pass_jump as usize;
 
     if y.is_empty() {
@@ -129,13 +127,11 @@ pub fn stl(y: &[f64], opts: StlOpts) -> Result<Decomposition, StlError> {
     let mut missing_mask: Option<Vec<bool>> = None;
     let raw: Vec<f64> = match opts.missing {
         Missing::Error => {
-            if y.iter().any(|v| !v.is_finite()) {
-                return Err(StlError::NonFinite);
-            }
+            check_finite(y).map_err(|_| StlError::NonFinite)?;
             y.to_vec()
         }
         Missing::Interpolate => {
-            let any_missing = y.iter().any(|v| !v.is_finite());
+            let any_missing = has_non_finite(y);
             if any_missing {
                 let mask: Vec<bool> = y.iter().map(|v| !v.is_finite()).collect();
                 let filled = interpolate_missing(y).ok_or(StlError::NonFinite)?;
@@ -149,18 +145,15 @@ pub fn stl(y: &[f64], opts: StlOpts) -> Result<Decomposition, StlError> {
     let n = raw.len();
 
     if n < 2 * period {
-        return Err(StlError::SeriesTooShort {
-            n,
-            min: 2 * period,
-        });
+        return Err(StlError::SeriesTooShort { n, min: 2 * period });
     }
 
     let multiplicative = matches!(opts.mode, DecomposeMode::Multiplicative);
     if multiplicative {
-        let min = raw.iter().copied().fold(f64::INFINITY, f64::min);
-        if min <= 0.0 {
-            return Err(StlError::NonPositiveForMultiplicative { min });
-        }
+        check_positive(&raw).map_err(|issue| match issue {
+            InputIssue::NonFinite => StlError::NonFinite,
+            InputIssue::NonPositive { min } => StlError::NonPositiveForMultiplicative { min },
+        })?;
     }
 
     let work: Vec<f64> = if multiplicative {
@@ -182,8 +175,15 @@ pub fn stl(y: &[f64], opts: StlOpts) -> Result<Decomposition, StlError> {
     loop {
         let w_ref: Option<&[f64]> = if pass == 0 { None } else { Some(&weights) };
         let (t, s) = stl_inner_loop(
-            &work, period, seasonal_kind, n_l, n_t, n_i,
-            seasonal_jump, trend_jump, low_pass_jump,
+            &work,
+            period,
+            seasonal_kind,
+            n_l,
+            n_t,
+            n_i,
+            seasonal_jump,
+            trend_jump,
+            low_pass_jump,
             w_ref,
         );
         trend = t;
@@ -278,9 +278,8 @@ fn cycle_subseries_smooth(
             continue;
         }
 
-        let sub_weights_storage: Option<Vec<f64>> = weights.map(|w| {
-            (phase..n).step_by(period).map(|i| w[i]).collect()
-        });
+        let sub_weights_storage: Option<Vec<f64>> =
+            weights.map(|w| (phase..n).step_by(period).map(|i| w[i]).collect());
         let sub_w_ref: Option<&[f64]> = sub_weights_storage.as_deref();
 
         match seasonal_kind {
@@ -327,8 +326,7 @@ fn cycle_subseries_smooth(
                     if *fit_at.last().unwrap() != sub_n - 1 {
                         fit_at.push(sub_n - 1);
                     }
-                    let fit_vals: Vec<f64> =
-                        fit_at.iter().map(|&j| fit_one(j as f64)).collect();
+                    let fit_vals: Vec<f64> = fit_at.iter().map(|&j| fit_one(j as f64)).collect();
                     for w in 0..(fit_at.len() - 1) {
                         let j0 = fit_at[w];
                         let j1 = fit_at[w + 1];
@@ -356,13 +354,7 @@ fn cycle_subseries_smooth(
 }
 
 /// Low-pass filter — Step 3 of STL.
-fn low_pass_filter(
-    c: &[f64],
-    period: usize,
-    span: usize,
-    degree: usize,
-    jump: usize,
-) -> Vec<f64> {
+fn low_pass_filter(c: &[f64], period: usize, span: usize, degree: usize, jump: usize) -> Vec<f64> {
     let ma1 = valid_ma(c, period);
     let ma2 = valid_ma(&ma1, period);
     let ma3 = valid_ma(&ma2, 3);
@@ -382,7 +374,7 @@ fn stl_inner_loop(
     n_t: usize,
     n_i: usize,
     seasonal_jump: usize,
-    trend_jump:    usize,
+    trend_jump: usize,
     low_pass_jump: usize,
     weights: Option<&[f64]>,
 ) -> (Vec<f64>, Vec<f64>) {
@@ -392,7 +384,8 @@ fn stl_inner_loop(
 
     for _ in 0..n_i {
         let detrended: Vec<f64> = (0..n).map(|i| y[i] - trend[i]).collect();
-        let c = cycle_subseries_smooth(&detrended, period, seasonal_kind, 1, seasonal_jump, weights);
+        let c =
+            cycle_subseries_smooth(&detrended, period, seasonal_kind, 1, seasonal_jump, weights);
         let l = low_pass_filter(&c, period, n_l, 1, low_pass_jump);
         seasonal = (0..n).map(|i| c[period + i] - l[i]).collect();
         let deseasonalized: Vec<f64> = (0..n).map(|i| y[i] - seasonal[i]).collect();
