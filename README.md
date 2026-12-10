@@ -33,7 +33,10 @@ Everything ships in one crate, and Cargo features choose the parts:
 `gannet::smoothing` (LOESS), `gannet::transforms`, the rest of
 `gannet::stats` (moments, quantiles, rolling windows, `acf`, `pacf`,
 `ccf`), `gannet::evaluation` (MAE, RMSE, MAPE, sMAPE, MASE, RMSSE,
-pinball loss, time-series CV splits), and `gannet::diagnostics` (Ljung-Box, KPSS, `ndiffs`)
+pinball loss, time-series CV splits), and `gannet::diagnostics` (Ljung-Box; Jarque-Bera, Shapiro-Wilk, and
+Kolmogorov-Smirnov; ARCH-LM, Breusch-Pagan, and White; KPSS, ADF,
+Phillips-Perron, and Zivot-Andrews; QS, Friedman, Kruskal-Wallis, and
+Canova-Hansen; `ndiffs`)
 are always available. To build only what you use:
 
 ```toml

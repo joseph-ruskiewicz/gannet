@@ -45,12 +45,84 @@ Tests the null hypothesis of (level- or trend-) stationarity. Small
 use gannet::diagnostics::{kpss, KpssRegression};
 
 let result = kpss(&y, KpssRegression::Constant);   // level-stationary
-let trend  = kpss(&y, KpssRegression::Trend);      // trend-stationary
+let trend  = kpss(&y, KpssRegression::ConstantTrend);   // trend-stationary
 ```
 
-The default lag truncation matches `tseries::kpss.test` and
-`statsmodels.tsa.stattools.kpss` (`floor(4·(n/100)^0.25)`). The result
-includes `statistic`, `p_value`, and the lag used.
+The lag truncation is `floor(12·(n/100)^0.25)`. The result includes
+`statistic`, `p_value`, and the lag used.
+
+## Unit-root tests: ADF, Phillips-Perron, Zivot-Andrews
+
+These three turn the KPSS question around. Their null hypothesis is
+that the series has a unit root, so it is *not* stationary. A
+statistic below the critical value, or a small `p_value`, rejects that
+and says the series is stationary.
+
+```rust,no_run
+use gannet::diagnostics::{
+    adf, phillips_perron, zivot_andrews, AdfOpts, PhillipsPerronOpts, ZivotAndrewsOpts,
+};
+
+let r = adf(&y, AdfOpts::default());
+println!("ADF {:.3}, p = {:.4}, lags = {}", r.statistic, r.p_value, r.lags_used);
+if r.reject_unit_root {
+    println!("stationary at the 5% level");
+}
+
+let pp = phillips_perron(&y, PhillipsPerronOpts::default());
+let za = zivot_andrews(&y, ZivotAndrewsOpts::default());
+println!("most likely break after index {}", za.break_index);
+```
+
+| Test | Deals with serial correlation by | Use it when |
+| --- | --- | --- |
+| `adf` | adding lagged differences to the regression | you want the standard test |
+| `phillips_perron` | correcting the statistic with a long-run variance | the errors may have changing variance |
+| `zivot_andrews` | lagged differences, plus one break at an unknown date | a level shift or change of slope may be fooling ADF |
+
+All three results carry `statistic`, `p_value`, `lags_used`, the 1%,
+5%, and 10% critical values, and `reject_unit_root` (the 5% decision).
+
+**Deterministic terms.** `AdfOpts` and `PhillipsPerronOpts` take a
+`regression`: `UnitRootRegression::None`, `Constant` (the default), or
+`ConstantTrend`. Use `ConstantTrend` for a series that trends, so the
+alternative is "stationary around a trend line". `ZivotAndrewsOpts`
+takes a `BreakRegression` saying what may break: `Constant` (the
+level), `Trend` (the slope), or `ConstantTrend` (both).
+
+**Lags.** `adf` and `zivot_andrews` choose the number of lagged
+differences by AIC up to Schwert's maximum,
+`ceil(12·(n/100)^0.25)`. Set `lag_selection` to `LagSelection::Bic`,
+or to `LagSelection::Fixed` with `max_lag: Some(k)` to pin it.
+
+```rust,no_run
+use gannet::diagnostics::{adf, AdfOpts, LagSelection, UnitRootRegression};
+
+let r = adf(&y, AdfOpts {
+    regression: UnitRootRegression::ConstantTrend,
+    max_lag: Some(4),
+    lag_selection: LagSelection::Fixed,
+});
+```
+
+**Reading two tests together.** KPSS and ADF have opposite nulls, so
+running both sorts a series into four cases:
+
+| KPSS | ADF | Reading |
+| --- | --- | --- |
+| doesn't reject | rejects | stationary |
+| rejects | doesn't reject | unit root: difference it |
+| rejects | rejects | stationary around a trend or a break: detrend, or try `zivot_andrews` |
+| doesn't reject | doesn't reject | not enough data to tell |
+
+**Parity.** `adf` and `zivot_andrews` match statsmodels' `adfuller`
+and `zivot_andrews`. `phillips_perron` returns the `Z_τ` statistic and
+matches `arch.unitroot.PhillipsPerron`. Its p-value comes from the
+same MacKinnon table as ADF's, which differs from `arch`'s own fit by
+up to about 0.005.
+
+When a test can't run (too short, constant, or non-finite input), the
+numbers come back as `NaN` and `reject_unit_root` is false.
 
 ## ndiffs / nsdiffs
 

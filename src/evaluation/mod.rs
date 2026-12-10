@@ -13,10 +13,14 @@
 //!
 //! For cross-validation that respects time order,
 //! [`ExpandingWindowSplit`] and [`SlidingWindowSplit`] cut a series into
-//! train / test folds.
+//! train / test folds. [`expanding_window_split`] and
+//! [`sliding_window_split`] do the same in one call with the default
+//! settings.
 
 mod metrics;
 mod splitters;
 
 pub use metrics::{mae, mape, mase, mse, pinball_loss, rmse, rmsse, smape};
-pub use splitters::{ExpandingWindowSplit, SlidingWindowSplit, Split};
+pub use splitters::{
+    expanding_window_split, sliding_window_split, ExpandingWindowSplit, SlidingWindowSplit, Split,
+};

@@ -1,19 +1,51 @@
-//! Diagnostics: statistical tests and checks on a series or on a model's
-//! residuals.
+//! Diagnostics: statistical tests on a series or on a model's residuals.
 //!
-//! - [`ljung_box`] tests residuals for leftover autocorrelation.
-//! - [`kpss`] tests a series for level or trend stationarity.
-//! - [`ndiffs`] counts the differences needed to make a series
-//!   stationary, by repeating the KPSS test.
-//! - [`nsdiffs`] and [`seasonal_strength`] do the same job for seasonal
-//!   differencing. They decompose the series, so they need the `models`
-//!   Cargo feature.
+//! **Residual autocorrelation.** [`ljung_box`] tests residuals for
+//! leftover serial correlation.
+//!
+//! **Residual normality.** [`jarque_bera`], [`shapiro_wilk`], and
+//! [`lilliefors`] test whether residuals look normal.
+//! [`kolmogorov_smirnov`] does it against a normal distribution with
+//! known parameters.
+//!
+//! **Residual variance.** [`arch_lm`] tests for volatility that
+//! clusters in time. [`breusch_pagan`] and [`white`] test for variance
+//! that depends on explanatory variables.
+//!
+//! **Stationarity.** [`kpss`] tests the null of stationarity. [`adf`],
+//! [`phillips_perron`], and [`zivot_andrews`] test the null of a unit
+//! root, the last allowing one structural break. [`ndiffs`] counts the
+//! differences needed to make a series stationary.
+//!
+//! **Seasonality.** [`qs_test`], [`friedman_test`], and
+//! [`kruskal_wallis_test`] test whether a series is seasonal.
+//! [`canova_hansen`] tests whether its seasonal pattern is stable.
+//!
+//! `nsdiffs` and `seasonal_strength` decompose the series, so they need
+//! the `models` Cargo feature.
 
 mod autocorrelation;
+mod heteroskedasticity;
+mod normality;
+mod seasonality;
 mod stationarity;
 
 pub use autocorrelation::{ljung_box, LjungBox};
-pub use stationarity::{kpss, ndiffs, KpssRegression, KpssResult};
+pub use heteroskedasticity::{
+    arch_lm, breusch_pagan, white, BreuschPaganForm, HeteroskedasticityTest,
+};
+pub use normality::{
+    jarque_bera, kolmogorov_smirnov, lilliefors, shapiro_wilk, NormalityTest,
+};
+pub use seasonality::{
+    canova_hansen, friedman_test, kruskal_wallis_test, qs_test, CanovaHansenResult,
+    SeasonalityTest,
+};
+pub use stationarity::{
+    adf, kpss, ndiffs, phillips_perron, zivot_andrews, AdfOpts, BreakRegression, KpssRegression,
+    KpssResult, LagSelection, PhillipsPerronOpts, UnitRootRegression, UnitRootResult,
+    ZivotAndrewsOpts, ZivotAndrewsResult,
+};
 #[cfg(feature = "models")]
 #[cfg_attr(docsrs, doc(cfg(feature = "models")))]
 pub use stationarity::{nsdiffs, seasonal_strength};
