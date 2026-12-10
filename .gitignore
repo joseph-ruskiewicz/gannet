@@ -5,5 +5,9 @@ Cargo.lock
 .venv/
 .vscode/
 __pycache__/
+.pytest_cache/
+*.so
+*.pyd
+gannet-py/dist/
 .reference/
 book/book/

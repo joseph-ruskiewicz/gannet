@@ -8,7 +8,7 @@ readme = "README.md"
 description = "Fast time-series analysis and feature extraction in pure Rust: LOESS, STL, seasonal_decompose, ARIMA, Holt-Winters, catch22"
 keywords = ["time-series", "statistics", "arima", "forecasting", "catch22"]
 categories = ["science", "mathematics"]
-exclude = ["/book", "/benchmarks", "/.github", "/.vscode"]
+exclude = ["/book", "/benchmarks", "/.github", "/.vscode", "/gannet-py"]
 
 [dependencies]
 thiserror = "2"

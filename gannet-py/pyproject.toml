@@ -1,0 +1,30 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "gannet-ts"
+description = "Fast time-series analysis in Rust: forecasting, decomposition, and diagnostics for NumPy and Polars"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT OR Apache-2.0" }
+keywords = ["time-series", "forecasting", "arima", "statistics", "polars"]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = ["numpy>=1.24"]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+polars = ["polars>=2.2"]
+
+[project.urls]
+Repository = "https://github.com/joseph-ruskiewicz/gannet"
+Documentation = "https://joseph-ruskiewicz.github.io/gannet/"
+
+[tool.maturin]
+module-name = "gannet_ts._internal"
+python-source = "python"
+features = ["pyo3/extension-module"]
