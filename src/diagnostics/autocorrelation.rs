@@ -78,7 +78,7 @@ pub(crate) fn chi2_survival(x: f64, df: f64) -> f64 {
 
 /// Forward standard-normal CDF `Φ(z)` via the Abramowitz-Stegun 7.1.26
 /// rational approximation of `erf` (max absolute error ≈ 1.5e-7).
-fn phi_cdf(z: f64) -> f64 {
+pub(crate) fn phi_cdf(z: f64) -> f64 {
     0.5 * (1.0 + erf(z / std::f64::consts::SQRT_2))
 }
 

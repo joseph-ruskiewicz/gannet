@@ -55,6 +55,26 @@ use gannet::evaluation::SlidingWindowSplit;
 let cv = SlidingWindowSplit::new(48, 12);
 ```
 
+## One-call shorthand
+
+If the defaults suit you (step equal to the horizon, no gap), skip the
+struct:
+
+```rust,no_run
+use gannet::evaluation::{expanding_window_split, sliding_window_split};
+
+for fold in expanding_window_split(y.len(), 48, 12) {
+    let (train, test) = fold.slices(&y);
+}
+
+let folds = sliding_window_split(y.len(), 48, 12);
+```
+
+The arguments are the series length, the training size, and the
+horizon. These return the same folds as
+`ExpandingWindowSplit::new(48, 12).split(y.len())` and its sliding
+twin.
+
 ## Step and gap
 
 Both splitters take the same two extra settings:

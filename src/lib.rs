@@ -31,7 +31,11 @@
 //! - [`evaluation`] — forecast accuracy: MAE, RMSE, MAPE, sMAPE, MASE,
 //!   RMSSE, and pinball loss; expanding- and sliding-window
 //!   cross-validation splits.
-//! - [`diagnostics`] — Ljung-Box test on model residuals, KPSS test,
+//! - [`diagnostics`] — residual checks (Ljung-Box, Jarque-Bera,
+//!   Shapiro-Wilk, Kolmogorov-Smirnov, ARCH-LM, Breusch-Pagan, White);
+//!   KPSS, ADF,
+//!   Phillips-Perron, and Zivot-Andrews stationarity tests; QS,
+//!   Friedman, Kruskal-Wallis, and Canova-Hansen seasonality tests;
 //!   `ndiffs`/`nsdiffs`, `seasonal_strength`.
 //!
 //! # Cargo features

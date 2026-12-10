@@ -27,7 +27,9 @@ tells you when to reach for each one and how the pieces fit together.
 | Statistics | [`periodogram`, `welch`](./spectral.md) | You want to find the cycles in a series. |
 | Evaluation | [`mae`, `mase`, `pinball_loss`](./evaluation.md) | You want to score forecasts against what happened. |
 | Evaluation | [`ExpandingWindowSplit`, `SlidingWindowSplit`](./cross_validation.md) | You want to cross-validate a forecaster without leaking the future. |
-| Diagnostics | [`ljung_box`, `kpss`](./diagnostics.md) | You want to check residuals or stationarity. |
+| Diagnostics | [`ljung_box`, `kpss`, `adf`](./diagnostics.md) | You want to check residuals or stationarity. |
+| Diagnostics | [`shapiro_wilk`, `arch_lm`, `breusch_pagan`](./residual_tests.md) | You want to check that residuals are normal with constant variance. |
+| Diagnostics | [`qs_test`, `friedman_test`, `canova_hansen`](./seasonality_tests.md) | You want to know whether a series is seasonal, and whether the pattern is stable. |
 
 ## Design principles
 

@@ -39,7 +39,9 @@
 
 # Diagnostics
 
-- [Ljung-Box, KPSS, ndiffs / nsdiffs](./diagnostics.md)
+- [Ljung-Box, stationarity tests, ndiffs / nsdiffs](./diagnostics.md)
+- [Seasonality tests](./seasonality_tests.md)
+- [Residual tests: normality and variance](./residual_tests.md)
 
 # Adapters
 

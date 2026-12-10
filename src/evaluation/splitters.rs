@@ -12,6 +12,8 @@
 //!   slides it forward, dropping the oldest points.
 //!
 //! Both hand back [`Split`]s: a pair of index ranges into the series.
+//! [`expanding_window_split`] and [`sliding_window_split`] are one-call
+//! shorthands for the default step and no gap.
 
 use std::ops::Range;
 
@@ -256,6 +258,55 @@ impl SlidingWindowSplit {
     }
 }
 
+/// Expanding-window folds for a series of `n` observations, in one call.
+///
+/// The first fold trains on `initial_train` points, every fold tests on
+/// the next `horizon`, and the split point moves `horizon` points
+/// between folds. Shorthand for
+/// `ExpandingWindowSplit::new(initial_train, horizon).split(n)`. Use
+/// [`ExpandingWindowSplit`] to set a different step or a gap.
+///
+/// # Panics
+///
+/// Panics if `initial_train` or `horizon` is zero.
+///
+/// ```
+/// use gannet::evaluation::expanding_window_split;
+///
+/// let y: Vec<f64> = (0..10).map(|t| t as f64).collect();
+/// let folds = expanding_window_split(y.len(), 4, 2);
+/// assert_eq!(folds.len(), 3);
+/// assert_eq!(folds[2].train, 0..8);
+/// assert_eq!(folds[2].test, 8..10);
+/// ```
+pub fn expanding_window_split(n: usize, initial_train: usize, horizon: usize) -> Vec<Split> {
+    ExpandingWindowSplit::new(initial_train, horizon).split(n)
+}
+
+/// Sliding-window folds for a series of `n` observations, in one call.
+///
+/// Every fold trains on `train_size` points and tests on the next
+/// `horizon`, and the window moves `horizon` points between folds.
+/// Shorthand for `SlidingWindowSplit::new(train_size, horizon).split(n)`.
+/// Use [`SlidingWindowSplit`] to set a different step or a gap.
+///
+/// # Panics
+///
+/// Panics if `train_size` or `horizon` is zero.
+///
+/// ```
+/// use gannet::evaluation::sliding_window_split;
+///
+/// let y: Vec<f64> = (0..10).map(|t| t as f64).collect();
+/// let folds = sliding_window_split(y.len(), 4, 2);
+/// assert_eq!(folds.len(), 3);
+/// assert_eq!(folds[2].train, 4..8);
+/// assert_eq!(folds[2].test, 8..10);
+/// ```
+pub fn sliding_window_split(n: usize, train_size: usize, horizon: usize) -> Vec<Split> {
+    SlidingWindowSplit::new(train_size, horizon).split(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,6 +334,30 @@ mod tests {
             pairs(&folds),
             vec![(0..4, 4..6), (2..6, 6..8), (4..8, 8..10)]
         );
+    }
+
+    #[test]
+    fn free_functions_match_the_structs() {
+        for n in [0, 5, 6, 10, 11, 57] {
+            assert_eq!(
+                expanding_window_split(n, 4, 2),
+                ExpandingWindowSplit::new(4, 2).split(n)
+            );
+            assert_eq!(
+                sliding_window_split(n, 4, 2),
+                SlidingWindowSplit::new(4, 2).split(n)
+            );
+        }
+        assert_eq!(
+            pairs(&sliding_window_split(10, 4, 2)),
+            vec![(0..4, 4..6), (2..6, 6..8), (4..8, 8..10)]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "horizon must be at least 1")]
+    fn free_function_rejects_zero_horizon() {
+        expanding_window_split(10, 4, 0);
     }
 
     #[test]
