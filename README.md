@@ -24,7 +24,7 @@ Everything ships in one crate, and Cargo features choose the parts:
 
 | Feature | Default | Module | What it adds |
 | --- | --- | --- | --- |
-| `models` | yes | `gannet::models` | STL, seasonal decomposition, ARIMA, Holt-Winters |
+| `models` | yes | `gannet::models` | STL, seasonal decomposition, ARIMA, Holt-Winters, baselines |
 | `catch22` | yes | `gannet::transformers::catch22` | The catch22 / catch24 feature set. Pulls in `realfft`. |
 | `spectral` | yes | `gannet::stats` | Periodogram, Welch PSD, and FFT helpers. Pulls in `realfft`. |
 | `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `models`. |
@@ -36,7 +36,8 @@ Everything ships in one crate, and Cargo features choose the parts:
 pinball loss, time-series CV splits), and `gannet::diagnostics` (Ljung-Box; Jarque-Bera, Shapiro-Wilk, and
 Kolmogorov-Smirnov; ARCH-LM, Breusch-Pagan, and White; KPSS, ADF,
 Phillips-Perron, and Zivot-Andrews; QS, Friedman, Kruskal-Wallis, and
-Canova-Hansen; `ndiffs`)
+Canova-Hansen; Granger causality, Engle-Granger, and Johansen;
+`ndiffs`)
 are always available. To build only what you use:
 
 ```toml
@@ -133,6 +134,9 @@ batched variants (`stl_batch`, `loess_batch`, `seasonal_decompose_batch`)
 - **Holt-Winters** — additive and multiplicative exponential smoothing
   with caller-supplied α, β, γ (`holt_winters`) or with the parameters
   estimated by least squares (`auto_holt_winters`).
+- **Baselines** — `naive`, `seasonal_naive`, `drift`, and
+  `historic_average`, with prediction intervals. The forecasts every
+  other model has to beat.
 - **Transforms** — `center`, `z_score`, `min_max_scale`, `box_cox`;
   the three reductions go through hand-rolled `core::arch` SIMD with
   runtime ISA dispatch (AVX2 + FMA on x86_64, NEON on aarch64).

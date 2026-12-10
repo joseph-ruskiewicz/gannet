@@ -20,7 +20,7 @@
 //! whether that regression explains anything, using an `n · R²`
 //! Lagrange-multiplier statistic.
 
-use super::seasonality::chi2_sf;
+use super::dist::chi2_sf;
 
 /// Result of a heteroskedasticity test.
 #[derive(Debug, Clone, Copy, PartialEq)]

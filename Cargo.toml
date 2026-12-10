@@ -65,6 +65,10 @@ name = "bench_catch22"
 required-features = ["catch22"]
 
 [[example]]
+name = "bench_stats"
+required-features = ["models", "spectral"]
+
+[[example]]
 name = "bench_scaling"
 required-features = ["models"]
 

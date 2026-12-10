@@ -17,6 +17,7 @@
 - [ARIMA / SARIMA / ARIMAX](./arima.md)
 - [auto_arima](./auto_arima.md)
 - [Holt-Winters](./holt_winters.md)
+- [Baselines: naive, seasonal naive, drift, mean](./baselines.md)
 
 # Features
 
@@ -42,6 +43,7 @@
 - [Ljung-Box, stationarity tests, ndiffs / nsdiffs](./diagnostics.md)
 - [Seasonality tests](./seasonality_tests.md)
 - [Residual tests: normality and variance](./residual_tests.md)
+- [Granger causality and cointegration](./causality.md)
 
 # Adapters
 

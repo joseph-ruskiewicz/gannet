@@ -12,6 +12,10 @@
 //! clusters in time. [`breusch_pagan`] and [`white`] test for variance
 //! that depends on explanatory variables.
 //!
+//! **Relationships between series.** [`granger_causality`] tests
+//! whether one series helps predict another. [`engle_granger`] and
+//! [`johansen`] test for cointegration.
+//!
 //! **Stationarity.** [`kpss`] tests the null of stationarity. [`adf`],
 //! [`phillips_perron`], and [`zivot_andrews`] test the null of a unit
 //! root, the last allowing one structural break. [`ndiffs`] counts the
@@ -25,12 +29,18 @@
 //! the `models` Cargo feature.
 
 mod autocorrelation;
+mod causality;
+mod dist;
 mod heteroskedasticity;
 mod normality;
 mod seasonality;
 mod stationarity;
 
 pub use autocorrelation::{ljung_box, LjungBox};
+pub use causality::{
+    engle_granger, granger_causality, johansen, CointegrationResult, EngleGrangerOpts,
+    GrangerResult, JohansenResult, JohansenTrend,
+};
 pub use heteroskedasticity::{
     arch_lm, breusch_pagan, white, BreuschPaganForm, HeteroskedasticityTest,
 };

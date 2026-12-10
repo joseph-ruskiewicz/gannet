@@ -19,6 +19,7 @@ tells you when to reach for each one and how the pieces fit together.
 | Decomposition | [`seasonal_decompose`](./seasonal_decompose.md) | You want the classical centered-MA decomposition (fast, simple). |
 | Forecasting | [`arima`](./arima.md) | You have a model order in mind (or want SARIMA / ARIMAX). |
 | Forecasting | [`auto_arima`](./auto_arima.md) | You want Hyndman-Khandakar stepwise model selection. |
+| Forecasting | [`naive`, `seasonal_naive`, `drift`, `historic_average`](./baselines.md) | You want a baseline to judge other models against. |
 | Forecasting | [`holt_winters`](./holt_winters.md) | You want exponential smoothing with α, β, γ you set. |
 | Features | [`catch22`](./catch22.md) | You need a canonical time-series feature vector. |
 | Transforms | [`box_cox`, scalers](./transforms.md) | You need to stabilise variance or scale inputs. |
@@ -29,6 +30,7 @@ tells you when to reach for each one and how the pieces fit together.
 | Evaluation | [`ExpandingWindowSplit`, `SlidingWindowSplit`](./cross_validation.md) | You want to cross-validate a forecaster without leaking the future. |
 | Diagnostics | [`ljung_box`, `kpss`, `adf`](./diagnostics.md) | You want to check residuals or stationarity. |
 | Diagnostics | [`shapiro_wilk`, `arch_lm`, `breusch_pagan`](./residual_tests.md) | You want to check that residuals are normal with constant variance. |
+| Diagnostics | [`granger_causality`, `engle_granger`, `johansen`](./causality.md) | You want to know whether two or more series are related. |
 | Diagnostics | [`qs_test`, `friedman_test`, `canova_hansen`](./seasonality_tests.md) | You want to know whether a series is seasonal, and whether the pattern is stable. |
 
 ## Design principles

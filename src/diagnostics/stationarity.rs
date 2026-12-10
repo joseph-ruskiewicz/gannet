@@ -414,7 +414,7 @@ pub fn adf(y: &[f64], opts: AdfOpts) -> UnitRootResult {
 
 /// The ADF statistic, the lag count used, and the regression's
 /// observation count.
-fn adf_core(y: &[f64], opts: AdfOpts) -> Option<(f64, usize, usize)> {
+pub(super) fn adf_core(y: &[f64], opts: AdfOpts) -> Option<(f64, usize, usize)> {
     let n = y.len();
     if !testable(y) {
         return None;
