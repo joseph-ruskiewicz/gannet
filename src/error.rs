@@ -170,6 +170,9 @@ pub enum HoltWintersError {
     /// The seasonal smoothing parameter fell outside `[0, 1]`.
     #[error("gamma must be in [0, 1]; got {0}")]
     InvalidGamma(f64),
+    /// The trend damping parameter fell outside `(0, 1]`.
+    #[error("phi must be in (0, 1]; got {0}")]
+    InvalidPhi(f64),
     /// The series had too few samples to initialize the model.
     #[error("series too short: needs >= {min} samples, got {n}")]
     SeriesTooShort {
