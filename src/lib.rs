@@ -26,6 +26,8 @@
 //!   - [`mod@models::holt_winters`] — [`fn@holt_winters`] and
 //!     [`fn@auto_holt_winters`], which estimates the smoothing parameters, with multi-step
 //!     [`HoltWintersFit::forecast`](models::holt_winters::HoltWintersFit::forecast).
+//!   - [`mod@models::naive`] — the baselines [`fn@naive`],
+//!     [`fn@seasonal_naive`], [`fn@drift`], and [`fn@historic_average`].
 //! - [`stats`] — moments, quantiles, and rolling windows; `acf`, `pacf`,
 //!   and `ccf`; the periodogram and Welch PSD.
 //! - [`evaluation`] — forecast accuracy: MAE, RMSE, MAPE, sMAPE, MASE,
@@ -36,6 +38,7 @@
 //!   KPSS, ADF,
 //!   Phillips-Perron, and Zivot-Andrews stationarity tests; QS,
 //!   Friedman, Kruskal-Wallis, and Canova-Hansen seasonality tests;
+//!   Granger causality and Engle-Granger and Johansen cointegration;
 //!   `ndiffs`/`nsdiffs`, `seasonal_strength`.
 //!
 //! # Cargo features
@@ -105,14 +108,15 @@ pub mod arrow_compat;
 pub mod polars_compat;
 
 pub use error::{
-    ArimaError, BoxCoxError, HoltWintersError, LoessError, SeasonalDecomposeError, StlError,
+    ArimaError, BaselineError, BoxCoxError, HoltWintersError, LoessError, SeasonalDecomposeError, StlError,
 };
 pub use smoothing::{loess, loess_at};
 pub use transformers::{BoxCox, MinMaxScaler, StandardScaler};
 pub use transforms::{box_cox, center, inv_box_cox, min_max_scale, z_score, BoxCoxOutput, Lambda};
 #[cfg(feature = "models")]
 pub use models::{
-    arima, arima_with_exog, auto_arima, auto_holt_winters, holt_winters, seasonal_decompose, stl,
+    arima, arima_with_exog, auto_arima, auto_holt_winters, drift, historic_average, holt_winters,
+    naive, seasonal_naive, seasonal_decompose, stl, Baseline, BaselineFit,
     ArimaFit, AutoHoltWintersOpts,
     ArimaMethod, ArimaOpts, AutoArimaOpts, DecomposeMode, Decomposition, ForecastResult,
     HoltWintersFit, HoltWintersOpts, Missing, SeasonalDecomposeOpts, SeasonalWindow, StlOpts,

@@ -188,3 +188,22 @@ pub enum HoltWintersError {
     #[error("input contains non-finite values")]
     NonFinite,
 }
+
+/// Errors returned by the baseline forecasts in [`mod@crate::models::naive`].
+#[derive(Debug, Error, PartialEq)]
+pub enum BaselineError {
+    /// The series had too few samples for the method.
+    #[error("series too short: needs >= {min} samples, got {n}")]
+    SeriesTooShort {
+        /// Number of observations supplied.
+        n: usize,
+        /// Minimum number of observations required.
+        min: usize,
+    },
+    /// The seasonal period was zero.
+    #[error("seasonal period must be at least 1")]
+    InvalidPeriod,
+    /// The input contained NaN or infinite values.
+    #[error("input contains non-finite values")]
+    NonFinite,
+}

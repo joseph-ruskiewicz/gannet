@@ -21,7 +21,7 @@
 //! With a large sample every test rejects for departures too small to
 //! matter. Look at the statistic and a histogram as well as the p-value.
 
-use super::seasonality::chi2_sf;
+use super::dist::chi2_sf;
 
 /// Result of a normality test.
 #[derive(Debug, Clone, Copy, PartialEq)]

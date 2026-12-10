@@ -20,6 +20,8 @@
 //! over time? Its null is a **stable** pattern, and rejecting it says
 //! the series needs seasonal differencing.
 
+use super::dist::chi2_sf;
+
 /// Result of a test for the presence of seasonality ([`qs_test`],
 /// [`friedman_test`], or [`kruskal_wallis_test`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -484,90 +486,6 @@ fn invert_spd(a: &[f64], p: usize) -> Option<Vec<f64>> {
         }
     }
     Some(inv)
-}
-
-// ----------------------------------------------------------------------
-// Chi-squared tail probability
-// ----------------------------------------------------------------------
-
-/// `P[X > x]` for `X ∼ χ²(df)`: the regularized upper incomplete gamma
-/// function `Q(df / 2, x / 2)`.
-pub(crate) fn chi2_sf(x: f64, df: f64) -> f64 {
-    if x.is_nan() || !(df > 0.0) {
-        return f64::NAN;
-    }
-    if x <= 0.0 {
-        return 1.0;
-    }
-    if x.is_infinite() {
-        return 0.0;
-    }
-    let (a, x) = (df / 2.0, x / 2.0);
-    let log_scale = a * x.ln() - x - ln_gamma(a);
-    if x < a + 1.0 {
-        // Series for the lower tail P(a, x); Q = 1 − P.
-        let mut term = 1.0 / a;
-        let mut sum = term;
-        let mut denom = a;
-        for _ in 0..1000 {
-            denom += 1.0;
-            term *= x / denom;
-            sum += term;
-            if term.abs() < sum.abs() * 1e-16 {
-                break;
-            }
-        }
-        1.0 - sum * log_scale.exp()
-    } else {
-        // Continued fraction for Q(a, x), by the modified Lentz method.
-        const TINY: f64 = 1e-300;
-        let mut b = x + 1.0 - a;
-        let mut c = 1.0 / TINY;
-        let mut d = 1.0 / b;
-        let mut h = d;
-        for i in 1..1000 {
-            let an = -(i as f64) * (i as f64 - a);
-            b += 2.0;
-            d = an * d + b;
-            if d.abs() < TINY {
-                d = TINY;
-            }
-            c = b + an / c;
-            if c.abs() < TINY {
-                c = TINY;
-            }
-            d = 1.0 / d;
-            let delta = d * c;
-            h *= delta;
-            if (delta - 1.0).abs() < 1e-16 {
-                break;
-            }
-        }
-        h * log_scale.exp()
-    }
-}
-
-/// `ln Γ(x)` for `x > 0`, by the Lanczos approximation (g = 7, n = 9).
-fn ln_gamma(x: f64) -> f64 {
-    const G: f64 = 7.0;
-    const COEF: [f64; 9] = [
-        0.999_999_999_999_809_9,
-        676.520_368_121_885_1,
-        -1_259.139_216_722_402_8,
-        771.323_428_777_653_1,
-        -176.615_029_162_140_6,
-        12.507_343_278_686_905,
-        -0.138_571_095_265_720_12,
-        9.984_369_578_019_572e-6,
-        1.505_632_735_149_311_6e-7,
-    ];
-    let x = x - 1.0;
-    let mut sum = COEF[0];
-    for (i, c) in COEF.iter().enumerate().skip(1) {
-        sum += c / (x + i as f64);
-    }
-    let t = x + G + 0.5;
-    0.5 * std::f64::consts::TAU.ln() + (x + 0.5) * t.ln() - t + sum.ln()
 }
 
 #[cfg(test)]
