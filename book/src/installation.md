@@ -11,7 +11,8 @@ Everything ships in one crate, and Cargo features choose the parts.
 The LOESS smoother (`gannet::smoothing`), the transforms
 (`gannet::transforms`), the descriptive statistics and correlation
 functions in `gannet::stats`, the forecast metrics in
-`gannet::evaluation`, and the tests in `gannet::diagnostics`
+`gannet::metrics`, the cross-validation splitters in
+`gannet::splitters`, and the tests in `gannet::diagnostics`
 (Ljung-Box, KPSS, `ndiffs`) are always available.
 
 ## Features
@@ -19,7 +20,7 @@ functions in `gannet::stats`, the forecast metrics in
 | Feature | Default | Pulls in | Enables |
 | --- | --- | --- | --- |
 | `models` | yes | nothing | `gannet::models`: STL, seasonal decomposition, ARIMA, and Holt-Winters. Also `nsdiffs` and `seasonal_strength` in `gannet::diagnostics`. |
-| `catch22` | yes | `realfft` | `gannet::transformers::catch22`: the [catch22 / catch24](./catch22.md) feature set. |
+| `catch22` | yes | `realfft` | `gannet::features::catch22`: the [catch22 / catch24](./catch22.md) feature set. |
 | `spectral` | yes | `realfft` | The [periodogram, Welch PSD, and FFT helpers](./spectral.md) in `gannet::stats`. |
 | `arrow` | no | `arrow ^59` | The [`arrow_compat`](./arrow.md) adapters (`Float64Array` / `RecordBatch` in, same out) and the SIMD batched-LOESS kernel used by `loess_batch`. Turns on `models`. |
 | `polars` | no | `polars ^0.54` | The [`polars_compat`](./polars.md) adapters (`Series` / `DataFrame` in, same out). Turns on `models`. |

@@ -14,7 +14,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use gannet::diagnostics::*;
-use gannet::evaluation::*;
+use gannet::metrics::*;
+use gannet::splitters::*;
 use gannet::stats::*;
 use gannet::{auto_arima, auto_holt_winters, AutoArimaOpts, AutoHoltWintersOpts};
 

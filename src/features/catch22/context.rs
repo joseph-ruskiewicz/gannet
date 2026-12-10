@@ -284,7 +284,7 @@ impl Stretch {
 /// only when one is longer than any before it.
 ///
 /// ```
-/// use gannet::transformers::catch22::{Catch22, Workspace};
+/// use gannet::features::catch22::{Catch22, Workspace};
 ///
 /// let series: Vec<Vec<f64>> = (1..=3)
 ///     .map(|k| (0..200).map(|i| (i as f64 * 0.1 * k as f64).sin()).collect())
@@ -728,7 +728,7 @@ enum WorkspaceRef<'w> {
 /// for a few features and only the work behind those few is done.
 ///
 /// ```
-/// use gannet::transformers::catch22::{Catch22, Feature};
+/// use gannet::features::catch22::{Catch22, Feature};
 ///
 /// let y: Vec<f64> = (0..500).map(|i| (i as f64 * 0.2).sin()).collect();
 /// let mut c = Catch22::new(&y);
@@ -890,7 +890,7 @@ where
 /// features of one series at a time. The series may have different lengths.
 ///
 /// ```
-/// use gannet::transformers::catch22::{catch22, catch22_batch};
+/// use gannet::features::catch22::{catch22, catch22_batch};
 ///
 /// let series: Vec<Vec<f64>> = (1..=64)
 ///     .map(|k| (0..300).map(|i| (i as f64 * 0.05 * k as f64).sin()).collect())
@@ -917,7 +917,7 @@ pub fn catch24_batch<S: AsRef<[f64]> + Sync>(series: &[S]) -> Vec<[f64; 24]> {
 /// computed, so a small set costs far less than the full panel.
 ///
 /// ```
-/// use gannet::transformers::catch22::{features_batch, Feature};
+/// use gannet::features::catch22::{features_batch, Feature};
 ///
 /// let series: Vec<Vec<f64>> = (1..=32)
 ///     .map(|k| (0..300).map(|i| (i as f64 * 0.05 * k as f64).sin()).collect())

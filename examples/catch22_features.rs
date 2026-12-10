@@ -17,7 +17,7 @@
 //!
 //!   cargo run --release --example catch22_features
 
-use gannet::transformers::catch22::{catch24_named, CATCH22_NAMES};
+use gannet::features::catch22::{catch24_named, CATCH22_NAMES};
 
 /// Tiny xorshift64 RNG so the example has no external dep.
 struct Rng(u64);

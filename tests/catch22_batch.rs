@@ -8,8 +8,8 @@
 
 #![cfg(feature = "catch22")]
 
-use gannet::transformers::catch22::features as k;
-use gannet::transformers::catch22::{
+use gannet::features::catch22::features as k;
+use gannet::features::catch22::{
     catch22, catch22_batch, catch24, catch24_batch, features_batch, Catch22, Feature, Workspace,
     CATCH22_NAMES, CATCH22_SHORT_NAMES, CATCH24_EXTRA_NAMES, CATCH24_EXTRA_SHORT_NAMES,
 };
