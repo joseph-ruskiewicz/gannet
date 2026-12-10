@@ -22,11 +22,16 @@
 //!
 //! **Seasonality.** [`qs_test`], [`friedman_test`], and
 //! [`kruskal_wallis_test`] test whether a series is seasonal.
-//! [`canova_hansen`] tests whether its seasonal pattern is stable.
+//! [`canova_hansen`] tests whether its seasonal pattern is stable, and
+//! [`ocsb`] tests for a seasonal unit root.
+//!
+//! **Period detection.** [`detect_period`] and [`find_periods`] infer
+//! the seasonal period from peaks in the autocorrelation.
 //!
 //! **Differencing order.** [`ndiffs`] counts the differences needed to
 //! make a series stationary, and `nsdiffs` does the same for seasonal
-//! differences.
+//! differences. [`nsdiffs_with`] picks the seasonal test: seasonal
+//! strength, OCSB, or Canova-Hansen.
 //!
 //! `nsdiffs` and `seasonal_strength` decompose the series, so they need
 //! the `models` Cargo feature.
@@ -37,6 +42,7 @@ mod dist;
 mod heteroskedasticity;
 mod normality;
 mod order_selection;
+mod period;
 mod seasonality;
 mod stationarity;
 
@@ -49,15 +55,17 @@ pub use heteroskedasticity::{
     arch_lm, breusch_pagan, white, BreuschPaganForm, HeteroskedasticityTest,
 };
 pub use normality::{jarque_bera, kolmogorov_smirnov, lilliefors, shapiro_wilk, NormalityTest};
-pub use order_selection::ndiffs;
 #[cfg(feature = "models")]
 #[cfg_attr(docsrs, doc(cfg(feature = "models")))]
 pub use order_selection::nsdiffs;
+pub use order_selection::{ndiffs, nsdiffs_with, SeasonalDiffTest};
+pub use period::{detect_period, find_periods, PeriodCandidate};
 #[cfg(feature = "models")]
 #[cfg_attr(docsrs, doc(cfg(feature = "models")))]
 pub use seasonality::seasonal_strength;
 pub use seasonality::{
-    canova_hansen, friedman_test, kruskal_wallis_test, qs_test, CanovaHansenResult, SeasonalityTest,
+    canova_hansen, friedman_test, kruskal_wallis_test, ocsb, qs_test, CanovaHansenResult, OcsbOpts,
+    OcsbResult, SeasonalityTest,
 };
 pub use stationarity::{
     adf, kpss, phillips_perron, zivot_andrews, AdfOpts, BreakRegression, KpssRegression,

@@ -31,7 +31,13 @@ parts.trend, parts.seasonal, parts.residual
 
 test = gt.adf(y)
 test.statistic, test.p_value, test.reject_unit_root
+
+m = gt.detect_period(y)          # 12, or None when nothing repeats
+gt.ocsb(y, 12).seasonal_unit_root   # True: take a seasonal difference
 ```
+
+`detect_period` reads the period off peaks in the autocorrelation. It
+is a heuristic, so check its answer before relying on it.
 
 ## In Polars
 
@@ -72,6 +78,18 @@ Test each group:
 df.group_by("store").agg(gp.adf("sales", by="month").alias("adf")).unnest("adf")
 # store | statistic | p_value | lags_used | reject_unit_root
 ```
+
+Find each group's period, then test it:
+
+```python
+df.group_by("store").agg(
+    gp.detect_period("sales", by="month").alias("period"),
+    gp.ocsb("sales", period=12, by="month").alias("ocsb"),
+).unnest("ocsb")
+# store | period | statistic | critical_5pct | lags_used | seasonal_unit_root
+```
+
+`period` is null for a group with no repeating pattern.
 
 ### `by` and `every`
 

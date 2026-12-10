@@ -22,8 +22,11 @@ __all__ = [
     "AdfResult",
     "Decomposition",
     "Forecast",
+    "OcsbResult",
     "adf",
     "auto_arima_forecast",
+    "detect_period",
+    "ocsb",
     "seasonal_naive_forecast",
     "stl",
 ]
@@ -59,6 +62,19 @@ class AdfResult:
     critical_values: dict[str, float]
     #: True when the unit root is rejected at the 5% level.
     reject_unit_root: bool
+
+
+@dataclass(frozen=True)
+class OcsbResult:
+    """Result of an OCSB test for a seasonal unit root."""
+
+    statistic: float
+    #: Critical value at the 5% level, the only level available.
+    critical_5pct: float
+    lags_used: int
+    #: True when the seasonal unit root stands (``statistic >
+    #: critical_5pct``): the series needs a seasonal difference.
+    seasonal_unit_root: bool
 
 
 def _series(y) -> np.ndarray:
@@ -99,3 +115,20 @@ def adf(y) -> AdfResult:
         critical_values=dict(zip(("1%", "5%", "10%"), critical)),
         reject_unit_root=reject,
     )
+
+
+def detect_period(y, *, max_period: int | None = None) -> int | None:
+    """Find the seasonal period from peaks in the autocorrelation.
+
+    Returns the strongest period, or ``None`` when the series shows no
+    repeating pattern. ``max_period`` caps the search; by default it
+    goes up to half the series length. This is a heuristic: confirm the
+    period before relying on it.
+    """
+    return _internal.detect_period(_series(y), max_period)
+
+
+def ocsb(y, period: int) -> OcsbResult:
+    """OCSB test. The null hypothesis is a seasonal unit root, so
+    ``seasonal_unit_root`` true means take a seasonal difference."""
+    return OcsbResult(*_internal.ocsb(_series(y), period))

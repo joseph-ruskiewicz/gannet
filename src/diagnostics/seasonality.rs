@@ -20,11 +20,16 @@
 //! over time? Its null is a **stable** pattern, and rejecting it says
 //! the series needs seasonal differencing.
 //!
+//! [`ocsb`] asks the same question from the other side. Its null is a
+//! **seasonal unit root**, so failing to reject it says the series
+//! needs seasonal differencing.
+//!
 //! `seasonal_strength` is a measure, not a test: Hyndman's
 //! strength of seasonality, from 0 (none) to 1 (strong). It decomposes
 //! the series, so it needs the `models` Cargo feature.
 
 use super::dist::chi2_sf;
+use super::stationarity::LagSelection;
 #[cfg(feature = "models")]
 use crate::models::seasonal;
 use crate::validation::has_non_finite;
@@ -246,6 +251,268 @@ fn rank(v: &[f64]) -> (Vec<f64>, f64) {
         i = j;
     }
     (ranks, ties)
+}
+
+/// Options for [`ocsb`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OcsbOpts {
+    /// Largest number of lagged differences to consider.
+    max_lag: usize,
+    /// How to choose the lag count up to `max_lag`.
+    lag_selection: LagSelection,
+}
+
+impl Default for OcsbOpts {
+    /// Up to 3 lags chosen by AIC, as R's `nsdiffs(test = "ocsb")` runs
+    /// the test.
+    fn default() -> Self {
+        Self {
+            max_lag: 3,
+            lag_selection: LagSelection::Aic,
+        }
+    }
+}
+
+impl OcsbOpts {
+    /// The defaults: up to 3 lags, chosen by AIC.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Set the largest lag count.
+    ///
+    /// Largest number of lagged differences to consider. With
+    /// [`LagSelection::Fixed`] exactly this many are used.
+    pub fn with_max_lag(mut self, value: usize) -> Self {
+        self.max_lag = value;
+        self
+    }
+    /// Set the lag-selection rule.
+    ///
+    /// How to choose the lag count up to `max_lag`.
+    pub fn with_lag_selection(mut self, value: LagSelection) -> Self {
+        self.lag_selection = value;
+        self
+    }
+    /// Maximum lag count.
+    pub fn max_lag(&self) -> usize {
+        self.max_lag
+    }
+    /// Lag-selection rule.
+    pub fn lag_selection(&self) -> LagSelection {
+        self.lag_selection
+    }
+}
+
+/// Result of an [`ocsb`] test.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OcsbResult {
+    /// The OCSB statistic: the t-ratio on the seasonal term of the test
+    /// regression. More negative is stronger evidence against a
+    /// seasonal unit root.
+    pub statistic: f64,
+    /// Critical value at the 5% level for this period.
+    pub critical_5pct: f64,
+    /// Number of lagged differences used in the test regression.
+    pub lags_used: usize,
+    /// True when a seasonal unit root is **not** rejected at the 5%
+    /// level (`statistic > critical_5pct`): the series needs a seasonal
+    /// difference.
+    pub seasonal_unit_root: bool,
+}
+
+/// OCSB test for a seasonal unit root (Osborn, Chui, Smith, and
+/// Birchenhall 1988).
+///
+/// Asks whether the seasonal pattern is stochastic, wandering from one
+/// cycle to the next, or deterministic. The null hypothesis is a
+/// seasonal unit root. The test regresses the series, differenced both
+/// ordinarily and seasonally, on lags of itself and on two terms built
+/// from the once-differenced series. The statistic is the t-ratio on
+/// the seasonal one.
+///
+/// It runs the opposite way to [`canova_hansen`], whose null is a
+/// stable pattern. Here a statistic **above** the critical value means
+/// the unit root stands, and the series needs a seasonal difference.
+///
+/// The method is that of R's `forecast::ocsb.test`, and the 5% critical
+/// value is R's smoothed fit to simulated values. Only the 5% level is
+/// available, and there is no p-value. The default options are those
+/// R's `nsdiffs(test = "ocsb")` uses: up to 3 lags, chosen by AIC.
+///
+/// The numbers are `NaN`, with `seasonal_unit_root` false, when
+/// `period` is less than 2, the series holds a non-finite value, it is
+/// too short for the regression (`period + max_lag + 5` points or
+/// fewer), or the regression can't be solved.
+///
+/// ```
+/// use gannet::diagnostics::{ocsb, OcsbOpts};
+///
+/// // Each quarter adds a shock to the same quarter a year before.
+/// let mut y = vec![0.0; 120];
+/// let mut x: u64 = 1;
+/// for t in 0..120 {
+///     x = (x * 1103515245 + 12345) % 2147483648;
+///     let shock = x as f64 / 2147483648.0 - 0.5;
+///     y[t] = if t >= 4 { y[t - 4] } else { 0.0 } + shock;
+/// }
+/// let r = ocsb(&y, 4, OcsbOpts::new());
+/// assert!(r.seasonal_unit_root);
+/// ```
+pub fn ocsb(y: &[f64], period: usize, opts: OcsbOpts) -> OcsbResult {
+    let nan = OcsbResult {
+        statistic: f64::NAN,
+        critical_5pct: f64::NAN,
+        lags_used: 0,
+        seasonal_unit_root: false,
+    };
+    if period < 2 || has_non_finite(y) || y.len() <= period + opts.max_lag + 5 {
+        return nan;
+    }
+    let critical_5pct = ocsb_critical_value(period);
+    let mut lag = opts.max_lag;
+    if opts.max_lag > 0 && opts.lag_selection != LagSelection::Fixed {
+        // Every candidate is fitted on the same rows so the criteria
+        // compare like with like.
+        let mut best: Option<(f64, usize)> = None;
+        for l in 0..=opts.max_lag {
+            let Some(fit) = ocsb_fit(y, period, l, opts.max_lag) else {
+                continue;
+            };
+            let nobs = fit.nobs as f64;
+            let penalty = match opts.lag_selection {
+                LagSelection::Bic => nobs.ln(),
+                _ => 2.0,
+            };
+            let ic = nobs * (fit.ssr / nobs).ln() + penalty * (l + 2) as f64;
+            if ic.is_finite() && best.map_or(true, |(b, _)| ic < b) {
+                best = Some((ic, l));
+            }
+        }
+        match best {
+            Some((_, l)) => lag = l,
+            None => return nan,
+        }
+    }
+    match ocsb_fit(y, period, lag, lag) {
+        Some(fit) if fit.t_seasonal.is_finite() => OcsbResult {
+            statistic: fit.t_seasonal,
+            critical_5pct,
+            lags_used: lag,
+            seasonal_unit_root: fit.t_seasonal > critical_5pct,
+        },
+        _ => nan,
+    }
+}
+
+/// 5% critical value for the OCSB statistic: R's smoothed fit to
+/// simulated values (`forecast:::calcOCSBCritVal`).
+fn ocsb_critical_value(period: usize) -> f64 {
+    let u = (period as f64).ln() - 0.7656451;
+    -0.2937411 * (-0.2850853 * u - 0.05983644 * u * u).exp() - 1.652202
+}
+
+struct OcsbFit {
+    /// t-ratio on the seasonal term.
+    t_seasonal: f64,
+    ssr: f64,
+    nobs: usize,
+}
+
+/// The OCSB test regression with `lag` lagged differences, fitted on the
+/// rows that `max_lag` lags would leave.
+///
+/// With `w = (1 − B)(1 − Bᵐ)y`, first fit `w` on its own lags to get the
+/// filter `λ(B)`. Then regress `w_t` on those lags, on
+/// `λ(B)(1 − Bᵐ)y_{t−1}`, and on `λ(B)(1 − B)y_{t−m}`, with no intercept.
+fn ocsb_fit(x: &[f64], m: usize, lag: usize, max_lag: usize) -> Option<OcsbFit> {
+    let n = x.len();
+    let start = m + 1 + max_lag;
+    let p = lag + 2;
+    if lag > max_lag || n <= start + p {
+        return None;
+    }
+    let dm = |t: usize| x[t] - x[t - m];
+    let dx = |t: usize| x[t] - x[t - 1];
+    let w = |t: usize| dm(t) - dm(t - 1);
+    let rows = n - start;
+
+    // λ: w_t on w_{t−1..t−lag}.
+    let lambda = if lag == 0 {
+        Vec::new()
+    } else {
+        let mut xtx = vec![0.0; lag * lag];
+        let mut xty = vec![0.0; lag];
+        for t in start..n {
+            for i in 0..lag {
+                let wi = w(t - 1 - i);
+                xty[i] += wi * w(t);
+                for j in 0..=i {
+                    xtx[i * lag + j] += wi * w(t - 1 - j);
+                }
+            }
+        }
+        for i in 0..lag {
+            for j in 0..i {
+                xtx[j * lag + i] = xtx[i * lag + j];
+            }
+        }
+        let inv = invert_spd(&xtx, lag)?;
+        (0..lag)
+            .map(|i| (0..lag).map(|j| inv[i * lag + j] * xty[j]).sum())
+            .collect::<Vec<f64>>()
+    };
+
+    // Design: the lags, then the two filtered terms.
+    let mut design = vec![0.0; rows * p];
+    let mut target = vec![0.0; rows];
+    for (r, t) in (start..n).enumerate() {
+        target[r] = w(t);
+        let row = &mut design[r * p..(r + 1) * p];
+        for i in 0..lag {
+            row[i] = w(t - 1 - i);
+        }
+        let mut z4 = dm(t - 1);
+        let mut z5 = dx(t - m);
+        for (k, lam) in lambda.iter().enumerate() {
+            z4 -= lam * dm(t - 2 - k);
+            z5 -= lam * dx(t - m - 1 - k);
+        }
+        row[lag] = z4;
+        row[lag + 1] = z5;
+    }
+    let mut xtx = vec![0.0; p * p];
+    let mut xty = vec![0.0; p];
+    for r in 0..rows {
+        let row = &design[r * p..(r + 1) * p];
+        for i in 0..p {
+            xty[i] += row[i] * target[r];
+            for j in 0..=i {
+                xtx[i * p + j] += row[i] * row[j];
+            }
+        }
+    }
+    for i in 0..p {
+        for j in 0..i {
+            xtx[j * p + i] = xtx[i * p + j];
+        }
+    }
+    let inv = invert_spd(&xtx, p)?;
+    let beta: Vec<f64> = (0..p)
+        .map(|i| (0..p).map(|j| inv[i * p + j] * xty[j]).sum())
+        .collect();
+    let ssr: f64 = (0..rows)
+        .map(|r| {
+            let fitted: f64 = (0..p).map(|i| design[r * p + i] * beta[i]).sum();
+            (target[r] - fitted).powi(2)
+        })
+        .sum();
+    let s2 = ssr / (rows - p) as f64;
+    let se = (s2 * inv[(p - 1) * p + (p - 1)]).sqrt();
+    Some(OcsbFit {
+        t_seasonal: beta[p - 1] / se,
+        ssr,
+        nobs: rows,
+    })
 }
 
 /// Result of a [`canova_hansen`] test.
@@ -548,6 +815,82 @@ pub fn seasonal_strength(y: &[f64], period: u32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Reference: tests/golden/ocsb_reference.py, a reading of R's
+    // forecast::ocsb.test in NumPy / statsmodels.
+    fn ocsb_series(kind: &str, m: usize, n: usize, seed: u64) -> Vec<f64> {
+        let mut x = seed;
+        let e: Vec<f64> = (0..n)
+            .map(|_| {
+                x = (x * 1103515245 + 12345) % 2147483648;
+                x as f64 / 2147483648.0 - 0.5
+            })
+            .collect();
+        let wave = |t: usize| 3.0 * (2.0 * std::f64::consts::PI * t as f64 / m as f64).sin();
+        let mut y = vec![0.0; n];
+        for t in 0..n {
+            let back = if t >= m { y[t - m] } else { 0.0 };
+            y[t] = match kind {
+                "srw" => back + e[t],
+                "stable" => {
+                    let prev = if t > 0 { y[t - 1] - wave(t - 1) } else { 0.0 };
+                    wave(t) + 0.5 * prev + e[t]
+                }
+                _ => back + 0.05 + e[t] + 0.4 * if t > 0 { e[t - 1] } else { 0.0 },
+            };
+        }
+        y
+    }
+
+    #[test]
+    fn ocsb_matches_reference() {
+        use LagSelection::{Aic, Bic, Fixed};
+        #[rustfmt::skip]
+        let cases: &[(&str, usize, usize, u64, LagSelection, usize, f64, f64, usize)] = &[
+            ("srw", 4, 120, 1, Aic, 3, 0.2881153889220932, -1.8926999246557656, 0),
+            ("srw", 4, 120, 1, Fixed, 2, -0.3719303199108463, -1.8926999246557656, 2),
+            ("stable", 4, 120, 2, Aic, 3, -0.6400554582920812, -1.8926999246557656, 3),
+            ("stable", 4, 120, 2, Bic, 3, -0.6400554582920812, -1.8926999246557656, 3),
+            ("stable", 4, 120, 2, Fixed, 0, -0.9584808386429109, -1.8926999246557656, 0),
+            ("stable", 4, 120, 2, Fixed, 2, -0.8698254504938362, -1.8926999246557656, 2),
+            ("stable", 4, 120, 2, Aic, 5, -0.6158488176749496, -1.8926999246557656, 4),
+            ("srw_trend", 12, 240, 3, Aic, 3, -1.5870106307418281, -1.8029627911815704, 2),
+            ("srw_trend", 12, 240, 3, Bic, 3, -1.7882364096494994, -1.8029627911815704, 0),
+            ("srw_trend", 12, 240, 3, Aic, 5, -1.5870106307418281, -1.8029627911815704, 2),
+            ("stable", 12, 240, 4, Aic, 3, -2.817762038324698, -1.8029627911815704, 0),
+            ("stable", 12, 240, 4, Fixed, 2, -1.9808792103900796, -1.8029627911815704, 2),
+            ("srw", 7, 90, 5, Aic, 3, -1.217456197896134, -1.8452364865328739, 0),
+            ("srw", 7, 90, 5, Fixed, 2, -0.9984590492401132, -1.8452364865328739, 2),
+        ];
+        for &(kind, m, n, seed, sel, max_lag, stat, crit, lags) in cases {
+            let y = ocsb_series(kind, m, n, seed);
+            let opts = OcsbOpts::new()
+                .with_max_lag(max_lag)
+                .with_lag_selection(sel);
+            let r = ocsb(&y, m, opts);
+            let label = format!("{kind} m={m} {sel:?} max_lag={max_lag}");
+            assert!(
+                (r.statistic - stat).abs() < 1e-8,
+                "{label}: {} vs {stat}",
+                r.statistic
+            );
+            assert!((r.critical_5pct - crit).abs() < 1e-12, "{label}: critical");
+            assert_eq!(r.lags_used, lags, "{label}: lags");
+            assert_eq!(r.seasonal_unit_root, stat > crit, "{label}: decision");
+        }
+    }
+
+    #[test]
+    fn ocsb_degenerate_inputs_are_nan() {
+        let y = ocsb_series("srw", 4, 120, 1);
+        let bad = |r: OcsbResult| r.statistic.is_nan() && !r.seasonal_unit_root;
+        assert!(bad(ocsb(&y, 1, OcsbOpts::new())));
+        assert!(bad(ocsb(&y[..12], 4, OcsbOpts::new())));
+        assert!(bad(ocsb(&[1.0; 120], 4, OcsbOpts::new())));
+        let mut with_nan = y.clone();
+        with_nan[7] = f64::NAN;
+        assert!(bad(ocsb(&with_nan, 4, OcsbOpts::new())));
+    }
 
     /// Uniform noise in [-0.5, 0.5) from a linear congruential generator
     /// that integer arithmetic reproduces exactly in Python.

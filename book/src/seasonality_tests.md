@@ -1,9 +1,10 @@
 # Seasonality tests
 
 `gannet::diagnostics` has two kinds of seasonality test. Three ask
-whether a series is seasonal at all. One asks whether a seasonal
-pattern is stable. They're always built, with no Cargo features
-needed.
+whether a series is seasonal at all. Two ask whether a seasonal
+pattern is stable or drifts. They're always built, with no Cargo
+features needed. If you don't know the period yet, start with
+[period detection](#finding-the-period).
 
 ## Is the series seasonal?
 
@@ -79,10 +80,77 @@ does drift, so don't read much into a non-rejection there.
 `seasonal_strength` and `nsdiffs` (see [Diagnostics](./diagnostics.md))
 are the tools `auto_arima` uses for the same decision.
 
+## Is there a seasonal unit root?
+
+```rust,no_run
+use gannet::diagnostics::{ocsb, OcsbOpts};
+
+let r = ocsb(&y, 12, OcsbOpts::new());
+if r.seasonal_unit_root {
+    println!("take a seasonal difference");
+}
+```
+
+`ocsb` (Osborn, Chui, Smith, and Birchenhall 1988) asks the same
+question as Canova-Hansen from the other side. Its null is a seasonal
+unit root, so here a statistic **above** the critical value means the
+series needs a seasonal difference. `seasonal_unit_root` is that
+decision.
+
+The result has `statistic`, `critical_5pct`, `lags_used`, and
+`seasonal_unit_root`. Only the 5% level is available. The default
+options use up to 3 lagged differences chosen by AIC, which is how
+R's `nsdiffs(test = "ocsb")` runs it. `with_max_lag` and
+`with_lag_selection` change that.
+
+The method follows the source of R's `forecast::ocsb.test`. The tests
+check it against a NumPy and statsmodels reading of that source
+(`tests/golden/ocsb_reference.py`), not against R itself.
+
+To turn either test into a differencing order, use `nsdiffs_with`
+(see [Diagnostics](./diagnostics.md)).
+
+## Finding the period
+
+```rust,no_run
+use gannet::diagnostics::{detect_period, find_periods};
+
+if let Some(m) = detect_period(&y, None) {
+    println!("the series repeats every {m} observations");
+}
+
+// Every period found, strongest first.
+for c in find_periods(&y, Some(400)) {
+    println!("period {} (autocorrelation {:.2})", c.period, c.acf);
+}
+```
+
+`find_periods` removes a straight-line trend, computes the
+autocorrelation, and keeps the lags where it peaks above the noise
+band. A 12-month cycle also peaks at 24 and 36, so multiples of a
+shorter period are dropped unless they stand clear of their
+neighbours, which marks a longer cycle of its own. Hourly data with
+daily and weekly patterns gives both 24 and 168. `detect_period`
+returns the strongest.
+
+The second argument caps the search. `None` searches up to half the
+series length, the longest period that still shows two full cycles.
+
+This is a heuristic, not a test, so confirm the period with one of
+the tests above. Its limits:
+
+- A trend that isn't close to a straight line leaves slow swings that
+  can look like a long period. Difference the series first.
+- Two cycles that don't line up, such as weekly and yearly patterns in
+  daily data, shift each other's peaks by a lag or two. Search for the
+  short one with a cap, remove it, and search again.
+- White noise reports a period in about 5% of series.
+
 ## Undefined results
 
 When a test can't run, the numbers are `NaN` and the decision is
 false. That covers a period below 2, too few observations (`2m + 1`
 for QS, two full cycles for Friedman, `m + 1` for Kruskal-Wallis,
-`2m + 5` for Canova-Hansen), a `NaN` in the data, and a constant
-series.
+`2m + 5` for Canova-Hansen, more than `m + max_lag + 5` for OCSB), a
+`NaN` in the data, and a constant series. `find_periods` returns an
+empty list and `detect_period` returns `None`.
