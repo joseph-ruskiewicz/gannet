@@ -143,6 +143,20 @@ rejecting stationarity (or hits `max_d`). `nsdiffs` uses the
 strength-of-seasonality heuristic (Hyndman 2008):
 seasonally-difference until the strength drops below the threshold.
 
+`nsdiffs_with` runs the same loop with a test of your choice:
+
+```rust,no_run
+use gannet::diagnostics::{nsdiffs_with, SeasonalDiffTest};
+
+let big_d = nsdiffs_with(&y, 12, 1, SeasonalDiffTest::Ocsb);
+```
+
+`SeasonalDiffTest::Strength` is what `nsdiffs` does. `Ocsb` and
+`CanovaHansen` use the [seasonal unit-root tests](./seasonality_tests.md),
+as R's `nsdiffs(test = "ocsb")` and `nsdiffs(test = "ch")` do. The
+three can disagree, most often on short series with long periods.
+`auto_arima` uses the strength rule.
+
 ## seasonal_strength
 
 Hyndman & Khandakar's normalised strength measure: `1 − Var(R) / Var(R + S)`

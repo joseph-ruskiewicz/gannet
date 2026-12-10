@@ -39,9 +39,9 @@
 //!   Shapiro-Wilk, Kolmogorov-Smirnov, ARCH-LM, Breusch-Pagan, White);
 //!   KPSS, ADF,
 //!   Phillips-Perron, and Zivot-Andrews stationarity tests; QS,
-//!   Friedman, Kruskal-Wallis, and Canova-Hansen seasonality tests;
-//!   Granger causality and Engle-Granger and Johansen cointegration;
-//!   `ndiffs`/`nsdiffs`, `seasonal_strength`.
+//!   Friedman, Kruskal-Wallis, Canova-Hansen, and OCSB seasonality
+//!   tests; period detection; Granger causality and Engle-Granger and
+//!   Johansen cointegration; `ndiffs`/`nsdiffs`, `seasonal_strength`.
 //!
 //! # Cargo features
 //!

@@ -300,3 +300,50 @@ fn adf(inputs: &[Series], kwargs: AdfKwargs) -> PolarsResult<Series> {
         ],
     )
 }
+
+#[derive(Deserialize)]
+struct DetectPeriodKwargs {
+    every: Option<String>,
+    max_period: Option<usize>,
+}
+
+/// A single row holding the period, or null when none was found.
+#[polars_expr(output_type=UInt32)]
+fn detect_period(inputs: &[Series], kwargs: DetectPeriodKwargs) -> PolarsResult<Series> {
+    let prepared = prepare(inputs, kwargs.every.as_deref())?;
+    let period = core::detect_period(&prepared.y, kwargs.max_period).map(|m| m as u32);
+    Ok(Series::new("period".into(), [period]))
+}
+
+#[derive(Deserialize)]
+struct OcsbKwargs {
+    every: Option<String>,
+    period: usize,
+}
+
+fn ocsb_fields(_input_fields: &[Field]) -> PolarsResult<Field> {
+    let fields = vec![
+        Field::new("statistic".into(), DataType::Float64),
+        Field::new("critical_5pct".into(), DataType::Float64),
+        Field::new("lags_used".into(), DataType::UInt32),
+        Field::new("seasonal_unit_root".into(), DataType::Boolean),
+    ];
+    Ok(Field::new("ocsb".into(), DataType::Struct(fields)))
+}
+
+/// A single row holding the test result.
+#[polars_expr(output_type_func=ocsb_fields)]
+fn ocsb(inputs: &[Series], kwargs: OcsbKwargs) -> PolarsResult<Series> {
+    let prepared = prepare(inputs, kwargs.every.as_deref())?;
+    let r =
+        core::ocsb(&prepared.y, kwargs.period).map_err(|e| PolarsError::ComputeError(e.into()))?;
+    struct_series(
+        "ocsb",
+        &[
+            Series::new("statistic".into(), [r.statistic]),
+            Series::new("critical_5pct".into(), [r.critical_5pct]),
+            Series::new("lags_used".into(), [r.lags_used as u32]),
+            Series::new("seasonal_unit_root".into(), [r.seasonal_unit_root]),
+        ],
+    )
+}

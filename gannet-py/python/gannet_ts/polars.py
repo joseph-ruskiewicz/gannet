@@ -25,7 +25,14 @@ from typing import Union
 import polars as pl
 from polars.plugins import register_plugin_function
 
-__all__ = ["adf", "auto_arima_forecast", "seasonal_naive_forecast", "stl"]
+__all__ = [
+    "adf",
+    "auto_arima_forecast",
+    "detect_period",
+    "ocsb",
+    "seasonal_naive_forecast",
+    "stl",
+]
 
 _LIB = Path(__file__).parent
 
@@ -124,5 +131,43 @@ def adf(
         function_name="adf",
         args=_args(value, by, every),
         kwargs={"every": every},
+        returns_scalar=True,
+    )
+
+
+def detect_period(
+    value: IntoExpr,
+    *,
+    max_period: int | None = None,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+) -> pl.Expr:
+    """Find the seasonal period from peaks in the autocorrelation.
+    Returns one integer, or null when the series shows no repeating
+    pattern. ``max_period`` caps the search."""
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name="detect_period",
+        args=_args(value, by, every),
+        kwargs={"every": every, "max_period": max_period},
+        returns_scalar=True,
+    )
+
+
+def ocsb(
+    value: IntoExpr,
+    *,
+    period: int,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+) -> pl.Expr:
+    """OCSB test for a seasonal unit root. Returns one struct with
+    ``statistic``, ``critical_5pct``, ``lags_used``, and
+    ``seasonal_unit_root`` (true means take a seasonal difference)."""
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name="ocsb",
+        args=_args(value, by, every),
+        kwargs={"every": every, "period": period},
         returns_scalar=True,
     )

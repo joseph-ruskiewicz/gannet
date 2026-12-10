@@ -46,9 +46,9 @@ Everything ships in one crate, and Cargo features choose the parts:
 `ccf`), `gannet::metrics` (MAE, RMSE, MAPE, sMAPE, MASE, RMSSE,
 pinball loss), `gannet::splitters` (time-series CV splits), and `gannet::diagnostics` (Ljung-Box; Jarque-Bera, Shapiro-Wilk, and
 Kolmogorov-Smirnov; ARCH-LM, Breusch-Pagan, and White; KPSS, ADF,
-Phillips-Perron, and Zivot-Andrews; QS, Friedman, Kruskal-Wallis, and
-Canova-Hansen; Granger causality, Engle-Granger, and Johansen;
-`ndiffs`)
+Phillips-Perron, and Zivot-Andrews; QS, Friedman, Kruskal-Wallis,
+Canova-Hansen, and OCSB; period detection; Granger causality,
+Engle-Granger, and Johansen; `ndiffs`)
 are always available. To build only what you use:
 
 ```toml

@@ -95,12 +95,37 @@ fn adf(y: PyReadonlyArray1<'_, f64>) -> PyResult<(f64, f64, usize, usize, [f64; 
     ))
 }
 
+/// The strongest seasonal period, or `None`.
+#[pyfunction]
+#[pyo3(signature = (y, max_period=None))]
+fn detect_period(
+    y: PyReadonlyArray1<'_, f64>,
+    max_period: Option<usize>,
+) -> PyResult<Option<usize>> {
+    Ok(core::detect_period(y.as_slice()?, max_period))
+}
+
+/// `(statistic, critical_5pct, lags_used, seasonal_unit_root)` from an
+/// OCSB test.
+#[pyfunction]
+fn ocsb(y: PyReadonlyArray1<'_, f64>, period: usize) -> PyResult<(f64, f64, usize, bool)> {
+    let r = core::ocsb(y.as_slice()?, period).map_err(value_error)?;
+    Ok((
+        r.statistic,
+        r.critical_5pct,
+        r.lags_used,
+        r.seasonal_unit_root,
+    ))
+}
+
 #[pymodule]
 fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(auto_arima_forecast, m)?)?;
     m.add_function(wrap_pyfunction!(seasonal_naive_forecast, m)?)?;
     m.add_function(wrap_pyfunction!(stl, m)?)?;
     m.add_function(wrap_pyfunction!(adf, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_period, m)?)?;
+    m.add_function(wrap_pyfunction!(ocsb, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

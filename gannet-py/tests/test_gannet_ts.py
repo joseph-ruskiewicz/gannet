@@ -186,3 +186,57 @@ def test_argument_checks():
         gp.adf("y", every="1d")
     with pytest.raises(ValueError, match="needs `every`"):
         gp.auto_arima_forecast("y", by="t", steps=3)
+
+
+# ---- period detection and OCSB -------------------------------------------
+
+
+def seasonal_walk(n=120, m=4):
+    """Each point adds a shock to the value one season before."""
+    y = np.zeros(n)
+    x = 1
+    for t in range(n):
+        x = (x * 1103515245 + 12345) % 2147483648
+        y[t] = (y[t - m] if t >= m else 0.0) + x / 2147483648.0 - 0.5
+    return y
+
+
+def test_detect_period():
+    assert gt.detect_period(monthly(240)) == 12
+    assert gt.detect_period(monthly(240), max_period=8) is None
+    assert gt.detect_period(np.arange(100.0)) is None
+
+
+def test_ocsb():
+    r = gt.ocsb(seasonal_walk(), 4)
+    # Reference values from tests/golden/ocsb_reference.py in the crate.
+    assert r.statistic == pytest.approx(0.2881153889220932, abs=1e-8)
+    assert r.critical_5pct == pytest.approx(-1.8926999246557656)
+    assert r.lags_used == 0
+    assert r.seasonal_unit_root
+    with pytest.raises(ValueError, match="period"):
+        gt.ocsb(seasonal_walk(), 1)
+
+
+def test_detect_period_per_group():
+    df = frame(n=240).sample(fraction=1.0, shuffle=True, seed=3)
+    out = df.group_by("store").agg(gp.detect_period("sales", by="month", every="1mo").alias("m"))
+    assert out.schema["m"] == pl.UInt32
+    assert out["m"].to_list() == [12, 12]
+    # Broadcast back to the rows with `over`.
+    wide = df.with_columns(gp.detect_period("sales", by="month").over("store").alias("m"))
+    assert wide["m"].unique().to_list() == [12]
+
+
+def test_detect_period_is_null_when_nothing_repeats():
+    df = pl.DataFrame({"y": np.arange(100.0)})
+    assert df.select(gp.detect_period("y"))["y"].to_list() == [None]
+
+
+def test_ocsb_per_group():
+    walk = seasonal_walk()
+    df = pl.DataFrame({"g": ["a"] * 120 + ["b"] * 120, "y": np.concatenate([walk, walk[::-1]])})
+    out = df.group_by("g", maintain_order=True).agg(gp.ocsb("y", period=4).alias("t")).unnest("t")
+    assert out.columns == ["g", "statistic", "critical_5pct", "lags_used", "seasonal_unit_root"]
+    assert out["statistic"][0] == pytest.approx(gt.ocsb(walk, 4).statistic)
+    assert out["statistic"][1] == pytest.approx(gt.ocsb(walk[::-1], 4).statistic)

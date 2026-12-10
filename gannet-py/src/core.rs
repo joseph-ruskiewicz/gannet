@@ -2,7 +2,7 @@
 //! expressions. Errors are plain strings so each side can wrap them in
 //! its own exception type.
 
-use gannet::diagnostics::{self, AdfOpts, UnitRootResult};
+use gannet::diagnostics::{self, AdfOpts, OcsbOpts, OcsbResult, UnitRootResult};
 use gannet::{AutoArimaOpts, Decomposition, ForecastResult, StlOpts};
 
 /// Tail mass for a prediction interval given as a percentage, such as 95.
@@ -47,4 +47,17 @@ pub fn stl(y: &[f64], period: u32) -> Result<Decomposition, String> {
 
 pub fn adf(y: &[f64]) -> UnitRootResult {
     diagnostics::adf(y, AdfOpts::default())
+}
+
+/// The strongest seasonal period, or `None` when the series shows no
+/// repeating pattern.
+pub fn detect_period(y: &[f64], max_period: Option<usize>) -> Option<usize> {
+    diagnostics::detect_period(y, max_period)
+}
+
+pub fn ocsb(y: &[f64], period: usize) -> Result<OcsbResult, String> {
+    if period < 2 {
+        return Err(format!("period must be at least 2, got {period}"));
+    }
+    Ok(diagnostics::ocsb(y, period, OcsbOpts::new()))
 }
