@@ -189,7 +189,7 @@ pub enum HoltWintersError {
     NonFinite,
 }
 
-/// Errors returned by the baseline forecasts in [`mod@crate::models::naive`].
+/// Errors returned by the baseline forecasts in [`crate::models::baselines`].
 #[derive(Debug, Error, PartialEq)]
 pub enum BaselineError {
     /// The series had too few samples for the method.
