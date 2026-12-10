@@ -4,7 +4,7 @@ Four forecasts that take no tuning and almost no time. Fit one before
 anything else. If a bigger model can't beat it on held-out data, the
 bigger model isn't worth running.
 
-They live in `gannet::models::naive` and need the `models` feature,
+They live in `gannet::models::baselines` and need the `models` feature,
 which is on by default.
 
 | Function | Forecast for step `h` | Use it when |

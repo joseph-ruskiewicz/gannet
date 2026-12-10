@@ -71,7 +71,7 @@ impl BaselineFit {
     /// Point forecasts for the next `steps` periods.
     ///
     /// ```
-    /// use gannet::models::naive::seasonal_naive;
+    /// use gannet::models::baselines::seasonal_naive;
     ///
     /// let y = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
     /// let fit = seasonal_naive(&y, 3).unwrap();
@@ -179,7 +179,7 @@ fn finish(
 /// Errors if `y` has fewer than 2 points or holds a non-finite value.
 ///
 /// ```
-/// use gannet::models::naive::naive;
+/// use gannet::models::baselines::naive;
 ///
 /// let fit = naive(&[3.0, 5.0, 4.0, 7.0]).unwrap();
 /// assert_eq!(fit.forecast(3), [7.0, 7.0, 7.0]);
@@ -210,7 +210,7 @@ pub fn naive(y: &[f64]) -> Result<BaselineFit, BaselineError> {
 /// `y` holds a non-finite value.
 ///
 /// ```
-/// use gannet::models::naive::seasonal_naive;
+/// use gannet::models::baselines::seasonal_naive;
 ///
 /// let y = [10.0, 20.0, 30.0, 11.0, 21.0, 31.0];
 /// let fit = seasonal_naive(&y, 3).unwrap();
@@ -238,7 +238,7 @@ pub fn seasonal_naive(y: &[f64], period: u32) -> Result<BaselineFit, BaselineErr
 /// Errors if `y` has fewer than 2 points or holds a non-finite value.
 ///
 /// ```
-/// use gannet::models::naive::drift;
+/// use gannet::models::baselines::drift;
 ///
 /// let fit = drift(&[1.0, 4.0, 3.0, 7.0]).unwrap();
 /// assert_eq!(fit.slope, 2.0);
@@ -270,7 +270,7 @@ pub fn drift(y: &[f64]) -> Result<BaselineFit, BaselineError> {
 /// Errors if `y` has fewer than 2 points or holds a non-finite value.
 ///
 /// ```
-/// use gannet::models::naive::historic_average;
+/// use gannet::models::baselines::historic_average;
 ///
 /// let fit = historic_average(&[2.0, 4.0, 6.0]).unwrap();
 /// assert_eq!(fit.forecast(2), [4.0, 4.0]);

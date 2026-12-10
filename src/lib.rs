@@ -27,7 +27,7 @@
 //!   - [`mod@models::holt_winters`] — [`fn@holt_winters`] and
 //!     [`fn@auto_holt_winters`], which estimates the smoothing parameters, with multi-step
 //!     [`HoltWintersFit::forecast`](models::holt_winters::HoltWintersFit::forecast).
-//!   - [`mod@models::naive`] — the baselines [`fn@naive`],
+//!   - [`models::baselines`] — the baselines [`fn@naive`],
 //!     [`fn@seasonal_naive`], [`fn@drift`], and [`fn@historic_average`].
 //! - [`stats`] — moments, quantiles, and rolling windows; `acf`, `pacf`,
 //!   and `ccf`; the periodogram and Welch PSD.
