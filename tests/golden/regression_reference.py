@@ -1,11 +1,12 @@
 """Reference values for gannet::models::regression.
 
 OLS from statsmodels (coefficients, standard errors, p-values, R²).
-Ridge from scikit-learn's Ridge with the Cholesky solver.
+Ridge from scikit-learn's Ridge with the Cholesky solver, and lasso
+from its Lasso run to a tight tolerance.
 """
 import numpy as np
 import statsmodels.api as sm
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import Lasso, Ridge
 
 
 def lcg(n, seed):
@@ -44,3 +45,8 @@ if __name__ == "__main__":
     dup = np.column_stack([x[:, 0], x[:, 0]])
     r = Ridge(alpha=0.5, solver="cholesky").fit(dup, y)
     show("RIDGE_DUP", [r.intercept_, *r.coef_])
+    for label, lam, intercept in [("LASSO_SMALL", 0.01, True), ("LASSO_MID", 0.1, True), ("LASSO_NC", 0.05, False)]:
+        r = Lasso(alpha=lam, fit_intercept=intercept, tol=1e-15, max_iter=1_000_000).fit(x, y)
+        show(f"{label}", [r.intercept_, *r.coef_])
+    r = Lasso(alpha=0.02, tol=1e-15, max_iter=1_000_000).fit(dup, y)
+    show("LASSO_DUP", [r.intercept_, *r.coef_])

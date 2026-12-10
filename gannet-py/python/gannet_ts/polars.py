@@ -29,7 +29,12 @@ __all__ = [
     "adf",
     "auto_arima_forecast",
     "detect_period",
+    "lag_regression",
+    "lag_regression_forecast",
+    "lasso",
+    "linear_regression",
     "ocsb",
+    "ridge",
     "seasonal_naive_forecast",
     "stl",
 ]
@@ -49,7 +54,7 @@ def _args(value: IntoExpr, by: IntoExpr | None, every: str | None) -> list[pl.Ex
     return [_expr(value)] if by is None else [_expr(value), _expr(by)]
 
 
-def _forecast(name, value, by, every, period, steps, level) -> pl.Expr:
+def _forecast(name, value, by, every, period, steps, level, lag=None) -> pl.Expr:
     if by is not None and every is None:
         raise ValueError("a forecast with `by` also needs `every`, to date the forecast rows")
     return register_plugin_function(
@@ -62,6 +67,7 @@ def _forecast(name, value, by, every, period, steps, level) -> pl.Expr:
             "period": period,
             "steps": steps,
             "level": level,
+            "lag": lag,
         },
         changes_length=True,
     )
@@ -98,6 +104,34 @@ def seasonal_naive_forecast(
     """Forecast by repeating the last season. Same output as
     :func:`auto_arima_forecast`."""
     return _forecast("seasonal_naive_forecast", value, by, every, period, steps, level)
+
+
+def lag_regression_forecast(
+    value: IntoExpr,
+    *,
+    steps: int,
+    lags,
+    rolling_means=(),
+    trend: bool = False,
+    seasonal_dummies: int = 0,
+    fourier: tuple[float, int] | None = None,
+    ridge: float = 0.0,
+    lasso: float = 0.0,
+    fit_intercept: bool = True,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+    level: float = 95.0,
+) -> pl.Expr:
+    """Regress each series on its own lags and forecast ``steps`` ahead.
+
+    The options are those of :func:`gannet_ts.lag_regression_forecast`,
+    without outside regressors. Same output as
+    :func:`auto_arima_forecast`.
+    """
+    from gannet_ts import _lag_terms
+
+    lag = _lag_terms(lags, rolling_means, trend, seasonal_dummies, fourier, ridge, lasso, fit_intercept)
+    return _forecast("lag_regression_forecast", value, by, every, 0, steps, level, lag)
 
 
 def stl(
@@ -169,5 +203,74 @@ def ocsb(
         function_name="ocsb",
         args=_args(value, by, every),
         kwargs={"every": every, "period": period},
+        returns_scalar=True,
+    )
+
+
+def _regression(target, regressors, method, alpha, fit_intercept) -> pl.Expr:
+    if not regressors:
+        raise ValueError("give at least one regressor column")
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name="regression",
+        args=[_expr(target), *(_expr(x) for x in regressors)],
+        kwargs={"method": method, "penalty": float(alpha), "fit_intercept": fit_intercept},
+        returns_scalar=True,
+    )
+
+
+def linear_regression(target: IntoExpr, *regressors: IntoExpr, fit_intercept: bool = True) -> pl.Expr:
+    """Ordinary least squares of ``target`` on the regressor columns.
+
+    Returns one struct with ``intercept``, ``coefficients``,
+    ``std_errors``, ``p_values`` (lists, one entry per regressor in the
+    order given), ``r_squared``, ``sigma2``, and ``df_residual``. In
+    ``group_by(...).agg(...)`` it fits one regression per group.
+    """
+    return _regression(target, regressors, "ols", 0.0, fit_intercept)
+
+
+def ridge(target: IntoExpr, *regressors: IntoExpr, alpha: float, fit_intercept: bool = True) -> pl.Expr:
+    """Ridge regression. Same output as :func:`linear_regression`, with
+    ``std_errors`` and ``p_values`` all NaN."""
+    return _regression(target, regressors, "ridge", alpha, fit_intercept)
+
+
+def lasso(target: IntoExpr, *regressors: IntoExpr, alpha: float, fit_intercept: bool = True) -> pl.Expr:
+    """Lasso regression, which sets weak coefficients to exactly zero.
+    Same output as :func:`ridge`."""
+    return _regression(target, regressors, "lasso", alpha, fit_intercept)
+
+
+def lag_regression(
+    value: IntoExpr,
+    *,
+    lags,
+    rolling_means=(),
+    trend: bool = False,
+    seasonal_dummies: int = 0,
+    fourier: tuple[float, int] | None = None,
+    ridge: float = 0.0,
+    lasso: float = 0.0,
+    fit_intercept: bool = True,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+) -> pl.Expr:
+    """Regress each series on its own lags and return the fitted model.
+
+    Returns one struct with ``intercept``, ``terms`` (a name per
+    coefficient, such as ``lag_1`` or ``season_3``), ``coefficients``,
+    ``r_squared``, ``sigma2``, and ``df_residual``. The options are
+    those of :func:`gannet_ts.lag_regression`, without outside
+    regressors. For forecasts use :func:`lag_regression_forecast`.
+    """
+    from gannet_ts import _lag_terms
+
+    lag = _lag_terms(lags, rolling_means, trend, seasonal_dummies, fourier, ridge, lasso, fit_intercept)
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name="lag_regression",
+        args=_args(value, by, every),
+        kwargs={"every": every, "lag": lag},
         returns_scalar=True,
     )
