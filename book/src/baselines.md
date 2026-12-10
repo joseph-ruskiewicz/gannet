@@ -80,8 +80,7 @@ let folds = expanding_window_split(y.len(), 120, 12);
 for fold in &folds {
     let (train, test) = fold.slices(&y);
     base += mae(test, &seasonal_naive(train, 12).unwrap().forecast(test.len()));
-    let mut opts = AutoArimaOpts::new();
-    opts.seasonal_period = 12;
+    let opts = AutoArimaOpts::seasonal(12);
     model += mae(test, &auto_arima(train, opts).unwrap().forecast(test.len()));
 }
 println!("seasonal naive {:.3}, auto_arima {:.3}", base / folds.len() as f64, model / folds.len() as f64);

@@ -207,3 +207,58 @@ pub enum BaselineError {
     #[error("input contains non-finite values")]
     NonFinite,
 }
+
+/// Errors returned by checked forecast accuracy metrics.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum MetricError {
+    /// The observed and forecast slices have different lengths.
+    #[error("actual and forecast lengths differ: {actual} != {forecast}")]
+    LengthMismatch {
+        /// Number of observations.
+        actual: usize,
+        /// Number of forecast values.
+        forecast: usize,
+    },
+}
+
+/// Errors returned by checked time-series cross-validation splitters.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum SplitError {
+    /// The initial training window must contain at least one observation.
+    #[error("the training window must hold at least 1 point")]
+    EmptyTrainingWindow,
+    /// The forecast horizon must contain at least one observation.
+    #[error("horizon must be at least 1")]
+    EmptyHorizon,
+    /// The step between split points must be positive.
+    #[error("step must be at least 1")]
+    EmptyStep,
+}
+
+/// Errors returned by checked descriptive statistics.
+#[derive(Debug, Error, PartialEq)]
+pub enum DescriptiveError {
+    /// The input series is empty.
+    #[error("input is empty")]
+    EmptyInput,
+    /// The input contains a NaN or infinite value.
+    #[error("input contains a non-finite value")]
+    NonFiniteInput,
+    /// Too few observations were supplied for the requested statistic.
+    #[error("need at least {min} observations, got {n}")]
+    InsufficientObservations {
+        /// Number of observations supplied.
+        n: usize,
+        /// Minimum number of observations required.
+        min: usize,
+    },
+    /// A standardized moment was requested for a constant series.
+    #[error("statistic is undefined for a zero-variance series")]
+    ZeroVariance,
+    /// The quantile level is outside `[0, 1]` or is not finite.
+    #[error("quantile must be in [0, 1]; got {0}")]
+    InvalidQuantile(f64),
+    /// Finite input values overflowed or otherwise produced a non-finite result.
+    #[error("finite input produced a non-finite result")]
+    NonFiniteResult,
+}

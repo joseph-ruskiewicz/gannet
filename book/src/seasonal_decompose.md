@@ -30,11 +30,12 @@ seasonality, or finite output at the edges.
 ```rust,no_run
 use gannet::{seasonal_decompose, SeasonalDecomposeOpts, DecomposeMode, Missing};
 
-let d = seasonal_decompose(&y, SeasonalDecomposeOpts {
-    mode:    DecomposeMode::Multiplicative,
-    missing: Missing::Interpolate,
-    ..SeasonalDecomposeOpts::new(12)
-})?;
+let d = seasonal_decompose(
+    &y,
+    SeasonalDecomposeOpts::new(12)
+        .with_mode(DecomposeMode::Multiplicative)
+        .with_missing(Missing::Interpolate),
+)?;
 # Ok::<(), gannet::SeasonalDecomposeError>(())
 ```
 

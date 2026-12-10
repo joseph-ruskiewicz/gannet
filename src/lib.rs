@@ -91,13 +91,15 @@
 pub mod diagnostics;
 pub mod error;
 pub mod evaluation;
+#[cfg(feature = "models")]
+#[cfg_attr(docsrs, doc(cfg(feature = "models")))]
+pub mod models;
 pub mod smoothing;
 pub mod stats;
 pub mod transformers;
 pub mod transforms;
-#[cfg(feature = "models")]
-#[cfg_attr(docsrs, doc(cfg(feature = "models")))]
-pub mod models;
+
+mod validation;
 
 #[cfg(feature = "arrow")]
 #[cfg_attr(docsrs, doc(cfg(feature = "arrow")))]
@@ -108,16 +110,17 @@ pub mod arrow_compat;
 pub mod polars_compat;
 
 pub use error::{
-    ArimaError, BaselineError, BoxCoxError, HoltWintersError, LoessError, SeasonalDecomposeError, StlError,
+    ArimaError, BaselineError, BoxCoxError, DescriptiveError, HoltWintersError, LoessError,
+    MetricError, SeasonalDecomposeError, SplitError, StlError,
+};
+#[cfg(feature = "models")]
+pub use models::{
+    arima, arima_with_exog, auto_arima, auto_holt_winters, drift, historic_average, holt_winters,
+    naive, seasonal_decompose, seasonal_naive, stl, ArimaFit, ArimaMethod, ArimaOpts,
+    AutoArimaOpts, AutoHoltWintersOpts, Baseline, BaselineFit, DecomposeMode, Decomposition,
+    ForecastResult, HoltWintersFit, HoltWintersOpts, Missing, SeasonalDecomposeOpts,
+    SeasonalWindow, StlOpts,
 };
 pub use smoothing::{loess, loess_at};
 pub use transformers::{BoxCox, MinMaxScaler, StandardScaler};
 pub use transforms::{box_cox, center, inv_box_cox, min_max_scale, z_score, BoxCoxOutput, Lambda};
-#[cfg(feature = "models")]
-pub use models::{
-    arima, arima_with_exog, auto_arima, auto_holt_winters, drift, historic_average, holt_winters,
-    naive, seasonal_naive, seasonal_decompose, stl, Baseline, BaselineFit,
-    ArimaFit, AutoHoltWintersOpts,
-    ArimaMethod, ArimaOpts, AutoArimaOpts, DecomposeMode, Decomposition, ForecastResult,
-    HoltWintersFit, HoltWintersOpts, Missing, SeasonalDecomposeOpts, SeasonalWindow, StlOpts,
-};

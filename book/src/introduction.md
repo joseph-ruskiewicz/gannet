@@ -38,10 +38,10 @@ tells you when to reach for each one and how the pieces fit together.
 - **Slices in, owned `Vec` out.** Inputs are `&[f64]`; outputs are
   `Vec<f64>` (or a struct of vectors). No hidden allocations on the
   hot path beyond the output buffer.
-- **`Opts::new(...)` + struct-update.** Every routine takes a
-  configuration struct with a `new` constructor for the canonical
-  defaults and public fields so callers can override individual
-  parameters with `..Opts::new(...)` syntax.
+- **`Opts::new(...)` + builders.** Every routine takes a
+  configuration struct with a constructor for the canonical defaults.
+  Override individual settings with `with_*` methods and read them
+  back with getters of the same name.
 - **Errors are typed.** Every fallible function returns
   `Result<T, ThisModulesError>`; the error types are `pub` and
   `#[derive(thiserror::Error)]`.

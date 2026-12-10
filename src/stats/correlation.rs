@@ -244,11 +244,7 @@ pub fn pacf(y: &[f64], nlags: usize) -> Vec<f64> {
 /// assert!(c[1] > c[0] && c[1] > c[2]);
 /// ```
 pub fn ccf(x: &[f64], y: &[f64], nlags: usize) -> Vec<f64> {
-    assert_eq!(
-        x.len(),
-        y.len(),
-        "ccf needs series of equal length"
-    );
+    assert_eq!(x.len(), y.len(), "ccf needs series of equal length");
     let n = x.len();
     let (xc, sxx) = centered(x);
     let (yc, syy) = centered(y);
@@ -416,8 +412,14 @@ mod tests {
             let got = acf_confint(&series(60), 5, alpha);
             assert_eq!(got.len(), want.len());
             for (k, (g, w)) in got.iter().zip(&want).enumerate() {
-                assert!((g.0 - w.0).abs() < 1e-8, "alpha {alpha} lag {k}: {g:?} vs {w:?}");
-                assert!((g.1 - w.1).abs() < 1e-8, "alpha {alpha} lag {k}: {g:?} vs {w:?}");
+                assert!(
+                    (g.0 - w.0).abs() < 1e-8,
+                    "alpha {alpha} lag {k}: {g:?} vs {w:?}"
+                );
+                assert!(
+                    (g.1 - w.1).abs() < 1e-8,
+                    "alpha {alpha} lag {k}: {g:?} vs {w:?}"
+                );
             }
         }
     }
@@ -501,7 +503,10 @@ mod tests {
     fn ccf_edge_cases() {
         assert!(ccf(&[1.0; 5], &series(5), 2).iter().all(|v| v.is_nan()));
         assert!(ccf(&[], &[], 1).iter().all(|v| v.is_nan()));
-        assert_eq!(&ccf(&[1.0, 2.0, 4.0], &[3.0, 1.0, 2.0], 4)[3..], &[0.0, 0.0]);
+        assert_eq!(
+            &ccf(&[1.0, 2.0, 4.0], &[3.0, 1.0, 2.0], 4)[3..],
+            &[0.0, 0.0]
+        );
     }
 
     #[test]

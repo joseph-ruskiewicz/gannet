@@ -21,26 +21,86 @@
 use crate::error::HoltWintersError;
 use crate::models::arima::nelder_mead;
 use crate::models::seasonal::DecomposeMode;
+use crate::validation::{check_finite, check_positive, InputIssue};
 
 /// Options for [`holt_winters`].
 #[derive(Debug, Clone)]
 pub struct HoltWintersOpts {
     /// Level smoothing in `[0, 1]`.
-    pub alpha: f64,
+    alpha: f64,
     /// Trend smoothing in `[0, 1]`. `0` disables the trend term.
-    pub beta: f64,
+    beta: f64,
     /// Seasonal smoothing in `[0, 1]`. `0` disables the seasonal term.
-    pub gamma: f64,
+    gamma: f64,
     /// Length of one seasonal cycle. Required for seasonal smoothing
     /// (`gamma > 0`); ignored otherwise. The series must contain at
     /// least `2 * seasonal_periods` samples when seasonal smoothing is
     /// active.
-    pub seasonal_periods: u32,
+    seasonal_periods: u32,
     /// Seasonal combination mode (additive or multiplicative).
-    pub mode: DecomposeMode,
+    mode: DecomposeMode,
 }
 
 impl HoltWintersOpts {
+    /// Set the level smoothing parameter.
+    ///
+    /// Level smoothing in `[0, 1]`.
+    pub fn with_alpha(mut self, value: f64) -> Self {
+        self.alpha = value;
+        self
+    }
+    /// Set the trend smoothing parameter.
+    ///
+    /// Trend smoothing in `[0, 1]`. `0` disables the trend term.
+    pub fn with_beta(mut self, value: f64) -> Self {
+        self.beta = value;
+        self
+    }
+    /// Set the seasonal smoothing parameter.
+    ///
+    /// Seasonal smoothing in `[0, 1]`. `0` disables the seasonal term.
+    pub fn with_gamma(mut self, value: f64) -> Self {
+        self.gamma = value;
+        self
+    }
+    /// Set the length of a seasonal cycle.
+    ///
+    /// Length of one seasonal cycle. Required for seasonal smoothing
+    /// (`gamma > 0`); ignored otherwise. The series must contain at
+    /// least `2 * seasonal_periods` samples when seasonal smoothing is
+    /// active.
+    pub fn with_seasonal_periods(mut self, value: u32) -> Self {
+        self.seasonal_periods = value;
+        self
+    }
+    /// Set additive or multiplicative seasonal mode.
+    ///
+    /// Seasonal combination mode (additive or multiplicative).
+    pub fn with_mode(mut self, value: DecomposeMode) -> Self {
+        self.mode = value;
+        self
+    }
+    /// Level smoothing parameter.
+    pub fn alpha(&self) -> f64 {
+        self.alpha
+    }
+    /// Trend smoothing parameter.
+    pub fn beta(&self) -> f64 {
+        self.beta
+    }
+    /// Seasonal smoothing parameter.
+    pub fn gamma(&self) -> f64 {
+        self.gamma
+    }
+    /// Seasonal cycle length.
+    pub fn seasonal_periods(&self) -> u32 {
+        self.seasonal_periods
+    }
+    /// Seasonal combination mode.
+    pub fn mode(&self) -> DecomposeMode {
+        self.mode
+    }
+
     /// Options for simple exponential smoothing with the given `alpha`.
     /// Trend (`beta`) and seasonality (`gamma`) are disabled; set them
     /// with the builder methods to enable double/triple smoothing.
@@ -200,16 +260,15 @@ struct State {
 
 /// Reject non-finite input, and non-positive input in multiplicative mode.
 fn check_data(y: &[f64], spec: &Spec) -> Result<(), HoltWintersError> {
-    if y.iter().any(|v| !v.is_finite()) {
-        return Err(HoltWintersError::NonFinite);
-    }
-    if spec.multiplicative {
-        let min = y.iter().copied().fold(f64::INFINITY, f64::min);
-        if min <= 0.0 {
-            return Err(HoltWintersError::NonPositiveForMultiplicative { min });
-        }
-    }
-    Ok(())
+    let checked = if spec.multiplicative {
+        check_positive(y)
+    } else {
+        check_finite(y)
+    };
+    checked.map_err(|issue| match issue {
+        InputIssue::NonFinite => HoltWintersError::NonFinite,
+        InputIssue::NonPositive { min } => HoltWintersError::NonPositiveForMultiplicative { min },
+    })
 }
 
 /// Textbook starting state: see the module docs.
@@ -337,27 +396,97 @@ fn run(
 /// any smoothing parameters to hold fixed.
 ///
 /// Start from [`ses`](Self::ses), [`holt`](Self::holt), or
-/// [`seasonal`](Self::seasonal) and adjust fields from there.
+/// [`seasonal`](Self::seasonal) and adjust settings with `with_*` methods.
 #[derive(Debug, Clone)]
 pub struct AutoHoltWintersOpts {
     /// Include a trend term and estimate `beta`.
-    pub trend: bool,
+    trend: bool,
     /// Length of one seasonal cycle. `2` or more adds a seasonal term and
     /// estimates `gamma`; `0` or `1` leaves it out.
-    pub seasonal_periods: u32,
+    seasonal_periods: u32,
     /// Seasonal combination mode (additive or multiplicative).
-    pub mode: DecomposeMode,
+    mode: DecomposeMode,
     /// Hold `alpha` at this value. `None` estimates it.
-    pub alpha: Option<f64>,
+    alpha: Option<f64>,
     /// Hold `beta` at this value. `None` estimates it. Ignored without a
     /// trend term.
-    pub beta: Option<f64>,
+    beta: Option<f64>,
     /// Hold `gamma` at this value. `None` estimates it. Ignored without a
     /// seasonal term.
-    pub gamma: Option<f64>,
+    gamma: Option<f64>,
 }
 
 impl AutoHoltWintersOpts {
+    /// Include or omit a trend component.
+    ///
+    /// Include a trend term and estimate `beta`.
+    pub fn with_trend(mut self, value: bool) -> Self {
+        self.trend = value;
+        self
+    }
+    /// Set the seasonal cycle length. Values below 2 disable seasonality.
+    ///
+    /// Length of one seasonal cycle. `2` or more adds a seasonal term and
+    /// estimates `gamma`; `0` or `1` leaves it out.
+    pub fn with_seasonal_periods(mut self, value: u32) -> Self {
+        self.seasonal_periods = value;
+        self
+    }
+    /// Set additive or multiplicative seasonal mode.
+    ///
+    /// Seasonal combination mode (additive or multiplicative).
+    pub fn with_mode(mut self, value: DecomposeMode) -> Self {
+        self.mode = value;
+        self
+    }
+    /// Fix the level smoothing parameter, or pass `None` to estimate it.
+    ///
+    /// Hold `alpha` at this value. `None` estimates it.
+    pub fn with_alpha(mut self, value: Option<f64>) -> Self {
+        self.alpha = value;
+        self
+    }
+    /// Fix the trend smoothing parameter, or pass `None` to estimate it.
+    ///
+    /// Hold `beta` at this value. `None` estimates it. Ignored without a
+    /// trend term.
+    pub fn with_beta(mut self, value: Option<f64>) -> Self {
+        self.beta = value;
+        self
+    }
+    /// Fix the seasonal smoothing parameter, or pass `None` to estimate it.
+    ///
+    /// Hold `gamma` at this value. `None` estimates it. Ignored without a
+    /// seasonal term.
+    pub fn with_gamma(mut self, value: Option<f64>) -> Self {
+        self.gamma = value;
+        self
+    }
+    /// Whether the model includes a trend.
+    pub fn trend(&self) -> bool {
+        self.trend
+    }
+    /// Seasonal cycle length.
+    pub fn seasonal_periods(&self) -> u32 {
+        self.seasonal_periods
+    }
+    /// Seasonal combination mode.
+    pub fn mode(&self) -> DecomposeMode {
+        self.mode
+    }
+    /// Fixed level smoothing parameter.
+    pub fn alpha(&self) -> Option<f64> {
+        self.alpha
+    }
+    /// Fixed trend smoothing parameter.
+    pub fn beta(&self) -> Option<f64> {
+        self.beta
+    }
+    /// Fixed seasonal smoothing parameter.
+    pub fn gamma(&self) -> Option<f64> {
+        self.gamma
+    }
+
     /// Simple exponential smoothing: estimate `alpha` only.
     pub fn ses() -> Self {
         Self {
@@ -441,7 +570,12 @@ const BAD: f64 = 1e300;
 ///     .collect();
 ///
 /// let fit = auto_holt_winters(&y, AutoHoltWintersOpts::seasonal(12)).unwrap();
-/// println!("alpha = {}, beta = {}, gamma = {}", fit.opts.alpha, fit.opts.beta, fit.opts.gamma);
+/// println!(
+///     "alpha = {}, beta = {}, gamma = {}",
+///     fit.opts.alpha(),
+///     fit.opts.beta(),
+///     fit.opts.gamma()
+/// );
 /// let forecast = fit.forecast(12);
 /// assert_eq!(forecast.len(), 12);
 /// ```

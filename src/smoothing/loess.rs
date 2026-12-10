@@ -11,17 +11,14 @@
 //! No robustness iterations — this is single-pass (non-robust) LOESS.
 
 use crate::error::LoessError;
+use crate::validation::check_finite;
 use rayon::prelude::*;
 
 /// Smooth the input series at every integer position `0..n`.
 ///
 /// `span` is the fraction of points used in each local fit (0 < span <= 1);
 /// `degree` is the polynomial degree (0, 1, or 2).
-pub fn loess(
-    y: &[f64],
-    span: f64,
-    degree: u8,
-) -> Result<Vec<f64>, LoessError> {
+pub fn loess(y: &[f64], span: f64, degree: u8) -> Result<Vec<f64>, LoessError> {
     validate_loess_args(y, span, degree)?;
     let n = y.len();
     let degree_us = degree as usize;
@@ -35,12 +32,7 @@ pub fn loess(
 /// `xq` may be outside `[0, n-1]` — the window snaps to the nearest
 /// boundary slice, giving LOESS extrapolation by extension of the
 /// boundary fit. Used by STL's cycle-subseries one-period extrapolation.
-pub fn loess_at(
-    y: &[f64],
-    xq: f64,
-    span: f64,
-    degree: u8,
-) -> Result<f64, LoessError> {
+pub fn loess_at(y: &[f64], xq: f64, span: f64, degree: u8) -> Result<f64, LoessError> {
     validate_loess_args(y, span, degree)?;
     let n = y.len();
     let degree_us = degree as usize;
@@ -69,11 +61,7 @@ pub(crate) fn loess_window(n: usize, xq: f64, k: usize) -> (usize, usize) {
 
 /// Solve an `n x n` linear system `mat * x = rhs` via Gaussian elimination
 /// with partial pivoting. Returns `None` if the matrix is singular.
-pub(crate) fn gauss_solve_n(
-    n: usize,
-    mut mat: Vec<f64>,
-    mut rhs: Vec<f64>,
-) -> Option<Vec<f64>> {
+pub(crate) fn gauss_solve_n(n: usize, mut mat: Vec<f64>, mut rhs: Vec<f64>) -> Option<Vec<f64>> {
     for i in 0..n {
         let mut pivot = i;
         let mut best = mat[i * n + i].abs();
@@ -111,11 +99,7 @@ pub(crate) fn gauss_solve_n(
     Some(x)
 }
 
-fn validate_loess_args(
-    y: &[f64],
-    span: f64,
-    degree: u8,
-) -> Result<(), LoessError> {
+fn validate_loess_args(y: &[f64], span: f64, degree: u8) -> Result<(), LoessError> {
     if !(span > 0.0 && span <= 1.0) {
         return Err(LoessError::InvalidSpan(span));
     }
@@ -125,9 +109,7 @@ fn validate_loess_args(
     if y.is_empty() {
         return Err(LoessError::Empty);
     }
-    if y.iter().any(|v| !v.is_finite()) {
-        return Err(LoessError::NonFinite);
-    }
+    check_finite(y).map_err(|_| LoessError::NonFinite)?;
     Ok(())
 }
 
@@ -135,12 +117,7 @@ fn validate_loess_args(
 /// `k` closest indices in `y` and tricube distance weights. Returns the
 /// fitted value at `xq` (the intercept of the centred fit). Falls back to
 /// a weighted mean if the polynomial system is singular.
-pub(crate) fn local_poly_fit_at_xf64(
-    y: &[f64],
-    xq: f64,
-    k: usize,
-    degree: usize,
-) -> f64 {
+pub(crate) fn local_poly_fit_at_xf64(y: &[f64], xq: f64, k: usize, degree: usize) -> f64 {
     local_poly_fit_at_xf64_weighted(y, xq, k, degree, None)
 }
 
@@ -192,7 +169,11 @@ pub(crate) fn local_poly_fit_at_xf64_weighted(
             wsum += w;
             wysum += w * y[i];
         }
-        return if wsum > 0.0 { wysum / wsum } else { y[nearest_idx()] };
+        return if wsum > 0.0 {
+            wysum / wsum
+        } else {
+            y[nearest_idx()]
+        };
     }
 
     let mut xtwx = vec![0.0; m * m];

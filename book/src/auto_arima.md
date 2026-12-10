@@ -8,7 +8,7 @@ if you've asked for seasonal) by minimising AICc.
 use gannet::{auto_arima, AutoArimaOpts};
 
 let fit = auto_arima(&y, AutoArimaOpts::new())?;
-println!("chose ARIMA({}, {}, {})", fit.opts.p, fit.opts.d, fit.opts.q);
+println!("chose ARIMA({}, {}, {})", fit.opts.p(), fit.opts.d(), fit.opts.q());
 let forecast = fit.forecast(12);
 # Ok::<(), gannet::ArimaError>(())
 ```
@@ -44,16 +44,14 @@ The returned `ArimaFit` is the lowest-AICc model found. Inspect
 ```rust,no_run
 use gannet::{auto_arima, AutoArimaOpts, ArimaMethod};
 
-let opts = AutoArimaOpts {
-    method:           ArimaMethod::Css,    // estimation method per candidate
-    max_p:            5,
-    max_q:            5,
-    max_seasonal_p:   2,
-    max_seasonal_q:   2,
-    include_constant: None,                 // None = let the search decide
-    max_iter:         50,                   // cap on stepwise iterations
-    ..AutoArimaOpts::seasonal(12)
-};
+let opts = AutoArimaOpts::seasonal(12)
+    .with_method(ArimaMethod::Css) // estimation method per candidate
+    .with_max_p(5)
+    .with_max_q(5)
+    .with_max_seasonal_p(2)
+    .with_max_seasonal_q(2)
+    .with_include_constant(None) // None = let the search decide
+    .with_max_iter(50); // cap on stepwise iterations
 let fit = auto_arima(&y, opts)?;
 # Ok::<(), gannet::ArimaError>(())
 ```

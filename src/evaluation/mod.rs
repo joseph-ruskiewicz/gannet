@@ -20,7 +20,13 @@
 mod metrics;
 mod splitters;
 
-pub use metrics::{mae, mape, mase, mse, pinball_loss, rmse, rmsse, smape};
+pub use metrics::{
+    mae, mape, mase, mse, pinball_loss, rmse, rmsse, smape, try_mae, try_mape, try_mase, try_mse,
+    try_pinball_loss, try_rmse, try_rmsse, try_smape,
+};
 pub use splitters::{
-    expanding_window_split, sliding_window_split, ExpandingWindowSplit, SlidingWindowSplit, Split,
+    expanding_window_split, expanding_window_split_iter, sliding_window_split,
+    sliding_window_split_iter, try_expanding_window_split, try_expanding_window_split_iter,
+    try_sliding_window_split, try_sliding_window_split_iter, ExpandingWindowSplit,
+    SlidingWindowSplit, Split, SplitIter,
 };

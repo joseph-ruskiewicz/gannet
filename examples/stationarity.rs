@@ -11,9 +11,7 @@
 //!
 //!   cargo run --release --example stationarity
 
-use gannet::diagnostics::{
-    kpss, ndiffs, nsdiffs, seasonal_strength, KpssRegression,
-};
+use gannet::diagnostics::{kpss, ndiffs, nsdiffs, seasonal_strength, KpssRegression};
 
 fn main() {
     // ── Build three series with a deterministic noise generator. ────
@@ -44,9 +42,9 @@ fn main() {
     println!("KPSS test (level stationarity; α = 0.05):\n");
     println!("                            statistic    crit(5%)   p ≈    reject?");
     for (name, y) in [
-        ("white noise",      white_noise.as_slice()),
-        ("random walk",      random_walk.as_slice()),
-        ("Δ(random walk)",   diff_rw.as_slice()),
+        ("white noise", white_noise.as_slice()),
+        ("random walk", random_walk.as_slice()),
+        ("Δ(random walk)", diff_rw.as_slice()),
     ] {
         let r = kpss(y, KpssRegression::Constant);
         println!(
@@ -54,7 +52,11 @@ fn main() {
             r.statistic,
             r.critical_5pct,
             r.p_value,
-            if r.reject_stationarity { "yes (difference)" } else { "no" },
+            if r.reject_stationarity {
+                "yes (difference)"
+            } else {
+                "no"
+            },
         );
     }
     println!("\n→ The random walk clearly needs differencing.");
@@ -65,9 +67,9 @@ fn main() {
     // ── ndiffs picks d automatically by iterated KPSS. ──────────────
     println!("\nndiffs picks `d` by iterating KPSS until stationary (cap = 2):");
     for (name, y) in [
-        ("white noise",     white_noise.as_slice()),
-        ("random walk",     random_walk.as_slice()),
-        ("Δ(random walk)",  diff_rw.as_slice()),
+        ("white noise", white_noise.as_slice()),
+        ("random walk", random_walk.as_slice()),
+        ("Δ(random walk)", diff_rw.as_slice()),
     ] {
         println!("  {name:<25} → d = {}", ndiffs(y, 2));
     }

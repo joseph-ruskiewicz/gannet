@@ -158,7 +158,10 @@ mod tests {
         // `scipy.stats.f.sf(x, d1, d2)`.
         for (x, d1, d2, want) in F_REF {
             let got = f_sf(x, d1, d2);
-            assert!((got - want).abs() <= 1e-12 * want.max(1e-3), "{x} {d1} {d2}: {got} vs {want}");
+            assert!(
+                (got - want).abs() <= 1e-12 * want.max(1e-3),
+                "{x} {d1} {d2}: {got} vs {want}"
+            );
         }
         assert_eq!(f_sf(0.0, 2.0, 5.0), 1.0);
         assert_eq!(f_sf(f64::INFINITY, 2.0, 5.0), 0.0);

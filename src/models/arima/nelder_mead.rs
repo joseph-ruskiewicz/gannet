@@ -30,7 +30,7 @@ where
 
     let alpha = 1.0; // reflection
     let gamma = 2.0; // expansion
-    let rho = 0.5;   // contraction
+    let rho = 0.5; // contraction
     let sigma = 0.5; // shrink
 
     let mut iter = 0;
@@ -61,7 +61,9 @@ where
 
         // 4. Reflection.
         let worst = &simplex[n];
-        let xr: Vec<f64> = (0..n).map(|i| centroid[i] + alpha * (centroid[i] - worst[i])).collect();
+        let xr: Vec<f64> = (0..n)
+            .map(|i| centroid[i] + alpha * (centroid[i] - worst[i]))
+            .collect();
         let fr = f(&xr);
         if fvals[0] <= fr && fr < fvals[n - 1] {
             simplex[n] = xr;
@@ -72,7 +74,9 @@ where
 
         // 5. Expansion.
         if fr < fvals[0] {
-            let xe: Vec<f64> = (0..n).map(|i| centroid[i] + gamma * (xr[i] - centroid[i])).collect();
+            let xe: Vec<f64> = (0..n)
+                .map(|i| centroid[i] + gamma * (xr[i] - centroid[i]))
+                .collect();
             let fe = f(&xe);
             if fe < fr {
                 simplex[n] = xe;
@@ -86,7 +90,9 @@ where
         }
 
         // 6. Contraction.
-        let xc: Vec<f64> = (0..n).map(|i| centroid[i] + rho * (worst[i] - centroid[i])).collect();
+        let xc: Vec<f64> = (0..n)
+            .map(|i| centroid[i] + rho * (worst[i] - centroid[i]))
+            .collect();
         let fc = f(&xc);
         if fc < fvals[n] {
             simplex[n] = xc;
@@ -120,7 +126,10 @@ fn vertex_spread(simplex: &[Vec<f64>]) -> f64 {
     let mut max = 0.0f64;
     for j in 0..n {
         let lo = simplex.iter().map(|v| v[j]).fold(f64::INFINITY, f64::min);
-        let hi = simplex.iter().map(|v| v[j]).fold(f64::NEG_INFINITY, f64::max);
+        let hi = simplex
+            .iter()
+            .map(|v| v[j])
+            .fold(f64::NEG_INFINITY, f64::max);
         let spread = hi - lo;
         if spread > max {
             max = spread;

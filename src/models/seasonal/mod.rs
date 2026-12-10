@@ -126,7 +126,10 @@ pub enum Missing {
 pub(crate) fn interpolate_missing(y: &[f64]) -> Option<Vec<f64>> {
     let n = y.len();
     let first = y.iter().position(|v| v.is_finite())?;
-    let last = y.iter().rposition(|v| v.is_finite()).expect("first exists ⇒ last exists");
+    let last = y
+        .iter()
+        .rposition(|v| v.is_finite())
+        .expect("first exists ⇒ last exists");
 
     let mut out = y.to_vec();
     let lead = out[first];
@@ -163,21 +166,21 @@ pub(crate) fn interpolate_missing(y: &[f64]) -> Option<Vec<f64>> {
 }
 
 /// Options for `stl`. Construct via `StlOpts::new(period)` for Cleveland
-/// defaults and override individual fields with struct-update syntax.
+/// defaults and override values with the `with_*` methods.
 #[derive(Debug, Clone)]
 pub struct StlOpts {
     /// The seasonal period (number of observations per cycle).
-    pub period: u32,
+    period: u32,
     /// Cycle-subseries smoothing policy. `Window(n)` (default) uses a
     /// LOESS of the given odd span (`n >= 7`); `Periodic` forces an
     /// exactly-repeating seasonal pattern (per-phase mean).
-    pub seasonal_window: SeasonalWindow,
+    seasonal_window: SeasonalWindow,
     /// LOESS span for the trend smoother. `None` uses Cleveland's
     /// recommended formula: smallest odd >=
     /// `1.5 * period / (1 - 1.5 / seasonal_window)`.
-    pub trend_window: Option<u32>,
+    trend_window: Option<u32>,
     /// Number of inner-loop iterations. Cleveland recommends 2.
-    pub inner_iters: u32,
+    inner_iters: u32,
     /// Number of robust outer-loop iterations (Cleveland 1990 §3.5).
     /// `0` (default) skips the outer loop and produces a non-robust
     /// decomposition. `15` matches the default used by R's stl(robust=TRUE)
@@ -185,20 +188,20 @@ pub struct StlOpts {
     /// per-point robustness weights from the previous residuals using the
     /// bisquare (Tukey biweight) function, then re-runs the inner loop with
     /// those weights folded into the cycle-subseries and trend LOESS fits.
-    pub outer_iters: u32,
+    outer_iters: u32,
     /// Additive or multiplicative decomposition model.
-    pub mode: DecomposeMode,
+    mode: DecomposeMode,
     /// Cleveland 1990 "jump" parameter for the cycle-subseries smoother:
     /// fit LOESS at every `seasonal_jump`-th point in each subseries and
     /// linearly interpolate between them. Must be `>= 1`; `1` is exact.
     /// Cleveland recommends `round(period / 10)` for typical workloads.
-    pub seasonal_jump: u32,
+    seasonal_jump: u32,
     /// Jump parameter for the trend LOESS. Must be `>= 1`; `1` is exact.
-    pub trend_jump: u32,
+    trend_jump: u32,
     /// Jump parameter for the low-pass LOESS. Must be `>= 1`; `1` is exact.
-    pub low_pass_jump: u32,
+    low_pass_jump: u32,
     /// How to handle non-finite values in the input. Defaults to `Error`.
-    pub missing: Missing,
+    missing: Missing,
 }
 
 impl StlOpts {
@@ -217,6 +220,124 @@ impl StlOpts {
             missing: Missing::Error,
         }
     }
+
+    /// Return the seasonal period.
+    pub fn period(&self) -> u32 {
+        self.period
+    }
+    /// Return the seasonal smoothing policy.
+    pub fn seasonal_window(&self) -> SeasonalWindow {
+        self.seasonal_window
+    }
+    /// Return the trend smoother span, if explicitly set.
+    pub fn trend_window(&self) -> Option<u32> {
+        self.trend_window
+    }
+    /// Return the number of inner iterations.
+    pub fn inner_iters(&self) -> u32 {
+        self.inner_iters
+    }
+    /// Return the number of robust outer iterations.
+    pub fn outer_iters(&self) -> u32 {
+        self.outer_iters
+    }
+    /// Return the decomposition mode.
+    pub fn mode(&self) -> DecomposeMode {
+        self.mode
+    }
+    /// Return the seasonal smoother jump.
+    pub fn seasonal_jump(&self) -> u32 {
+        self.seasonal_jump
+    }
+    /// Return the trend smoother jump.
+    pub fn trend_jump(&self) -> u32 {
+        self.trend_jump
+    }
+    /// Return the low-pass smoother jump.
+    pub fn low_pass_jump(&self) -> u32 {
+        self.low_pass_jump
+    }
+    /// Return the non-finite input policy.
+    pub fn missing(&self) -> Missing {
+        self.missing
+    }
+
+    /// Set the seasonal smoothing policy.
+    ///
+    /// Cycle-subseries smoothing policy. `Window(n)` (default) uses a
+    /// LOESS of the given odd span (`n >= 7`); `Periodic` forces an
+    /// exactly-repeating seasonal pattern (per-phase mean).
+    pub fn with_seasonal_window(mut self, value: SeasonalWindow) -> Self {
+        self.seasonal_window = value;
+        self
+    }
+    /// Set the trend smoother span, or clear it to use the recommended default.
+    ///
+    /// LOESS span for the trend smoother. `None` uses Cleveland's
+    /// recommended formula: smallest odd >=
+    /// `1.5 * period / (1 - 1.5 / seasonal_window)`.
+    pub fn with_trend_window(mut self, value: Option<u32>) -> Self {
+        self.trend_window = value;
+        self
+    }
+    /// Set the number of inner iterations.
+    ///
+    /// Number of inner-loop iterations. Cleveland recommends 2.
+    pub fn with_inner_iters(mut self, value: u32) -> Self {
+        self.inner_iters = value;
+        self
+    }
+    /// Set the number of robust outer iterations.
+    ///
+    /// Number of robust outer-loop iterations (Cleveland 1990 §3.5).
+    /// `0` (default) skips the outer loop and produces a non-robust
+    /// decomposition. `15` matches the default used by R's stl(robust=TRUE)
+    /// and statsmodels' STL(robust=True). Each outer iteration recomputes
+    /// per-point robustness weights from the previous residuals using the
+    /// bisquare (Tukey biweight) function, then re-runs the inner loop with
+    /// those weights folded into the cycle-subseries and trend LOESS fits.
+    pub fn with_outer_iters(mut self, value: u32) -> Self {
+        self.outer_iters = value;
+        self
+    }
+    /// Set the decomposition mode.
+    ///
+    /// Additive or multiplicative decomposition model.
+    pub fn with_mode(mut self, value: DecomposeMode) -> Self {
+        self.mode = value;
+        self
+    }
+    /// Set the seasonal smoother jump.
+    ///
+    /// Cleveland 1990 "jump" parameter for the cycle-subseries smoother:
+    /// fit LOESS at every `seasonal_jump`-th point in each subseries and
+    /// linearly interpolate between them. Must be `>= 1`; `1` is exact.
+    /// Cleveland recommends `round(period / 10)` for typical workloads.
+    pub fn with_seasonal_jump(mut self, value: u32) -> Self {
+        self.seasonal_jump = value;
+        self
+    }
+    /// Set the trend smoother jump.
+    ///
+    /// Jump parameter for the trend LOESS. Must be `>= 1`; `1` is exact.
+    pub fn with_trend_jump(mut self, value: u32) -> Self {
+        self.trend_jump = value;
+        self
+    }
+    /// Set the low-pass smoother jump.
+    ///
+    /// Jump parameter for the low-pass LOESS. Must be `>= 1`; `1` is exact.
+    pub fn with_low_pass_jump(mut self, value: u32) -> Self {
+        self.low_pass_jump = value;
+        self
+    }
+    /// Set the non-finite input policy.
+    ///
+    /// How to handle non-finite values in the input. Defaults to `Error`.
+    pub fn with_missing(mut self, value: Missing) -> Self {
+        self.missing = value;
+        self
+    }
 }
 
 /// Options for `seasonal_decompose`. Construct via
@@ -224,11 +345,11 @@ impl StlOpts {
 #[derive(Debug, Clone)]
 pub struct SeasonalDecomposeOpts {
     /// The seasonal period (number of observations per cycle).
-    pub period: u32,
+    period: u32,
     /// Additive or multiplicative decomposition model.
-    pub mode: DecomposeMode,
+    mode: DecomposeMode,
     /// How to handle non-finite values in the input. Defaults to `Error`.
-    pub missing: Missing,
+    missing: Missing,
 }
 
 impl SeasonalDecomposeOpts {
@@ -239,5 +360,32 @@ impl SeasonalDecomposeOpts {
             mode: DecomposeMode::Additive,
             missing: Missing::Error,
         }
+    }
+
+    /// Return the seasonal period.
+    pub fn period(&self) -> u32 {
+        self.period
+    }
+    /// Return the decomposition mode.
+    pub fn mode(&self) -> DecomposeMode {
+        self.mode
+    }
+    /// Return the non-finite input policy.
+    pub fn missing(&self) -> Missing {
+        self.missing
+    }
+    /// Set the decomposition mode.
+    ///
+    /// Additive or multiplicative decomposition model.
+    pub fn with_mode(mut self, value: DecomposeMode) -> Self {
+        self.mode = value;
+        self
+    }
+    /// Set the non-finite input policy.
+    ///
+    /// How to handle non-finite values in the input. Defaults to `Error`.
+    pub fn with_missing(mut self, value: Missing) -> Self {
+        self.missing = value;
+        self
     }
 }

@@ -85,17 +85,15 @@ fn stl_returns_dataframe_with_expected_schema() {
 
     let d = stl(&series, StlOpts::new(period)).unwrap();
     assert_eq!(d.trend.len(), n);
-    assert_eq!(d.trend.name().as_str(),    "trend");
+    assert_eq!(d.trend.name().as_str(), "trend");
     assert_eq!(d.seasonal.name().as_str(), "seasonal");
     assert_eq!(d.residual.name().as_str(), "residual");
 
-    let trend    = f64s(&d.trend);
+    let trend = f64s(&d.trend);
     let seasonal = f64s(&d.seasonal);
     let residual = f64s(&d.residual);
     for i in 0..n {
-        let recon = trend.get(i).unwrap()
-            + seasonal.get(i).unwrap()
-            + residual.get(i).unwrap();
+        let recon = trend.get(i).unwrap() + seasonal.get(i).unwrap() + residual.get(i).unwrap();
         assert!((recon - y[i]).abs() < 1e-9);
     }
 }
@@ -111,7 +109,7 @@ fn seasonal_decompose_preserves_nan_edges() {
     let series = Series::new("y".into(), y);
 
     let mut opts = SeasonalDecomposeOpts::new(period);
-    opts.mode = DecomposeMode::Additive;
+    opts = opts.with_mode(DecomposeMode::Additive);
     let d = seasonal_decompose(&series, opts).unwrap();
     assert_eq!(d.trend.len(), n);
 
@@ -156,7 +154,8 @@ fn loess_batch_matches_scalar_column_by_column() {
         for (i, v) in ca.into_no_null_iter().enumerate() {
             assert!(
                 (v - scalar[i]).abs() < 1e-12,
-                "col {name}, row {i}: batch={v} scalar={}", scalar[i]
+                "col {name}, row {i}: batch={v} scalar={}",
+                scalar[i]
             );
         }
     }
@@ -179,7 +178,7 @@ fn stl_batch_matches_scalar_column_by_column() {
         let s = float_col(&res.seasonal, name);
         let r = float_col(&res.residual, name);
         for i in 0..n {
-            assert!((t.get(i).unwrap() - d.trend[i]).abs()    < 1e-12);
+            assert!((t.get(i).unwrap() - d.trend[i]).abs() < 1e-12);
             assert!((s.get(i).unwrap() - d.seasonal[i]).abs() < 1e-12);
             assert!((r.get(i).unwrap() - d.residual[i]).abs() < 1e-12);
         }
@@ -196,7 +195,7 @@ fn seasonal_decompose_batch_preserves_nan_edges_per_column() {
     let df = df_of_series(&["s1", "s2"], vec![s1, s2]);
 
     let mut opts = SeasonalDecomposeOpts::new(period);
-    opts.mode = DecomposeMode::Additive;
+    opts = opts.with_mode(DecomposeMode::Additive);
     let res = seasonal_decompose_batch(&df, opts).unwrap();
 
     for name in ["s1", "s2"] {
@@ -267,7 +266,10 @@ fn loess_interpolate_handles_polars_nulls() {
     let ca = out.f64().unwrap();
     for i in 0..n {
         let v = ca.get(i).unwrap();
-        assert!(v.is_finite(), "loess output at i={i} should be finite, got {v}");
+        assert!(
+            v.is_finite(),
+            "loess output at i={i} should be finite, got {v}"
+        );
     }
 }
 
@@ -290,7 +292,10 @@ fn loess_batch_interpolate_handles_polars_nulls() {
     for name in ["clean", "gappy"] {
         let ca = out.column(name).unwrap().f64().unwrap();
         for i in 0..n {
-            assert!(ca.get(i).unwrap().is_finite(), "{name}[{i}] should be finite");
+            assert!(
+                ca.get(i).unwrap().is_finite(),
+                "{name}[{i}] should be finite"
+            );
         }
     }
 }
@@ -318,26 +323,32 @@ fn stl_interpolate_handles_polars_nulls() {
 
     let s = Series::new("y".into(), with_nulls);
 
-    let opts = StlOpts {
-        missing: Missing::Interpolate,
-        ..StlOpts::new(period as u32)
-    };
+    let opts = (StlOpts::new(period as u32).with_missing(Missing::Interpolate));
     let d = stl(&s, opts).unwrap();
     assert_eq!(d.trend.len(), n);
 
-    let trend    = f64s(&d.trend);
+    let trend = f64s(&d.trend);
     let seasonal = f64s(&d.seasonal);
     let residual = f64s(&d.residual);
 
     let null_positions = [20usize, 21, 80];
     for i in 0..n {
-        assert!(trend.get(i).unwrap().is_finite(), "trend at i={i} should be finite");
-        assert!(seasonal.get(i).unwrap().is_finite(), "seasonal at i={i} should be finite");
+        assert!(
+            trend.get(i).unwrap().is_finite(),
+            "trend at i={i} should be finite"
+        );
+        assert!(
+            seasonal.get(i).unwrap().is_finite(),
+            "seasonal at i={i} should be finite"
+        );
 
         let was_null = null_positions.contains(&i);
         let r = residual.get(i).unwrap();
         if was_null {
-            assert!(r.is_nan(), "residual at originally-null i={i} should be NaN; got {r}");
+            assert!(
+                r.is_nan(),
+                "residual at originally-null i={i} should be NaN; got {r}"
+            );
         } else {
             assert!(r.is_finite(), "residual at i={i} should be finite");
         }
@@ -374,10 +385,7 @@ fn stl_batch_interpolate_handles_polars_nulls() {
     )
     .unwrap();
 
-    let opts = StlOpts {
-        missing: Missing::Interpolate,
-        ..StlOpts::new(period)
-    };
+    let opts = (StlOpts::new(period).with_missing(Missing::Interpolate));
     let res = stl_batch(&df, opts).unwrap();
 
     // Clean column: finite residual everywhere.

@@ -63,9 +63,21 @@ fn stl_returns_record_batch_with_expected_schema() {
     assert_eq!(schema.field(1).name(), "seasonal");
     assert_eq!(schema.field(2).name(), "residual");
 
-    let trend = batch.column(0).as_any().downcast_ref::<Float64Array>().unwrap();
-    let seas  = batch.column(1).as_any().downcast_ref::<Float64Array>().unwrap();
-    let resid = batch.column(2).as_any().downcast_ref::<Float64Array>().unwrap();
+    let trend = batch
+        .column(0)
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .unwrap();
+    let seas = batch
+        .column(1)
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .unwrap();
+    let resid = batch
+        .column(2)
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .unwrap();
     for i in 0..n {
         let recon = trend.value(i) + seas.value(i) + resid.value(i);
         assert!((recon - y[i]).abs() < 1e-9);
@@ -83,13 +95,21 @@ fn seasonal_decompose_returns_record_batch_with_nan_edges() {
     let y_arr = Float64Array::from(y);
 
     let mut opts = SeasonalDecomposeOpts::new(period);
-    opts.mode = DecomposeMode::Additive;
+    opts = opts.with_mode(DecomposeMode::Additive);
     let batch = seasonal_decompose(&y_arr, opts).unwrap();
     assert_eq!(batch.num_rows(), n);
     assert_eq!(batch.num_columns(), 3);
 
-    let trend = batch.column(0).as_any().downcast_ref::<Float64Array>().unwrap();
-    let resid = batch.column(2).as_any().downcast_ref::<Float64Array>().unwrap();
+    let trend = batch
+        .column(0)
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .unwrap();
+    let resid = batch
+        .column(2)
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .unwrap();
     for i in 0..half {
         assert!(trend.value(i).is_nan());
         assert!(resid.value(i).is_nan());
@@ -128,7 +148,11 @@ fn series_with_seasonality(n: usize, period: usize, seed: u64) -> Vec<f64> {
 }
 
 fn floatcol(batch: &RecordBatch, j: usize) -> &Float64Array {
-    batch.column(j).as_any().downcast_ref::<Float64Array>().unwrap()
+    batch
+        .column(j)
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .unwrap()
 }
 
 fn batch_of_series(names: &[&str], series: Vec<Vec<f64>>) -> RecordBatch {
@@ -180,17 +204,17 @@ fn stl_batch_matches_scalar_column_by_column() {
     let batch = batch_of_series(&names, series.clone());
 
     let res = stl_batch(&batch, StlOpts::new(period)).unwrap();
-    assert_eq!(res.trend.schema(),    batch.schema());
+    assert_eq!(res.trend.schema(), batch.schema());
     assert_eq!(res.seasonal.schema(), batch.schema());
     assert_eq!(res.residual.schema(), batch.schema());
 
     for j in 0..3 {
         let d = gannet::models::stl(&series[j], StlOpts::new(period)).unwrap();
-        let t = floatcol(&res.trend,    j);
+        let t = floatcol(&res.trend, j);
         let s = floatcol(&res.seasonal, j);
         let r = floatcol(&res.residual, j);
         for i in 0..n {
-            assert!((t.value(i) - d.trend[i]).abs()    < 1e-12);
+            assert!((t.value(i) - d.trend[i]).abs() < 1e-12);
             assert!((s.value(i) - d.seasonal[i]).abs() < 1e-12);
             assert!((r.value(i) - d.residual[i]).abs() < 1e-12);
         }
@@ -207,17 +231,23 @@ fn seasonal_decompose_batch_preserves_nan_edges_per_column() {
     let batch = batch_of_series(&["s1", "s2"], vec![s1.clone(), s2.clone()]);
 
     let mut opts = SeasonalDecomposeOpts::new(period);
-    opts.mode = DecomposeMode::Additive;
+    opts = opts.with_mode(DecomposeMode::Additive);
     let res = seasonal_decompose_batch(&batch, opts).unwrap();
 
     for j in 0..2 {
         let t = floatcol(&res.trend, j);
         let r = floatcol(&res.residual, j);
         for i in 0..half {
-            assert!(t.value(i).is_nan() && r.value(i).is_nan(), "col {j} edge {i}");
+            assert!(
+                t.value(i).is_nan() && r.value(i).is_nan(),
+                "col {j} edge {i}"
+            );
         }
         for i in (n - half)..n {
-            assert!(t.value(i).is_nan() && r.value(i).is_nan(), "col {j} edge {i}");
+            assert!(
+                t.value(i).is_nan() && r.value(i).is_nan(),
+                "col {j} edge {i}"
+            );
         }
     }
 }
@@ -230,7 +260,7 @@ fn batched_fns_reject_nulls_in_any_column() {
     maybe[10] = None;
 
     let schema = Arc::new(Schema::new(vec![
-        Field::new("good",   DataType::Float64, true),
+        Field::new("good", DataType::Float64, true),
         Field::new("hasnan", DataType::Float64, true),
     ]));
     let batch = RecordBatch::try_new(
@@ -258,7 +288,7 @@ fn batched_fns_reject_wrong_column_type() {
     let f = series_with_seasonality(n, 12, 11);
     let schema = Arc::new(Schema::new(vec![
         Field::new("good", DataType::Float64, true),
-        Field::new("ints", DataType::Int64,   true),
+        Field::new("ints", DataType::Int64, true),
     ]));
     let ints: arrow::array::Int64Array = (0..n as i64).collect();
     let batch = RecordBatch::try_new(

@@ -54,7 +54,11 @@ fn main() {
     let holiday: Vec<f64> = (0..n)
         .map(|i| {
             let w = i % 52;
-            if w == 22 || w == 47 { 1.0 } else { 0.0 }
+            if w == 22 || w == 47 {
+                1.0
+            } else {
+                0.0
+            }
         })
         .collect();
 
@@ -62,7 +66,11 @@ fn main() {
     let promo: Vec<f64> = (0..n)
         .map(|i| {
             let w = i % 52;
-            if w == 10 || w == 35 { 1.0 } else { 0.0 }
+            if w == 10 || w == 35 {
+                1.0
+            } else {
+                0.0
+            }
         })
         .collect();
 
@@ -76,10 +84,8 @@ fn main() {
         } else {
             residual[t] = eps[t];
         }
-        y[t] = beta0_true
-            + beta_holiday_true * holiday[t]
-            + beta_promo_true * promo[t]
-            + residual[t];
+        y[t] =
+            beta0_true + beta_holiday_true * holiday[t] + beta_promo_true * promo[t] + residual[t];
     }
 
     println!(
@@ -110,7 +116,11 @@ fn main() {
         "  φ_1 (AR)        = {:7.3} ± {:5.3}     (truth: {:7.3})",
         fit.phi[0], fit.phi_se[0], phi_true,
     );
-    println!("  σ²              = {:7.3}             (truth: {:7.3})", fit.sigma2, sigma_true.powi(2));
+    println!(
+        "  σ²              = {:7.3}             (truth: {:7.3})",
+        fit.sigma2,
+        sigma_true.powi(2)
+    );
     println!("  (± values are 1-σ standard errors from the Hessian.)");
 
     // ── 3. Forecast the next 12 weeks. We need future X values: ──
@@ -118,7 +128,7 @@ fn main() {
     //    holiday in week +8.
     let h = 12usize;
     let future_holiday: Vec<f64> = (0..h).map(|i| if i == 8 { 1.0 } else { 0.0 }).collect();
-    let future_promo: Vec<f64>   = (0..h).map(|i| if i == 3 { 1.0 } else { 0.0 }).collect();
+    let future_promo: Vec<f64> = (0..h).map(|i| if i == 3 { 1.0 } else { 0.0 }).collect();
     let f = fit.forecast_intervals_exog(&[&future_holiday, &future_promo], 0.05);
 
     println!("\nForecast (12 weeks ahead, 95% intervals):");
@@ -128,8 +138,12 @@ fn main() {
         let pro = future_promo[h_idx] as i32;
         println!(
             "  {:2}    {}    {}     {:7.2}     [{:7.2},  {:7.2}]",
-            h_idx + 1, hol, pro,
-            f.mean[h_idx], f.lower[h_idx], f.upper[h_idx],
+            h_idx + 1,
+            hol,
+            pro,
+            f.mean[h_idx],
+            f.lower[h_idx],
+            f.upper[h_idx],
         );
     }
     println!("(Note the bumps at h=4 (promo) and h=9 (holiday) — the model");

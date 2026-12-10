@@ -10,7 +10,9 @@ use std::time::Instant;
 
 struct Rng(u64);
 impl Rng {
-    fn new(seed: u64) -> Self { Self(seed) }
+    fn new(seed: u64) -> Self {
+        Self(seed)
+    }
     fn next_u64(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
@@ -48,12 +50,12 @@ fn main() {
     println!("{}", "-".repeat(22));
 
     for &(n, iters) in &[
-        (200_usize,   200),
-        (1_000,        50),
-        (5_000,        20),
-        (20_000,       10),
-        (50_000,        5),
-        (100_000,       3),
+        (200_usize, 200),
+        (1_000, 50),
+        (5_000, 20),
+        (20_000, 10),
+        (50_000, 5),
+        (100_000, 3),
     ] {
         let y = gaussian(n, 0xCAFEBABE);
         let secs = time_iters(iters, || {

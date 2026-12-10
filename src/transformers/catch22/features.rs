@@ -1,6 +1,6 @@
 //! catch22 feature implementations.
 //!
-//! Reference: https://github.com/DynamicsAndNeuralSystems/catch22
+//! Reference: <https://github.com/DynamicsAndNeuralSystems/catch22>
 //!
 //! Each function takes a slice of finite f64 values (nulls already stripped).
 //! For features that catch22 computes on a normalised series, the caller
@@ -205,7 +205,7 @@ pub fn first_zero_in_acf(acf: &[f64]) -> usize {
         .map_or(acf.len(), |i| i + 1)
 }
 
-/// CO_HistogramAMI_even_2_5: histogram-based mutual information of (x[t], x[t+2])
+/// CO_HistogramAMI_even_2_5: histogram-based mutual information of `(x[t], x[t+2])`
 /// using 5 even-width bins over [min - 0.1, max + 0.1].
 pub fn co_histogram_ami_even_2_5(x: &[f64]) -> f64 {
     let tau = 2usize;
@@ -1571,7 +1571,7 @@ pub(crate) fn bin_index(v: f64, lo: f64, bin_width: f64, n_bins: usize) -> usize
     }
 }
 
-/// Biased autocorrelation via FFT: O(N log N), normalized so acf[0] = 1.
+/// Biased autocorrelation via FFT: O(N log N), normalized so `acf[0] = 1`.
 /// Returns acf[0..n] (length n).
 pub fn autocorr_fft(x: &[f64]) -> Vec<f64> {
     let n = x.len();

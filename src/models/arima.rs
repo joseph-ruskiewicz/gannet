@@ -24,6 +24,7 @@
 //! regressors.
 
 use crate::error::ArimaError;
+use crate::validation::check_finite;
 
 mod auto;
 mod kalman;
@@ -55,27 +56,27 @@ pub enum ArimaMethod {
 #[derive(Debug, Clone, Copy)]
 pub struct ArimaOpts {
     /// AR order. `0` ≤ p ≤ 10.
-    pub p: u32,
+    p: u32,
     /// Differencing order. `0` ≤ d ≤ 2.
-    pub d: u32,
+    d: u32,
     /// MA order. `0` ≤ q ≤ 10.
-    pub q: u32,
+    q: u32,
     /// Seasonal AR order `P`. `0` ≤ P ≤ 10. Ignored when
     /// `seasonal_period == 0`.
-    pub seasonal_p: u32,
+    seasonal_p: u32,
     /// Seasonal differencing order `D`. `0` ≤ D ≤ 2.
-    pub seasonal_d: u32,
+    seasonal_d: u32,
     /// Seasonal MA order `Q`. `0` ≤ Q ≤ 10.
-    pub seasonal_q: u32,
+    seasonal_q: u32,
     /// Seasonal period `m`. `0` means no seasonal terms (the
     /// non-seasonal ARIMA(p, d, q) model).
-    pub seasonal_period: u32,
+    seasonal_period: u32,
     /// Include a constant (intercept) term in the differenced series.
     /// When `d > 0` (or `D > 0`) this is the drift of the integrated
     /// process.
-    pub include_constant: bool,
+    include_constant: bool,
     /// Estimation method.
-    pub method: ArimaMethod,
+    method: ArimaMethod,
 }
 
 impl ArimaOpts {
@@ -95,7 +96,96 @@ impl ArimaOpts {
         }
     }
 
-    /// Build a seasonal ARIMA(p, d, q)(P, D, Q)[m].
+    /// Set the seasonal AR order `P`.
+    ///
+    /// Seasonal AR order `P`. `0` ≤ P ≤ 10. Ignored when
+    /// `seasonal_period == 0`.
+    pub fn with_seasonal_p(mut self, value: u32) -> Self {
+        self.seasonal_p = value;
+        self
+    }
+
+    /// Set the seasonal differencing order `D`.
+    ///
+    /// Seasonal differencing order `D`. `0` ≤ D ≤ 2.
+    pub fn with_seasonal_d(mut self, value: u32) -> Self {
+        self.seasonal_d = value;
+        self
+    }
+
+    /// Set the seasonal MA order `Q`.
+    ///
+    /// Seasonal MA order `Q`. `0` ≤ Q ≤ 10.
+    pub fn with_seasonal_q(mut self, value: u32) -> Self {
+        self.seasonal_q = value;
+        self
+    }
+
+    /// Set the seasonal period. Use `0` for a non-seasonal model.
+    ///
+    /// Seasonal period `m`. `0` means no seasonal terms (the
+    /// non-seasonal ARIMA(p, d, q) model).
+    pub fn with_seasonal_period(mut self, value: u32) -> Self {
+        self.seasonal_period = value;
+        self
+    }
+
+    /// Include or omit the constant (or drift for differenced models).
+    ///
+    /// Include a constant (intercept) term in the differenced series.
+    /// When `d > 0` (or `D > 0`) this is the drift of the integrated
+    /// process.
+    pub fn with_include_constant(mut self, value: bool) -> Self {
+        self.include_constant = value;
+        self
+    }
+
+    /// Select the estimation method.
+    ///
+    /// Estimation method.
+    pub fn with_method(mut self, value: ArimaMethod) -> Self {
+        self.method = value;
+        self
+    }
+
+    /// AR order.
+    pub fn p(&self) -> u32 {
+        self.p
+    }
+    /// Differencing order.
+    pub fn d(&self) -> u32 {
+        self.d
+    }
+    /// MA order.
+    pub fn q(&self) -> u32 {
+        self.q
+    }
+    /// Seasonal AR order.
+    pub fn seasonal_p(&self) -> u32 {
+        self.seasonal_p
+    }
+    /// Seasonal differencing order.
+    pub fn seasonal_d(&self) -> u32 {
+        self.seasonal_d
+    }
+    /// Seasonal MA order.
+    pub fn seasonal_q(&self) -> u32 {
+        self.seasonal_q
+    }
+    /// Seasonal period, or zero for a non-seasonal model.
+    pub fn seasonal_period(&self) -> u32 {
+        self.seasonal_period
+    }
+    /// Whether the model includes a constant or drift.
+    pub fn include_constant(&self) -> bool {
+        self.include_constant
+    }
+    /// Estimation method.
+    pub fn method(&self) -> ArimaMethod {
+        self.method
+    }
+
+    /// Build a seasonal `ARIMA(p, d, q)(P, D, Q)[m]`.
     pub fn seasonal(p: u32, d: u32, q: u32, big_p: u32, big_d: u32, big_q: u32, m: u32) -> Self {
         Self {
             p,
@@ -180,9 +270,9 @@ pub struct ArimaFit {
 
     // Internal state for forecast continuation. Order matches
     // `last_obs`: oldest → newest.
-    last_obs: Vec<f64>,    // last `d` raw observations
-    w_tail: Vec<f64>,      // last `max(p, q)` differenced observations
-    eps_tail: Vec<f64>,    // last `max(p, q)` residuals (zero before start)
+    last_obs: Vec<f64>, // last `d` raw observations
+    w_tail: Vec<f64>,   // last `max(p, q)` differenced observations
+    eps_tail: Vec<f64>, // last `max(p, q)` residuals (zero before start)
 }
 
 const MAX_ORDER: u32 = 10;
@@ -246,19 +336,27 @@ pub fn arima_with_exog(
 /// `(β₀, β)`; Hannan-Rissanen on the OLS residuals for `(φ, θ)`).
 /// That keeps the optimiser starting from a sensible region without
 /// any added machinery.
-fn arima_joint_exog(
-    y: &[f64],
-    exog: &[&[f64]],
-    opts: ArimaOpts,
-) -> Result<ArimaFit, ArimaError> {
+fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
     let p = opts.p as usize;
     let q = opts.q as usize;
     let d = opts.d as usize;
     let mm = opts.seasonal_period as usize;
     let has_seasonal = mm > 0;
-    let big_p = if has_seasonal { opts.seasonal_p as usize } else { 0 };
-    let big_d = if has_seasonal { opts.seasonal_d as usize } else { 0 };
-    let big_q = if has_seasonal { opts.seasonal_q as usize } else { 0 };
+    let big_p = if has_seasonal {
+        opts.seasonal_p as usize
+    } else {
+        0
+    };
+    let big_d = if has_seasonal {
+        opts.seasonal_d as usize
+    } else {
+        0
+    };
+    let big_q = if has_seasonal {
+        opts.seasonal_q as usize
+    } else {
+        0
+    };
 
     let n = y.len();
     let k = exog.len();
@@ -276,10 +374,9 @@ fn arima_joint_exog(
             q: opts.q,
         });
     }
-    if y.iter().any(|v| !v.is_finite())
-        || exog.iter().any(|c| c.iter().any(|v| !v.is_finite()))
-    {
-        return Err(ArimaError::NonFinite);
+    check_finite(y).map_err(|_| ArimaError::NonFinite)?;
+    for column in exog {
+        check_finite(column).map_err(|_| ArimaError::NonFinite)?;
     }
 
     // ── 1. Two-stage seed for the joint optimiser. ─────────────────
@@ -398,16 +495,14 @@ fn arima_joint_exog(
             }
         }
         ArimaMethod::CssMle => {
-            let (x_css, _, css_ok) =
-                nelder_mead::minimize(&x0, &css_obj, max_iter, 1e-8);
+            let (x_css, _, css_ok) = nelder_mead::minimize(&x0, &css_obj, max_iter, 1e-8);
             if !css_ok {
                 return Err(ArimaError::OptimizationFailed { iters: max_iter });
             }
             if use_lbfgs {
                 optimize_arima_mle(&x_css, &mle_obj, total_params)?
             } else {
-                let (x, _, ok) =
-                    nelder_mead::minimize(&x_css, &mle_obj, max_iter, 1e-8);
+                let (x, _, ok) = nelder_mead::minimize(&x_css, &mle_obj, max_iter, 1e-8);
                 if !ok {
                     return Err(ArimaError::OptimizationFailed { iters: max_iter });
                 }
@@ -439,7 +534,11 @@ fn arima_joint_exog(
     let sigma2 = match opts.method {
         ArimaMethod::Css => {
             let sse: f64 = eps.iter().skip(recursion_order).map(|e| e * e).sum();
-            if m_eff > 0 { sse / m_eff as f64 } else { f64::NAN }
+            if m_eff > 0 {
+                sse / m_eff as f64
+            } else {
+                f64::NAN
+            }
         }
         ArimaMethod::Mle | ArimaMethod::CssMle => {
             kalman::concentrated_sigma2(&w_e, &total_ar, &total_ma)
@@ -464,8 +563,7 @@ fn arima_joint_exog(
 
     // ── 7. Information criteria. ───────────────────────────────────
     let k_ic = total_params as f64 + 1.0; // params + sigma2
-    let log_lik =
-        -0.5 * (m_eff as f64) * ((2.0 * std::f64::consts::PI * sigma2).ln() + 1.0);
+    let log_lik = -0.5 * (m_eff as f64) * ((2.0 * std::f64::consts::PI * sigma2).ln() + 1.0);
     let aic = 2.0 * k_ic - 2.0 * log_lik;
     let n_eff = m_eff as f64;
     let aicc = if n_eff - k_ic - 1.0 > 0.0 {
@@ -499,7 +597,17 @@ fn arima_joint_exog(
     let last_obs: Vec<f64> = e[n.saturating_sub(total_diff)..].to_vec();
 
     let ses = standard_errors(
-        y, exog, beta0_final, &beta_final, &phi, &phi_s, &theta, &theta_s, d, big_d, mm,
+        y,
+        exog,
+        beta0_final,
+        &beta_final,
+        &phi,
+        &phi_s,
+        &theta,
+        &theta_s,
+        d,
+        big_d,
+        mm,
     );
     Ok(ArimaFit {
         phi,
@@ -539,9 +647,21 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
     let d = opts.d as usize;
     let mm = opts.seasonal_period as usize;
     let has_seasonal = mm > 0;
-    let big_p = if has_seasonal { opts.seasonal_p as usize } else { 0 };
-    let big_d = if has_seasonal { opts.seasonal_d as usize } else { 0 };
-    let big_q = if has_seasonal { opts.seasonal_q as usize } else { 0 };
+    let big_p = if has_seasonal {
+        opts.seasonal_p as usize
+    } else {
+        0
+    };
+    let big_d = if has_seasonal {
+        opts.seasonal_d as usize
+    } else {
+        0
+    };
+    let big_q = if has_seasonal {
+        opts.seasonal_q as usize
+    } else {
+        0
+    };
 
     let n = y.len();
     let ar_order = p + big_p * mm;
@@ -558,9 +678,7 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
             q: opts.q,
         });
     }
-    if y.iter().any(|v| !v.is_finite()) {
-        return Err(ArimaError::NonFinite);
-    }
+    check_finite(y).map_err(|_| ArimaError::NonFinite)?;
 
     // 1. Full differencing: seasonal first, then non-seasonal.
     let w = full_difference(y, d, big_d, mm);
@@ -650,16 +768,14 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
             }
         }
         ArimaMethod::CssMle => {
-            let (x_css, _, css_ok) =
-                nelder_mead::minimize(&x0, &css_obj, max_iter, 1e-8);
+            let (x_css, _, css_ok) = nelder_mead::minimize(&x0, &css_obj, max_iter, 1e-8);
             if !css_ok {
                 return Err(ArimaError::OptimizationFailed { iters: max_iter });
             }
             if use_lbfgs_for_mle {
                 optimize_arima_mle_with_grad(&x_css, &mle_obj, &mle_obj_with_grad, pn)?
             } else {
-                let (x, _, ok) =
-                    nelder_mead::minimize(&x_css, &mle_obj, max_iter, 1e-8);
+                let (x, _, ok) = nelder_mead::minimize(&x_css, &mle_obj, max_iter, 1e-8);
                 if !ok {
                     return Err(ArimaError::OptimizationFailed { iters: max_iter });
                 }
@@ -680,7 +796,11 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
     let sigma2 = match opts.method {
         ArimaMethod::Css => {
             let sse: f64 = eps.iter().skip(recursion_order).map(|e| e * e).sum();
-            if m_eff > 0 { sse / m_eff as f64 } else { f64::NAN }
+            if m_eff > 0 {
+                sse / m_eff as f64
+            } else {
+                f64::NAN
+            }
         }
         ArimaMethod::Mle | ArimaMethod::CssMle => {
             kalman::concentrated_sigma2(&w_centered, &total_ar, &total_ma)
@@ -691,16 +811,14 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
     //    filter's one-step-ahead predictions on the centered, fully-
     //    differenced series. Matches R's `fitted(arima)`; the diffuse
     //    start avoids the zero warm-up that CSS-based fitted values had.
-    let (fitted_w_centered, _innov) =
-        kalman::fitted_residuals(&w_centered, &total_ar, &total_ma);
+    let (fitted_w_centered, _innov) = kalman::fitted_residuals(&w_centered, &total_ar, &total_ma);
     let fitted_w: Vec<f64> = (0..n_w).map(|t| fitted_w_centered[t] + intercept).collect();
     let fitted = full_integrate_in_sample(y, &fitted_w, d, big_d, mm);
     let residuals: Vec<f64> = y.iter().zip(&fitted).map(|(a, b)| a - b).collect();
 
     // 8. Information criteria.
     let k = pn as f64 + 1.0 + if opts.include_constant { 1.0 } else { 0.0 };
-    let log_lik =
-        -0.5 * (m_eff as f64) * ((2.0 * std::f64::consts::PI * sigma2).ln() + 1.0);
+    let log_lik = -0.5 * (m_eff as f64) * ((2.0 * std::f64::consts::PI * sigma2).ln() + 1.0);
     let aic = 2.0 * k - 2.0 * log_lik;
     let n_eff = m_eff as f64;
     let aicc = if n_eff - k - 1.0 > 0.0 {
@@ -733,7 +851,17 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
     let last_obs: Vec<f64> = y[n.saturating_sub(total_diff)..].to_vec();
 
     let ses = standard_errors(
-        y, &[], intercept, &[], &phi, &phi_s, &theta, &theta_s, d, big_d, mm,
+        y,
+        &[],
+        intercept,
+        &[],
+        &phi,
+        &phi_s,
+        &theta,
+        &theta_s,
+        d,
+        big_d,
+        mm,
     );
     Ok(ArimaFit {
         phi,
@@ -829,7 +957,11 @@ impl ArimaFit {
     fn forecast_exog_impl(&self, steps: usize, exog_future: &[&[f64]]) -> Vec<f64> {
         let d = self.opts.d as usize;
         let mm = self.opts.seasonal_period as usize;
-        let big_d = if mm > 0 { self.opts.seasonal_d as usize } else { 0 };
+        let big_d = if mm > 0 {
+            self.opts.seasonal_d as usize
+        } else {
+            0
+        };
 
         // Build the combined AR / MA polynomials at forecast time.
         let total_ar = convolve_ar(&self.phi, &self.seasonal_phi, mm);
@@ -866,7 +998,11 @@ impl ArimaFit {
 
         // Re-add the differenced-series mean if any. For an ARIMAX fit
         // the inner ARIMA was centered, so its intercept is 0.
-        let inner_intercept = if self.beta.is_empty() { self.intercept } else { 0.0 };
+        let inner_intercept = if self.beta.is_empty() {
+            self.intercept
+        } else {
+            0.0
+        };
         let w_forecasts: Vec<f64> = w_forecasts.iter().map(|v| v + inner_intercept).collect();
         let mut out = full_integrate_from_tail(&w_forecasts, &self.last_obs, d, big_d, mm);
 
@@ -895,7 +1031,11 @@ impl ArimaFit {
         // ψ-weights produces the running-sum / seasonal-running-sum
         // sequence whose squared entries give Var(h).
         let d = self.opts.d as usize;
-        let big_d = if mm > 0 { self.opts.seasonal_d as usize } else { 0 };
+        let big_d = if mm > 0 {
+            self.opts.seasonal_d as usize
+        } else {
+            0
+        };
         let psi_star = integrate_psi_seasonal(&psi, d, big_d, mm);
         let mut variance = Vec::with_capacity(steps);
         let mut running = 0.0f64;
@@ -903,9 +1043,22 @@ impl ArimaFit {
             running += psi_star[h] * psi_star[h];
             variance.push(self.sigma2 * running);
         }
-        let lower: Vec<f64> = mean.iter().zip(&variance).map(|(m, v)| m - z * v.sqrt()).collect();
-        let upper: Vec<f64> = mean.iter().zip(&variance).map(|(m, v)| m + z * v.sqrt()).collect();
-        ForecastResult { mean, variance, lower, upper }
+        let lower: Vec<f64> = mean
+            .iter()
+            .zip(&variance)
+            .map(|(m, v)| m - z * v.sqrt())
+            .collect();
+        let upper: Vec<f64> = mean
+            .iter()
+            .zip(&variance)
+            .map(|(m, v)| m + z * v.sqrt())
+            .collect();
+        ForecastResult {
+            mean,
+            variance,
+            lower,
+            upper,
+        }
     }
 
     /// Multi-step forecasts with Gaussian prediction intervals.
@@ -1058,13 +1211,7 @@ fn full_diff_polynomial(d: usize, big_d: usize, m: usize) -> Vec<f64> {
 /// fitted values `w` (length n - d - D·m), return a fitted-on-y-scale
 /// sequence (length n). The first `d + D·m` entries are populated from
 /// `y` itself (we have no model for them).
-fn full_integrate_in_sample(
-    y: &[f64],
-    w: &[f64],
-    d: usize,
-    big_d: usize,
-    m: usize,
-) -> Vec<f64> {
+fn full_integrate_in_sample(y: &[f64], w: &[f64], d: usize, big_d: usize, m: usize) -> Vec<f64> {
     let total_diff = d + big_d * m;
     if total_diff == 0 {
         return w.to_vec();
@@ -1355,7 +1502,11 @@ fn standard_errors(
         Some(cov) => (0..total)
             .map(|i| {
                 let v = cov[i * total + i];
-                if v.is_finite() && v > 0.0 { v.sqrt() } else { f64::NAN }
+                if v.is_finite() && v > 0.0 {
+                    v.sqrt()
+                } else {
+                    f64::NAN
+                }
             })
             .collect::<Vec<f64>>(),
         None => vec![f64::NAN; total],

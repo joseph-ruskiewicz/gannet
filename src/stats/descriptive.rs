@@ -3,10 +3,16 @@
 //!
 //! The whole-series functions return `NaN` when the answer is undefined
 //! (an empty series, too few points, no variance) and let `NaN` in the
-//! input flow through to the output. The rolling functions return one
-//! value per input point, with `NaN` until the first full window.
+//! input flow through to the output. Their `try_*` counterparts return a
+//! [`DescriptiveError`] that identifies empty or non-finite input and
+//! other undefined cases. The rolling functions return one value per
+//! input point, with `NaN` until the first full window.
+
+use crate::error::DescriptiveError;
 
 /// Arithmetic mean. `NaN` for an empty series.
+///
+/// Use [`try_mean`] to receive an error for empty or non-finite input.
 ///
 /// ```
 /// use gannet::stats::mean;
@@ -18,6 +24,12 @@ pub fn mean(y: &[f64]) -> f64 {
         return f64::NAN;
     }
     y.iter().sum::<f64>() / y.len() as f64
+}
+
+/// Checked arithmetic mean. Rejects empty or non-finite input and non-finite results.
+pub fn try_mean(y: &[f64]) -> Result<f64, DescriptiveError> {
+    check_finite_nonempty(y)?;
+    finite_result(y.iter().sum::<f64>() / y.len() as f64)
 }
 
 /// Variance with `ddof` delta degrees of freedom: the sum of squared
@@ -44,6 +56,20 @@ pub fn variance(y: &[f64], ddof: usize) -> f64 {
     ss / (n - ddof) as f64
 }
 
+/// Checked variance. Returns an error for insufficient or non-finite input.
+pub fn try_variance(y: &[f64], ddof: usize) -> Result<f64, DescriptiveError> {
+    check_finite_nonempty(y)?;
+    if y.len() <= ddof {
+        return Err(DescriptiveError::InsufficientObservations {
+            n: y.len(),
+            min: ddof.saturating_add(1),
+        });
+    }
+    let m = mean(y);
+    let ss: f64 = y.iter().map(|v| (v - m) * (v - m)).sum();
+    finite_result(ss / (y.len() - ddof) as f64)
+}
+
 /// Standard deviation: the square root of [`variance`] with the same
 /// `ddof`.
 ///
@@ -54,6 +80,11 @@ pub fn variance(y: &[f64], ddof: usize) -> f64 {
 /// ```
 pub fn std_dev(y: &[f64], ddof: usize) -> f64 {
     variance(y, ddof).sqrt()
+}
+
+/// Checked standard deviation, the square root of [`try_variance`].
+pub fn try_std_dev(y: &[f64], ddof: usize) -> Result<f64, DescriptiveError> {
+    finite_result(try_variance(y, ddof)?.sqrt())
 }
 
 /// Central moments 2, 3, and 4 about the mean, each divided by `n`.
@@ -95,6 +126,19 @@ pub fn skewness(y: &[f64]) -> f64 {
     m3 / (m2 * m2.sqrt())
 }
 
+/// Checked skewness. Returns an error for empty, non-finite, or constant input.
+pub fn try_skewness(y: &[f64]) -> Result<f64, DescriptiveError> {
+    check_finite_nonempty(y)?;
+    let (m2, m3, _) = central_moments(y);
+    if !m2.is_finite() || !m3.is_finite() {
+        return Err(DescriptiveError::NonFiniteResult);
+    }
+    if m2 == 0.0 {
+        return Err(DescriptiveError::ZeroVariance);
+    }
+    finite_result(m3 / (m2 * m2.sqrt()))
+}
+
 /// Excess kurtosis: the fourth standardized moment minus three,
 /// `m₄ / m₂² − 3`.
 ///
@@ -120,6 +164,19 @@ pub fn kurtosis(y: &[f64]) -> f64 {
     m4 / (m2 * m2) - 3.0
 }
 
+/// Checked excess kurtosis. Returns an error for empty, non-finite, or constant input.
+pub fn try_kurtosis(y: &[f64]) -> Result<f64, DescriptiveError> {
+    check_finite_nonempty(y)?;
+    let (m2, _, m4) = central_moments(y);
+    if !m2.is_finite() || !m4.is_finite() {
+        return Err(DescriptiveError::NonFiniteResult);
+    }
+    if m2 == 0.0 {
+        return Err(DescriptiveError::ZeroVariance);
+    }
+    finite_result(m4 / (m2 * m2) - 3.0)
+}
+
 /// The `q`-quantile of a series, with `q` in `[0, 1]`.
 ///
 /// Uses linear interpolation between the two nearest order statistics:
@@ -140,6 +197,11 @@ pub fn quantile(y: &[f64], q: f64) -> f64 {
     quantiles(y, &[q])[0]
 }
 
+/// Checked `q`-quantile. Rejects empty/non-finite input and invalid `q`.
+pub fn try_quantile(y: &[f64], q: f64) -> Result<f64, DescriptiveError> {
+    Ok(try_quantiles(y, &[q])?[0])
+}
+
 /// Several quantiles of one series: `quantile(y, q)` for each `q` in
 /// `qs`, in the order given, with one sort.
 ///
@@ -158,6 +220,21 @@ pub fn quantiles(y: &[f64], qs: &[f64]) -> Vec<f64> {
     qs.iter().map(|&q| quantile_sorted(&sorted, q)).collect()
 }
 
+/// Checked quantiles with one sort. Rejects empty/non-finite input and invalid levels.
+pub fn try_quantiles(y: &[f64], qs: &[f64]) -> Result<Vec<f64>, DescriptiveError> {
+    check_finite_nonempty(y)?;
+    if let Some(&q) = qs.iter().find(|&&q| !(0.0..=1.0).contains(&q)) {
+        return Err(DescriptiveError::InvalidQuantile(q));
+    }
+    let mut sorted = y.to_vec();
+    sorted.sort_unstable_by(f64::total_cmp);
+    let values: Vec<f64> = qs.iter().map(|&q| quantile_sorted(&sorted, q)).collect();
+    if values.iter().any(|v| !v.is_finite()) {
+        return Err(DescriptiveError::NonFiniteResult);
+    }
+    Ok(values)
+}
+
 /// Median: the 0.5 [`quantile`].
 ///
 /// ```
@@ -167,6 +244,29 @@ pub fn quantiles(y: &[f64], qs: &[f64]) -> Vec<f64> {
 /// ```
 pub fn median(y: &[f64]) -> f64 {
     quantile(y, 0.5)
+}
+
+/// Checked median, the checked 0.5-quantile.
+pub fn try_median(y: &[f64]) -> Result<f64, DescriptiveError> {
+    try_quantile(y, 0.5)
+}
+
+fn check_finite_nonempty(y: &[f64]) -> Result<(), DescriptiveError> {
+    if y.is_empty() {
+        return Err(DescriptiveError::EmptyInput);
+    }
+    if y.iter().any(|v| !v.is_finite()) {
+        return Err(DescriptiveError::NonFiniteInput);
+    }
+    Ok(())
+}
+
+fn finite_result(value: f64) -> Result<f64, DescriptiveError> {
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(DescriptiveError::NonFiniteResult)
+    }
 }
 
 fn quantile_sorted(sorted: &[f64], q: f64) -> f64 {
@@ -260,6 +360,49 @@ fn roll_sums(
         }
     }
     out
+}
+
+fn into_optional_values(values: Vec<f64>) -> Vec<Option<f64>> {
+    values
+        .into_iter()
+        .map(|value| value.is_finite().then_some(value))
+        .collect()
+}
+
+/// Rolling sum with `None` for warm-up positions and windows whose result
+/// is non-finite. Unlike [`rolling_sum`], this does not use `NaN` as a sentinel.
+pub fn rolling_sum_optional(y: &[f64], window: usize) -> Vec<Option<f64>> {
+    into_optional_values(rolling_sum(y, window))
+}
+
+/// Rolling mean with `None` for warm-up positions and windows whose result
+/// is non-finite. Unlike [`rolling_mean`], this does not use `NaN` as a sentinel.
+pub fn rolling_mean_optional(y: &[f64], window: usize) -> Vec<Option<f64>> {
+    into_optional_values(rolling_mean(y, window))
+}
+
+/// Rolling variance with `None` for warm-up positions and windows whose result
+/// is non-finite. Unlike [`rolling_var`], this does not use `NaN` as a sentinel.
+pub fn rolling_var_optional(y: &[f64], window: usize, ddof: usize) -> Vec<Option<f64>> {
+    into_optional_values(rolling_var(y, window, ddof))
+}
+
+/// Rolling standard deviation with `None` for warm-up positions and windows
+/// whose result is non-finite. Unlike [`rolling_std`], this does not use `NaN` as a sentinel.
+pub fn rolling_std_optional(y: &[f64], window: usize, ddof: usize) -> Vec<Option<f64>> {
+    into_optional_values(rolling_std(y, window, ddof))
+}
+
+/// Rolling minimum with `None` for warm-up positions and windows whose result
+/// is non-finite. Unlike [`rolling_min`], this does not use `NaN` as a sentinel.
+pub fn rolling_min_optional(y: &[f64], window: usize) -> Vec<Option<f64>> {
+    into_optional_values(rolling_min(y, window))
+}
+
+/// Rolling maximum with `None` for warm-up positions and windows whose result
+/// is non-finite. Unlike [`rolling_max`], this does not use `NaN` as a sentinel.
+pub fn rolling_max_optional(y: &[f64], window: usize) -> Vec<Option<f64>> {
+    into_optional_values(rolling_max(y, window))
 }
 
 /// Rolling sum over a trailing window.

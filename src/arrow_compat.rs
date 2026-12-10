@@ -16,11 +16,10 @@ use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use rayon::prelude::*;
 
 use crate::error::{LoessError, SeasonalDecomposeError, StlError};
-use crate::smoothing::loess as loess_core;
 use crate::models::{
-    seasonal_decompose as sd_core, stl as stl_core, Decomposition,
-    SeasonalDecomposeOpts, StlOpts,
+    seasonal_decompose as sd_core, stl as stl_core, Decomposition, SeasonalDecomposeOpts, StlOpts,
 };
+use crate::smoothing::loess as loess_core;
 
 /// Errors from the Arrow compatibility adapters.
 #[derive(Debug, thiserror::Error)]
@@ -81,7 +80,7 @@ pub fn loess(y: &Float64Array, span: f64, degree: u8) -> Result<Float64Array, Ar
 
 fn decomposition_to_batch(d: Decomposition) -> RecordBatch {
     let schema = Arc::new(Schema::new(vec![
-        Field::new("trend",    DataType::Float64, true),
+        Field::new("trend", DataType::Float64, true),
         Field::new("seasonal", DataType::Float64, true),
         Field::new("residual", DataType::Float64, true),
     ]));
@@ -136,7 +135,7 @@ pub fn seasonal_decompose(
 #[derive(Debug, Clone)]
 pub struct DecompositionBatch {
     /// Trend component, column `j` matching input column `j`.
-    pub trend:    RecordBatch,
+    pub trend: RecordBatch,
     /// Seasonal component, column `j` matching input column `j`.
     pub seasonal: RecordBatch,
     /// Residual component, column `j` matching input column `j`.
@@ -157,8 +156,10 @@ fn validated_columns<'a>(batch: &'a RecordBatch) -> Result<Vec<&'a [f64]>, Arrow
 
 /// Build a `RecordBatch` from `cols` using the supplied schema.
 fn batch_from_columns(schema: SchemaRef, cols: Vec<Vec<f64>>) -> RecordBatch {
-    let arrays: Vec<ArrayRef> =
-        cols.into_iter().map(|c| Arc::new(Float64Array::from(c)) as ArrayRef).collect();
+    let arrays: Vec<ArrayRef> = cols
+        .into_iter()
+        .map(|c| Arc::new(Float64Array::from(c)) as ArrayRef)
+        .collect();
     RecordBatch::try_new(schema, arrays).expect("schema/columns match by construction")
 }
 
@@ -169,11 +170,7 @@ fn batch_from_columns(schema: SchemaRef, cols: Vec<Vec<f64>>) -> RecordBatch {
 /// cross-column SIMD kernel (`crate::smoothing::loess_batch::loess_batch_simd`);
 /// for `degree=2` it falls back to per-column scalar LOESS parallelised
 /// across columns with rayon.
-pub fn loess_batch(
-    batch: &RecordBatch,
-    span: f64,
-    degree: u8,
-) -> Result<RecordBatch, ArrowError> {
+pub fn loess_batch(batch: &RecordBatch, span: f64, degree: u8) -> Result<RecordBatch, ArrowError> {
     let cols = validated_columns(batch)?;
     let n = batch.num_rows();
 
@@ -183,8 +180,10 @@ pub fn loess_batch(
         return Ok(batch_from_columns(batch.schema(), out));
     }
 
-    let smoothed: Result<Vec<Vec<f64>>, LoessError> =
-        cols.par_iter().map(|c| loess_core(c, span, degree)).collect();
+    let smoothed: Result<Vec<Vec<f64>>, LoessError> = cols
+        .par_iter()
+        .map(|c| loess_core(c, span, degree))
+        .collect();
     Ok(batch_from_columns(batch.schema(), smoothed?))
 }
 
@@ -195,25 +194,22 @@ fn empty_like(schema: SchemaRef, n: usize) -> Vec<Vec<f64>> {
 /// STL over every column of `batch`. Returns `DecompositionBatch` whose
 /// three fields share the input schema; column `j` of each field is the
 /// decomposition of input column `j`.
-pub fn stl_batch(
-    batch: &RecordBatch,
-    opts: StlOpts,
-) -> Result<DecompositionBatch, ArrowError> {
+pub fn stl_batch(batch: &RecordBatch, opts: StlOpts) -> Result<DecompositionBatch, ArrowError> {
     let cols = validated_columns(batch)?;
     let parts: Result<Vec<Decomposition>, StlError> =
         cols.par_iter().map(|c| stl_core(c, opts.clone())).collect();
     let parts = parts?;
     let n = batch.num_rows();
-    let mut trend    = empty_like(batch.schema(), n);
+    let mut trend = empty_like(batch.schema(), n);
     let mut seasonal = empty_like(batch.schema(), n);
     let mut residual = empty_like(batch.schema(), n);
     for (j, d) in parts.into_iter().enumerate() {
-        trend[j]    = d.trend;
+        trend[j] = d.trend;
         seasonal[j] = d.seasonal;
         residual[j] = d.residual;
     }
     Ok(DecompositionBatch {
-        trend:    batch_from_columns(batch.schema(), trend),
+        trend: batch_from_columns(batch.schema(), trend),
         seasonal: batch_from_columns(batch.schema(), seasonal),
         residual: batch_from_columns(batch.schema(), residual),
     })
@@ -232,16 +228,16 @@ pub fn seasonal_decompose_batch(
         cols.par_iter().map(|c| sd_core(c, opts.clone())).collect();
     let parts = parts?;
     let n = batch.num_rows();
-    let mut trend    = empty_like(batch.schema(), n);
+    let mut trend = empty_like(batch.schema(), n);
     let mut seasonal = empty_like(batch.schema(), n);
     let mut residual = empty_like(batch.schema(), n);
     for (j, d) in parts.into_iter().enumerate() {
-        trend[j]    = d.trend;
+        trend[j] = d.trend;
         seasonal[j] = d.seasonal;
         residual[j] = d.residual;
     }
     Ok(DecompositionBatch {
-        trend:    batch_from_columns(batch.schema(), trend),
+        trend: batch_from_columns(batch.schema(), trend),
         seasonal: batch_from_columns(batch.schema(), seasonal),
         residual: batch_from_columns(batch.schema(), residual),
     })

@@ -58,7 +58,9 @@ fn simulate_arma(n: usize, phi: &[f64], theta: &[f64], sigma: f64, seed: u64) ->
 
 #[test]
 fn diff_then_integrate_roundtrips_d1() {
-    let y: Vec<f64> = (1..=20).map(|i| (i as f64).powi(2) + 0.5 * i as f64).collect();
+    let y: Vec<f64> = (1..=20)
+        .map(|i| (i as f64).powi(2) + 0.5 * i as f64)
+        .collect();
     let w = super::full_difference(&y, 1, 0, 0);
     let back = super::full_integrate_in_sample(&y, &w, 1, 0, 0);
     assert_eq!(back.len(), y.len());
@@ -69,7 +71,9 @@ fn diff_then_integrate_roundtrips_d1() {
 
 #[test]
 fn diff_then_integrate_roundtrips_d2() {
-    let y: Vec<f64> = (0..30).map(|i| (i as f64).sin() * 3.0 + 0.1 * i as f64).collect();
+    let y: Vec<f64> = (0..30)
+        .map(|i| (i as f64).sin() * 3.0 + 0.1 * i as f64)
+        .collect();
     let w = super::full_difference(&y, 2, 0, 0);
     let back = super::full_integrate_in_sample(&y, &w, 2, 0, 0);
     assert_eq!(back.len(), y.len());
@@ -81,7 +85,9 @@ fn diff_then_integrate_roundtrips_d2() {
 #[test]
 fn seasonal_diff_then_integrate_roundtrips() {
     // (1 - B^4)^1 on a series of length 24.
-    let y: Vec<f64> = (0..24).map(|i| (i as f64 * 0.3).cos() + 0.05 * i as f64).collect();
+    let y: Vec<f64> = (0..24)
+        .map(|i| (i as f64 * 0.3).cos() + 0.05 * i as f64)
+        .collect();
     let w = super::full_difference(&y, 0, 1, 4);
     let back = super::full_integrate_in_sample(&y, &w, 0, 1, 4);
     assert_eq!(back.len(), y.len());
@@ -93,7 +99,9 @@ fn seasonal_diff_then_integrate_roundtrips() {
 #[test]
 fn combined_diff_then_integrate_roundtrips() {
     // (1 - B) (1 - B^4) on length 30.
-    let y: Vec<f64> = (0..30).map(|i| (i as f64 * 0.4).sin() + 0.1 * i as f64).collect();
+    let y: Vec<f64> = (0..30)
+        .map(|i| (i as f64 * 0.4).sin() + 0.1 * i as f64)
+        .collect();
     let w = super::full_difference(&y, 1, 1, 4);
     let back = super::full_integrate_in_sample(&y, &w, 1, 1, 4);
     assert_eq!(back.len(), y.len());
@@ -210,8 +218,7 @@ fn fitted_values_have_no_zero_warmup() {
     let fit = arima(&y, ArimaOpts::new(1, 0, 0)).unwrap();
     // Tail of fitted should be meaningful (close-ish to the data).
     let n = y.len();
-    let mean_err: f64 =
-        (0..n).map(|i| (y[i] - fit.fitted[i]).abs()).sum::<f64>() / n as f64;
+    let mean_err: f64 = (0..n).map(|i| (y[i] - fit.fitted[i]).abs()).sum::<f64>() / n as f64;
     assert!(mean_err < 5.0, "mean |residual| = {mean_err} too large");
     // The first fitted value is non-NaN, finite, and the second
     // already incorporates information from y[0] (so it shouldn't
@@ -234,8 +241,16 @@ fn recovers_ar2_truth() {
     let phi_true = [0.6, -0.2];
     let y = simulate_arma(2_000, &phi_true, &[], 1.0, 0xA2);
     let fit = arima(&y, ArimaOpts::new(2, 0, 0)).unwrap();
-    assert!((fit.phi[0] - phi_true[0]).abs() < 0.05, "phi[0]={}", fit.phi[0]);
-    assert!((fit.phi[1] - phi_true[1]).abs() < 0.05, "phi[1]={}", fit.phi[1]);
+    assert!(
+        (fit.phi[0] - phi_true[0]).abs() < 0.05,
+        "phi[0]={}",
+        fit.phi[0]
+    );
+    assert!(
+        (fit.phi[1] - phi_true[1]).abs() < 0.05,
+        "phi[1]={}",
+        fit.phi[1]
+    );
 }
 
 #[test]
@@ -257,11 +272,7 @@ fn recovers_arma11_truth() {
     let theta_true = 0.3;
     let y = simulate_arma(3_000, &[phi_true], &[theta_true], 1.0, 0xA4);
     let fit = arima(&y, ArimaOpts::new(1, 0, 1)).unwrap();
-    assert!(
-        (fit.phi[0] - phi_true).abs() < 0.10,
-        "phi={}",
-        fit.phi[0]
-    );
+    assert!((fit.phi[0] - phi_true).abs() < 0.10, "phi={}", fit.phi[0]);
     assert!(
         (fit.theta[0] - theta_true).abs() < 0.10,
         "theta={}",
@@ -550,7 +561,9 @@ fn arimax_forecast_uses_future_exog() {
     let n = 300;
     let mut rng = Rng::new(0xE3);
     let x: Vec<f64> = (0..n).map(|i| i as f64 * 0.1).collect();
-    let y: Vec<f64> = (0..n).map(|i| 5.0 + 2.0 * x[i] + 0.3 * rng.normal()).collect();
+    let y: Vec<f64> = (0..n)
+        .map(|i| 5.0 + 2.0 * x[i] + 0.3 * rng.normal())
+        .collect();
     let exog: Vec<&[f64]> = vec![&x];
     let fit = super::arima_with_exog(&y, &exog, ArimaOpts::new(1, 0, 0)).unwrap();
     let x_future: Vec<f64> = (n..n + 5).map(|i| i as f64 * 0.1).collect();

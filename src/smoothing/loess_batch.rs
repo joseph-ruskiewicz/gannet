@@ -12,6 +12,7 @@
 mod simd_kernel {
     use crate::error::LoessError;
     use crate::smoothing::loess::loess as scalar_loess;
+    use crate::validation::check_finite;
     use rayon::prelude::*;
 
     pub(crate) fn loess_batch_simd(
@@ -38,9 +39,7 @@ mod simd_kernel {
             if c.len() != n {
                 return Err(LoessError::Empty);
             }
-            if c.iter().any(|v| !v.is_finite()) {
-                return Err(LoessError::NonFinite);
-            }
+            check_finite(c).map_err(|_| LoessError::NonFinite)?;
         }
 
         #[cfg(target_arch = "x86_64")]

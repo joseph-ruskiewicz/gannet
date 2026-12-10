@@ -12,6 +12,7 @@
 //! [`catch22_batch`] does on each worker thread.
 
 use super::features::{self as f, FftScratch, FluctMode};
+use crate::validation::all_finite;
 use rayon::prelude::*;
 use std::fmt;
 
@@ -366,7 +367,7 @@ impl Workspace {
 
     fn load(&mut self, y: &[f64]) {
         debug_assert!(
-            y.iter().all(|v| v.is_finite()),
+            all_finite(y),
             "catch22: input contains non-finite values; strip them upstream"
         );
         self.raw_mean = f::dn_mean(y);

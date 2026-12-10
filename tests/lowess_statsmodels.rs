@@ -43,7 +43,15 @@ fn test_spike() {
     let y_min = y.iter().copied().fold(f64::INFINITY, f64::min);
     let y_max = y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     for v in &out {
-        assert!(*v > y_min - 0.2, "smoothed {v} below y_min - 0.2 = {}", y_min - 0.2);
-        assert!(*v < y_max + 0.2, "smoothed {v} above y_max + 0.2 = {}", y_max + 0.2);
+        assert!(
+            *v > y_min - 0.2,
+            "smoothed {v} below y_min - 0.2 = {}",
+            y_min - 0.2
+        );
+        assert!(
+            *v < y_max + 0.2,
+            "smoothed {v} above y_max + 0.2 = {}",
+            y_max + 0.2
+        );
     }
 }

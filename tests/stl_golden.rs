@@ -33,7 +33,9 @@ struct Golden {
 }
 
 fn load(name: &str) -> Golden {
-    let path: PathBuf = ["tests", "golden", &format!("stl_{name}.json")].iter().collect();
+    let path: PathBuf = ["tests", "golden", &format!("stl_{name}.json")]
+        .iter()
+        .collect();
     let bytes = std::fs::read(&path).unwrap_or_else(|e| {
         panic!("failed to read {path:?}: {e}; did you run tests/golden/generate.py?")
     });
@@ -50,7 +52,7 @@ fn decompose_mode(name: &str) -> DecomposeMode {
 
 struct Tol {
     /// Per-component absolute tolerance.
-    trend_abs:    f64,
+    trend_abs: f64,
     seasonal_abs: f64,
     residual_abs: f64,
 }
@@ -58,9 +60,9 @@ struct Tol {
 fn assert_dataset(name: &str, tol: Tol) {
     let g = load(name);
     let mut opts = StlOpts::new(g.period);
-    opts.seasonal_window = SeasonalWindow::Window(g.seasonal_window);
-    opts.inner_iters = 2;
-    opts.mode = decompose_mode(&g.mode);
+    opts = opts.with_seasonal_window(SeasonalWindow::Window(g.seasonal_window));
+    opts = opts.with_inner_iters(2);
+    opts = opts.with_mode(decompose_mode(&g.mode));
     let d = stl(&g.y, opts).expect("stl failed");
 
     let n = g.y.len();
@@ -72,15 +74,24 @@ fn assert_dataset(name: &str, tol: Tol) {
     for i in 0..n {
         assert!(
             (d.trend[i] - g.trend[i]).abs() <= tol.trend_abs,
-            "trend drift at i={i}: ours={} ref={} diff={}", d.trend[i], g.trend[i], (d.trend[i] - g.trend[i]).abs()
+            "trend drift at i={i}: ours={} ref={} diff={}",
+            d.trend[i],
+            g.trend[i],
+            (d.trend[i] - g.trend[i]).abs()
         );
         assert!(
             (d.seasonal[i] - g.seasonal[i]).abs() <= tol.seasonal_abs,
-            "seasonal drift at i={i}: ours={} ref={} diff={}", d.seasonal[i], g.seasonal[i], (d.seasonal[i] - g.seasonal[i]).abs()
+            "seasonal drift at i={i}: ours={} ref={} diff={}",
+            d.seasonal[i],
+            g.seasonal[i],
+            (d.seasonal[i] - g.seasonal[i]).abs()
         );
         assert!(
             (d.residual[i] - g.residual[i]).abs() <= tol.residual_abs,
-            "residual drift at i={i}: ours={} ref={} diff={}", d.residual[i], g.residual[i], (d.residual[i] - g.residual[i]).abs()
+            "residual drift at i={i}: ours={} ref={} diff={}",
+            d.residual[i],
+            g.residual[i],
+            (d.residual[i] - g.residual[i]).abs()
         );
     }
 
@@ -88,7 +99,7 @@ fn assert_dataset(name: &str, tol: Tol) {
     let mode = decompose_mode(&g.mode);
     for i in 0..n {
         let recon = match mode {
-            DecomposeMode::Additive       => d.trend[i] + d.seasonal[i] + d.residual[i],
+            DecomposeMode::Additive => d.trend[i] + d.seasonal[i] + d.residual[i],
             DecomposeMode::Multiplicative => d.trend[i] * d.seasonal[i] * d.residual[i],
         };
         assert_relative_eq!(recon, g.y[i], max_relative = 1e-10, epsilon = 1e-10);
@@ -97,20 +108,48 @@ fn assert_dataset(name: &str, tol: Tol) {
 
 #[test]
 fn quarterly_additive() {
-    assert_dataset("quarterly_additive", Tol { trend_abs: 0.2, seasonal_abs: 0.2, residual_abs: 0.2 });
+    assert_dataset(
+        "quarterly_additive",
+        Tol {
+            trend_abs: 0.2,
+            seasonal_abs: 0.2,
+            residual_abs: 0.2,
+        },
+    );
 }
 
 #[test]
 fn quarterly_multiplicative() {
-    assert_dataset("quarterly_multiplicative", Tol { trend_abs: 0.2, seasonal_abs: 5e-3, residual_abs: 5e-3 });
+    assert_dataset(
+        "quarterly_multiplicative",
+        Tol {
+            trend_abs: 0.2,
+            seasonal_abs: 5e-3,
+            residual_abs: 5e-3,
+        },
+    );
 }
 
 #[test]
 fn airpassengers_additive() {
-    assert_dataset("airpassengers_additive", Tol { trend_abs: 1.5, seasonal_abs: 4.0, residual_abs: 4.0 });
+    assert_dataset(
+        "airpassengers_additive",
+        Tol {
+            trend_abs: 1.5,
+            seasonal_abs: 4.0,
+            residual_abs: 4.0,
+        },
+    );
 }
 
 #[test]
 fn airpassengers_multiplicative() {
-    assert_dataset("airpassengers_multiplicative", Tol { trend_abs: 1.5, seasonal_abs: 2e-2, residual_abs: 2e-2 });
+    assert_dataset(
+        "airpassengers_multiplicative",
+        Tol {
+            trend_abs: 1.5,
+            seasonal_abs: 2e-2,
+            residual_abs: 2e-2,
+        },
+    );
 }

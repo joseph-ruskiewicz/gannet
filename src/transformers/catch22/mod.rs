@@ -76,6 +76,7 @@
 //! advanced callers that want to call a kernel directly, on data that is
 //! already z-scored.
 
+use crate::validation::all_finite;
 use rayon::prelude::*;
 use std::cell::RefCell;
 
@@ -145,7 +146,7 @@ thread_local! {
 /// In debug builds this is checked with `debug_assert!`.
 pub fn catch22(y: &[f64]) -> [f64; 22] {
     debug_assert!(
-        y.iter().all(|v| v.is_finite()),
+        all_finite(y),
         "catch22: input contains non-finite values; strip them upstream"
     );
     if y.len() < PARALLEL_FROM {
@@ -164,7 +165,7 @@ pub fn catch22(y: &[f64]) -> [f64; 22] {
 /// catch24=True)`. See [`catch22`] for input requirements.
 pub fn catch24(y: &[f64]) -> [f64; 24] {
     debug_assert!(
-        y.iter().all(|v| v.is_finite()),
+        all_finite(y),
         "catch24: input contains non-finite values; strip them upstream"
     );
     if y.len() < PARALLEL_FROM {

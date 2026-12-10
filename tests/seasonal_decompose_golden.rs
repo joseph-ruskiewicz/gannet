@@ -24,9 +24,13 @@ struct Golden {
 }
 
 fn load(name: &str) -> Golden {
-    let path: PathBuf = ["tests", "golden", &format!("seasonal_decompose_{name}.json")]
-        .iter()
-        .collect();
+    let path: PathBuf = [
+        "tests",
+        "golden",
+        &format!("seasonal_decompose_{name}.json"),
+    ]
+    .iter()
+    .collect();
     let bytes = std::fs::read(&path).unwrap_or_else(|e| {
         panic!("failed to read {path:?}: {e}; did you run tests/golden/generate.py?")
     });
@@ -44,7 +48,7 @@ fn decompose_mode(name: &str) -> DecomposeMode {
 fn assert_dataset(name: &str, max_rel: f64, epsilon: f64) {
     let g = load(name);
     let mut opts = SeasonalDecomposeOpts::new(g.period);
-    opts.mode = decompose_mode(&g.mode);
+    opts = opts.with_mode(decompose_mode(&g.mode));
     let d = seasonal_decompose(&g.y, opts).expect("decompose failed");
 
     let n = g.y.len();
@@ -62,19 +66,41 @@ fn assert_dataset(name: &str, max_rel: f64, epsilon: f64) {
             _ => panic!("trend NaN mismatch at i={i}"),
         }
         if let Some(ref_) = g.seasonal[i] {
-            assert_relative_eq!(d.seasonal[i], ref_, max_relative = max_rel, epsilon = epsilon);
+            assert_relative_eq!(
+                d.seasonal[i],
+                ref_,
+                max_relative = max_rel,
+                epsilon = epsilon
+            );
         }
         match (g.residual[i], d.residual[i].is_nan()) {
             (None, true) => {}
             (Some(ref_), false) => {
-                assert_relative_eq!(d.residual[i], ref_, max_relative = max_rel, epsilon = epsilon);
+                assert_relative_eq!(
+                    d.residual[i],
+                    ref_,
+                    max_relative = max_rel,
+                    epsilon = epsilon
+                );
             }
             _ => panic!("residual NaN mismatch at i={i}"),
         }
     }
 }
 
-#[test] fn quarterly_additive()           { assert_dataset("quarterly_additive",          1e-12, 1e-12); }
-#[test] fn quarterly_multiplicative()     { assert_dataset("quarterly_multiplicative",    1e-12, 1e-12); }
-#[test] fn airpassengers_additive()       { assert_dataset("airpassengers_additive",      1e-12, 1e-12); }
-#[test] fn airpassengers_multiplicative() { assert_dataset("airpassengers_multiplicative", 1e-12, 1e-12); }
+#[test]
+fn quarterly_additive() {
+    assert_dataset("quarterly_additive", 1e-12, 1e-12);
+}
+#[test]
+fn quarterly_multiplicative() {
+    assert_dataset("quarterly_multiplicative", 1e-12, 1e-12);
+}
+#[test]
+fn airpassengers_additive() {
+    assert_dataset("airpassengers_additive", 1e-12, 1e-12);
+}
+#[test]
+fn airpassengers_multiplicative() {
+    assert_dataset("airpassengers_multiplicative", 1e-12, 1e-12);
+}

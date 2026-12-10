@@ -1,5 +1,6 @@
 //! Statistics that describe a series: moments and quantiles, rolling
-//! windows, correlation functions, and spectra.
+//! windows, correlation functions, and spectra. Rolling statistics also
+//! have `*_optional` variants that use `None` for undefined positions.
 //!
 //! **Descriptive.** [`mean`], [`variance`], [`std_dev`], [`skewness`],
 //! [`kurtosis`], [`quantile`], [`quantiles`], and [`median`] summarise a
@@ -25,10 +26,14 @@ mod descriptive;
 #[cfg(feature = "spectral")]
 mod spectral;
 
+pub use crate::error::DescriptiveError;
 pub use correlation::{acf, acf_confint, acovf, ccf, pacf};
 pub use descriptive::{
-    kurtosis, mean, median, quantile, quantiles, rolling_max, rolling_mean, rolling_min,
-    rolling_std, rolling_sum, rolling_var, skewness, std_dev, variance,
+    kurtosis, mean, median, quantile, quantiles, rolling_max, rolling_max_optional, rolling_mean,
+    rolling_mean_optional, rolling_min, rolling_min_optional, rolling_std, rolling_std_optional,
+    rolling_sum, rolling_sum_optional, rolling_var, rolling_var_optional, skewness, std_dev,
+    try_kurtosis, try_mean, try_median, try_quantile, try_quantiles, try_skewness, try_std_dev,
+    try_variance, variance,
 };
 #[cfg(feature = "spectral")]
 #[cfg_attr(docsrs, doc(cfg(feature = "spectral")))]

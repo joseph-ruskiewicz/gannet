@@ -19,8 +19,8 @@
 
 use std::collections::HashSet;
 
-use crate::error::ArimaError;
 use crate::diagnostics;
+use crate::error::ArimaError;
 
 use super::{arima, ArimaFit, ArimaMethod, ArimaOpts};
 
@@ -29,31 +29,147 @@ use super::{arima, ArimaFit, ArimaMethod, ArimaOpts};
 pub struct AutoArimaOpts {
     /// Seasonal period `m`. `0` means non-seasonal (skip seasonal terms
     /// entirely).
-    pub seasonal_period: u32,
+    seasonal_period: u32,
     /// Upper bound on `p`. Hyndman default: 5.
-    pub max_p: u32,
+    max_p: u32,
     /// Upper bound on `d` (chosen automatically below this cap).
-    pub max_d: u32,
+    max_d: u32,
     /// Upper bound on `q`. Hyndman default: 5.
-    pub max_q: u32,
+    max_q: u32,
     /// Upper bound on seasonal AR order `P`. Hyndman default: 2.
-    pub max_seasonal_p: u32,
+    max_seasonal_p: u32,
     /// Upper bound on seasonal differencing `D`.
-    pub max_seasonal_d: u32,
+    max_seasonal_d: u32,
     /// Upper bound on seasonal MA order `Q`. Hyndman default: 2.
-    pub max_seasonal_q: u32,
+    max_seasonal_q: u32,
     /// Estimation method passed through to each candidate fit. CSS
     /// (default) is fast; MLE / CSS-ML are more accurate but slower.
-    pub method: ArimaMethod,
+    method: ArimaMethod,
     /// Force the intercept on or off. `None` lets the search decide
     /// (toggling it is one of the stepwise moves).
-    pub include_constant: Option<bool>,
+    include_constant: Option<bool>,
     /// Hard cap on the number of stepwise iterations after the
     /// starting slate.
-    pub max_iter: usize,
+    max_iter: usize,
 }
 
 impl AutoArimaOpts {
+    /// Set the seasonal period; use zero for a non-seasonal search.
+    ///
+    /// Seasonal period `m`. `0` means non-seasonal (skip seasonal terms
+    /// entirely).
+    pub fn with_seasonal_period(mut self, value: u32) -> Self {
+        self.seasonal_period = value;
+        self
+    }
+    /// Set the maximum non-seasonal AR order.
+    ///
+    /// Upper bound on `p`. Hyndman default: 5.
+    pub fn with_max_p(mut self, value: u32) -> Self {
+        self.max_p = value;
+        self
+    }
+    /// Set the maximum non-seasonal differencing order.
+    ///
+    /// Upper bound on `d` (chosen automatically below this cap).
+    pub fn with_max_d(mut self, value: u32) -> Self {
+        self.max_d = value;
+        self
+    }
+    /// Set the maximum non-seasonal MA order.
+    ///
+    /// Upper bound on `q`. Hyndman default: 5.
+    pub fn with_max_q(mut self, value: u32) -> Self {
+        self.max_q = value;
+        self
+    }
+    /// Set the maximum seasonal AR order.
+    ///
+    /// Upper bound on seasonal AR order `P`. Hyndman default: 2.
+    pub fn with_max_seasonal_p(mut self, value: u32) -> Self {
+        self.max_seasonal_p = value;
+        self
+    }
+    /// Set the maximum seasonal differencing order.
+    ///
+    /// Upper bound on seasonal differencing `D`.
+    pub fn with_max_seasonal_d(mut self, value: u32) -> Self {
+        self.max_seasonal_d = value;
+        self
+    }
+    /// Set the maximum seasonal MA order.
+    ///
+    /// Upper bound on seasonal MA order `Q`. Hyndman default: 2.
+    pub fn with_max_seasonal_q(mut self, value: u32) -> Self {
+        self.max_seasonal_q = value;
+        self
+    }
+    /// Set the estimation method for candidate models.
+    ///
+    /// Estimation method passed through to each candidate fit. CSS
+    /// (default) is fast; MLE / CSS-ML are more accurate but slower.
+    pub fn with_method(mut self, value: ArimaMethod) -> Self {
+        self.method = value;
+        self
+    }
+    /// Force the constant on/off, or let the search decide.
+    ///
+    /// Force the intercept on or off. `None` lets the search decide
+    /// (toggling it is one of the stepwise moves).
+    pub fn with_include_constant(mut self, value: Option<bool>) -> Self {
+        self.include_constant = value;
+        self
+    }
+    /// Set the maximum number of stepwise iterations.
+    ///
+    /// Hard cap on the number of stepwise iterations after the
+    /// starting slate.
+    pub fn with_max_iter(mut self, value: usize) -> Self {
+        self.max_iter = value;
+        self
+    }
+    /// Seasonal period (zero means non-seasonal).
+    pub fn seasonal_period(&self) -> u32 {
+        self.seasonal_period
+    }
+    /// Estimation method.
+    pub fn method(&self) -> ArimaMethod {
+        self.method
+    }
+    /// Upper bound on `p`.
+    pub fn max_p(&self) -> u32 {
+        self.max_p
+    }
+    /// Upper bound on `d`.
+    pub fn max_d(&self) -> u32 {
+        self.max_d
+    }
+    /// Upper bound on `q`.
+    pub fn max_q(&self) -> u32 {
+        self.max_q
+    }
+    /// Upper bound on the seasonal AR order `P`.
+    pub fn max_seasonal_p(&self) -> u32 {
+        self.max_seasonal_p
+    }
+    /// Upper bound on the seasonal differencing order `D`.
+    pub fn max_seasonal_d(&self) -> u32 {
+        self.max_seasonal_d
+    }
+    /// Upper bound on the seasonal MA order `Q`.
+    pub fn max_seasonal_q(&self) -> u32 {
+        self.max_seasonal_q
+    }
+    /// Whether the intercept is forced on or off. `None` lets the
+    /// search decide.
+    pub fn include_constant(&self) -> Option<bool> {
+        self.include_constant
+    }
+    /// Cap on stepwise iterations after the starting slate.
+    pub fn max_iter(&self) -> usize {
+        self.max_iter
+    }
+
     /// Non-seasonal defaults (Hyndman-Khandakar values).
     pub fn new() -> Self {
         Self {
@@ -97,7 +213,7 @@ impl Default for AutoArimaOpts {
 /// Stepwise model selection. Returns the best fit by AICc.
 ///
 /// Heavy on the optimiser: each candidate runs a full
-/// [`arima`][crate::models::arima] fit. For monthly seasonal series the
+/// [`arima`][fn@crate::models::arima] fit. For monthly seasonal series the
 /// default `ArimaMethod::Css` is recommended; `ArimaMethod::Mle` will
 /// give slightly better estimates at the cost of substantially longer
 /// wall-clock per candidate.
@@ -157,17 +273,13 @@ pub fn auto_arima(y: &[f64], opts: AutoArimaOpts) -> Result<ArimaFit, ArimaError
             return;
         }
         cache.insert(key);
-        let mut cand_opts = ArimaOpts {
-            p,
-            d: d as u32,
-            q,
-            seasonal_p: big_p,
-            seasonal_d: big_d,
-            seasonal_q: big_q,
-            seasonal_period: if has_seasonal { m } else { 0 },
-            include_constant,
-            method: opts.method,
-        };
+        let cand_opts = ArimaOpts::new(p, d as u32, q)
+            .with_seasonal_p(big_p)
+            .with_seasonal_d(big_d)
+            .with_seasonal_q(big_q)
+            .with_seasonal_period(if has_seasonal { m } else { 0 })
+            .with_include_constant(include_constant)
+            .with_method(opts.method);
         // For Hyndman, max(p+P, q+Q) ≤ 5 is the usual practical bound.
         if (p + big_p).max(q + big_q) > 6 {
             return;
@@ -176,7 +288,6 @@ pub fn auto_arima(y: &[f64], opts: AutoArimaOpts) -> Result<ArimaFit, ArimaError
         if include_constant && (d as u32 + big_d) >= 2 {
             return;
         }
-        cand_opts.method = opts.method;
         if let Ok(fit) = arima(y, cand_opts) {
             if fit.aicc.is_finite() {
                 if let Some((_, ref best_fit)) = best {
@@ -192,12 +303,7 @@ pub fn auto_arima(y: &[f64], opts: AutoArimaOpts) -> Result<ArimaFit, ArimaError
 
     // 3. Starting slate (Hyndman-Khandakar §3.2).
     let starts: &[(u32, u32, u32, u32)] = if has_seasonal {
-        &[
-            (2, 2, 1, 1),
-            (0, 0, 0, 0),
-            (1, 0, 1, 0),
-            (0, 1, 0, 1),
-        ]
+        &[(2, 2, 1, 1), (0, 0, 0, 0), (1, 0, 1, 0), (0, 1, 0, 1)]
     } else {
         &[(2, 2, 0, 0), (0, 0, 0, 0), (1, 0, 0, 0), (0, 1, 0, 0)]
     };
@@ -275,16 +381,40 @@ fn neighbours_of(k: Key, m: u32, opts: &AutoArimaOpts) -> Vec<Key> {
     }
     if m >= 2 {
         if k.big_p < opts.max_seasonal_p {
-            push(&mut out, Key { big_p: k.big_p + 1, ..k });
+            push(
+                &mut out,
+                Key {
+                    big_p: k.big_p + 1,
+                    ..k
+                },
+            );
         }
         if k.big_p > 0 {
-            push(&mut out, Key { big_p: k.big_p - 1, ..k });
+            push(
+                &mut out,
+                Key {
+                    big_p: k.big_p - 1,
+                    ..k
+                },
+            );
         }
         if k.big_q < opts.max_seasonal_q {
-            push(&mut out, Key { big_q: k.big_q + 1, ..k });
+            push(
+                &mut out,
+                Key {
+                    big_q: k.big_q + 1,
+                    ..k
+                },
+            );
         }
         if k.big_q > 0 {
-            push(&mut out, Key { big_q: k.big_q - 1, ..k });
+            push(
+                &mut out,
+                Key {
+                    big_q: k.big_q - 1,
+                    ..k
+                },
+            );
         }
     }
     // Toggle the intercept only when the caller hasn't pinned it.

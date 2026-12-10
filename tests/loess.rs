@@ -53,7 +53,12 @@ fn wider_span_smooths_more() {
     let wide = loess(&y, 0.5, 1).unwrap();
     let narrow_var: f64 = (0..n).map(|i| (narrow[i] - i as f64).powi(2)).sum::<f64>() / n as f64;
     let wide_var: f64 = (0..n).map(|i| (wide[i] - i as f64).powi(2)).sum::<f64>() / n as f64;
-    assert!(wide_var < narrow_var, "wide_var={} not < narrow_var={}", wide_var, narrow_var);
+    assert!(
+        wide_var < narrow_var,
+        "wide_var={} not < narrow_var={}",
+        wide_var,
+        narrow_var
+    );
 }
 
 #[test]
@@ -66,7 +71,12 @@ fn step_function_smooths_with_bounded_overshoot() {
     assert!(out[0] < 0.05);
     assert!(out[n - 1] > 0.95);
     for i in 0..n {
-        assert!((-0.1..=1.1).contains(&out[i]), "overshoot at {}: {}", i, out[i]);
+        assert!(
+            (-0.1..=1.1).contains(&out[i]),
+            "overshoot at {}: {}",
+            i,
+            out[i]
+        );
     }
 }
 

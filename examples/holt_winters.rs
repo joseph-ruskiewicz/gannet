@@ -29,9 +29,7 @@ fn main() {
     let y: Vec<f64> = (0..n)
         .map(|i| {
             let trend = 100.0 + 0.5 * i as f64;
-            let phase = 2.0 * std::f64::consts::PI
-                * (i % period as usize) as f64
-                / period as f64;
+            let phase = 2.0 * std::f64::consts::PI * (i % period as usize) as f64 / period as f64;
             trend + 10.0 * phase.sin() + 1.5 * noise()
         })
         .collect();
@@ -45,25 +43,16 @@ fn main() {
     let fit_ses = holt_winters(&y, HoltWintersOpts::new(0.5)).unwrap();
 
     // ── 2. Holt's linear method — α + β.
-    let fit_holt = holt_winters(
-        &y,
-        HoltWintersOpts {
-            beta: 0.2,
-            ..HoltWintersOpts::new(0.5)
-        },
-    )
-    .unwrap();
+    let fit_holt = holt_winters(&y, HoltWintersOpts::new(0.5).with_beta(0.2)).unwrap();
 
     // ── 3. Full additive Holt-Winters — α + β + γ.
     let fit_add = holt_winters(
         &y,
-        HoltWintersOpts {
-            alpha: 0.5,
-            beta: 0.2,
-            gamma: 0.3,
-            seasonal_periods: period,
-            mode: DecomposeMode::Additive,
-        },
+        HoltWintersOpts::new(0.5)
+            .with_beta(0.2)
+            .with_gamma(0.3)
+            .with_seasonal_periods(period)
+            .with_mode(DecomposeMode::Additive),
     )
     .unwrap();
 
@@ -72,13 +61,11 @@ fn main() {
     //    scales with the level. Requires strictly-positive y.
     let fit_mul = holt_winters(
         &y,
-        HoltWintersOpts {
-            alpha: 0.5,
-            beta: 0.2,
-            gamma: 0.3,
-            seasonal_periods: period,
-            mode: DecomposeMode::Multiplicative,
-        },
+        HoltWintersOpts::new(0.5)
+            .with_beta(0.2)
+            .with_gamma(0.3)
+            .with_seasonal_periods(period)
+            .with_mode(DecomposeMode::Multiplicative),
     )
     .unwrap();
 
@@ -93,33 +80,54 @@ fn main() {
         (ss / (n - warmup) as f64).sqrt()
     };
     println!("\nIn-sample RMSE (skipping the first season for warm-up):");
-    println!("  SES (α=0.5)                                  {:.3}", rmse(&fit_ses.fitted));
-    println!("  Holt linear (α=0.5, β=0.2)                   {:.3}", rmse(&fit_holt.fitted));
-    println!("  Holt-Winters additive (α=0.5, β=0.2, γ=0.3)  {:.3}", rmse(&fit_add.fitted));
-    println!("  Holt-Winters multiplicative                  {:.3}", rmse(&fit_mul.fitted));
+    println!(
+        "  SES (α=0.5)                                  {:.3}",
+        rmse(&fit_ses.fitted)
+    );
+    println!(
+        "  Holt linear (α=0.5, β=0.2)                   {:.3}",
+        rmse(&fit_holt.fitted)
+    );
+    println!(
+        "  Holt-Winters additive (α=0.5, β=0.2, γ=0.3)  {:.3}",
+        rmse(&fit_add.fitted)
+    );
+    println!(
+        "  Holt-Winters multiplicative                  {:.3}",
+        rmse(&fit_mul.fitted)
+    );
 
     // ── Final state of the additive HW fit.
     println!("\nFinal state (additive HW):");
     println!("  level      = {:.3}", fit_add.level);
     println!("  trend      = {:.3}", fit_add.trend);
-    println!("  seasonal   = [{}]", fit_add.seasonal.iter()
-        .map(|v| format!("{:.2}", v))
-        .collect::<Vec<_>>()
-        .join(", "));
+    println!(
+        "  seasonal   = [{}]",
+        fit_add
+            .seasonal
+            .iter()
+            .map(|v| format!("{:.2}", v))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
 
     // ── Forecast the next 12 months from each model.
     let h = period as usize;
-    let f_ses  = fit_ses.forecast(h);
+    let f_ses = fit_ses.forecast(h);
     let f_holt = fit_holt.forecast(h);
-    let f_add  = fit_add.forecast(h);
-    let f_mul  = fit_mul.forecast(h);
+    let f_add = fit_add.forecast(h);
+    let f_mul = fit_mul.forecast(h);
 
     println!("\nForecast (h=1..{h}):");
     println!("  h        SES       Holt       HW-add     HW-mul");
     for i in 0..h {
         println!(
             "  {:2}    {:8.2}   {:8.2}   {:8.2}   {:8.2}",
-            i + 1, f_ses[i], f_holt[i], f_add[i], f_mul[i],
+            i + 1,
+            f_ses[i],
+            f_holt[i],
+            f_add[i],
+            f_mul[i],
         );
     }
 }

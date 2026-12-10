@@ -16,7 +16,9 @@ use std::time::Instant;
 
 struct Rng(u64);
 impl Rng {
-    fn new(s: u64) -> Self { Self(s) }
+    fn new(s: u64) -> Self {
+        Self(s)
+    }
     fn next_u64(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
@@ -71,8 +73,7 @@ fn main() {
 
         // CSS — the fast default. Should scale near-linearly.
         time_one("CSS", n, || {
-            let mut opts = ArimaOpts::new(1, 1, 1);
-            opts.method = ArimaMethod::Css;
+            let opts = ArimaOpts::new(1, 1, 1).with_method(ArimaMethod::Css);
             arima(&y, opts).unwrap();
         });
 
@@ -81,17 +82,17 @@ fn main() {
         // Kalman filter pass × Nelder-Mead iters gets expensive.
         if n <= 1_000_000 {
             time_one("CSS-ML", n, || {
-                let mut opts = ArimaOpts::new(1, 1, 1);
-                opts.method = ArimaMethod::CssMle;
+                let opts = ArimaOpts::new(1, 1, 1).with_method(ArimaMethod::CssMle);
                 arima(&y, opts).unwrap();
             });
             time_one("MLE", n, || {
-                let mut opts = ArimaOpts::new(1, 1, 1);
-                opts.method = ArimaMethod::Mle;
+                let opts = ArimaOpts::new(1, 1, 1).with_method(ArimaMethod::Mle);
                 arima(&y, opts).unwrap();
             });
         } else {
-            println!("  (CSS-ML / MLE skipped at n={n} — Kalman MLE is too slow to be useful here)");
+            println!(
+                "  (CSS-ML / MLE skipped at n={n} — Kalman MLE is too slow to be useful here)"
+            );
         }
         println!();
     }

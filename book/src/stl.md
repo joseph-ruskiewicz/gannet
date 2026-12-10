@@ -29,19 +29,20 @@ let december_pattern = d.seasonal[11];
 
 ## Options
 
-`StlOpts` is a struct with public fields and an `::new(period)`
-constructor. Override individual fields with struct-update syntax:
+`StlOpts::new(period)` gives Cleveland's defaults. Change individual
+settings with the `with_*` methods:
 
 ```rust,no_run
 use gannet::{stl, StlOpts, SeasonalWindow, DecomposeMode, Missing};
 
-let d = stl(&y, StlOpts {
-    seasonal_window: SeasonalWindow::Periodic, // exact-repeat seasonal pattern
-    outer_iters:     15,                        // robust outer loop (R's default)
-    mode:            DecomposeMode::Additive,
-    missing:         Missing::Interpolate,
-    ..StlOpts::new(12)
-})?;
+let d = stl(
+    &y,
+    StlOpts::new(12)
+        .with_seasonal_window(SeasonalWindow::Periodic) // exact-repeat seasonal pattern
+        .with_outer_iters(15) // robust outer loop (R's default)
+        .with_mode(DecomposeMode::Additive)
+        .with_missing(Missing::Interpolate),
+)?;
 # Ok::<(), gannet::StlError>(())
 ```
 

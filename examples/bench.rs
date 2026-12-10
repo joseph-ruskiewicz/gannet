@@ -5,13 +5,15 @@
 //!   cargo run --release --example bench
 //!   cargo run --release --features arrow --example bench   # adds batched section
 
-use gannet::smoothing::loess;
 use gannet::models::{seasonal_decompose, stl, DecomposeMode, SeasonalDecomposeOpts, StlOpts};
+use gannet::smoothing::loess;
 use std::time::Instant;
 
 struct Rng(u64);
 impl Rng {
-    fn new(seed: u64) -> Self { Self(seed) }
+    fn new(seed: u64) -> Self {
+        Self(seed)
+    }
     fn next_u64(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
@@ -79,16 +81,26 @@ fn bench_seasonal_decompose() {
         let y = series_with_seasonality(n, period, 0xCAFE);
         let secs_add = time_iters(iters, || {
             let mut opts = SeasonalDecomposeOpts::new(period as u32);
-            opts.mode = DecomposeMode::Additive;
+            opts = opts.with_mode(DecomposeMode::Additive);
             let _ = seasonal_decompose(&y, opts).unwrap();
         });
-        report("seasonal_decompose +", n, &format!("period={period}"), secs_add);
+        report(
+            "seasonal_decompose +",
+            n,
+            &format!("period={period}"),
+            secs_add,
+        );
         let secs_mul = time_iters(iters, || {
             let mut opts = SeasonalDecomposeOpts::new(period as u32);
-            opts.mode = DecomposeMode::Multiplicative;
+            opts = opts.with_mode(DecomposeMode::Multiplicative);
             let _ = seasonal_decompose(&y, opts).unwrap();
         });
-        report("seasonal_decompose *", n, &format!("period={period}"), secs_mul);
+        report(
+            "seasonal_decompose *",
+            n,
+            &format!("period={period}"),
+            secs_mul,
+        );
     }
 }
 
@@ -110,19 +122,28 @@ fn bench_batched() {
         RecordBatch::try_new(Arc::new(Schema::new(fields)), cols).unwrap()
     }
 
-    for &(n, p, period, iters) in
-        &[(1_000usize, 50usize, 12usize, 20), (720, 50, 12, 30), (2_880, 50, 24, 10)]
-    {
+    for &(n, p, period, iters) in &[
+        (1_000usize, 50usize, 12usize, 20),
+        (720, 50, 12, 30),
+        (2_880, 50, 24, 10),
+    ] {
         let batch = make_batch(n, p, period);
         let secs = time_iters(iters, || {
             let _ = arrow_compat::stl_batch(&batch, StlOpts::new(period as u32)).unwrap();
         });
-        report("stl_batch (rayon)", n, &format!("p={p} period={period}"), secs);
+        report(
+            "stl_batch (rayon)",
+            n,
+            &format!("p={p} period={period}"),
+            secs,
+        );
     }
 
-    for &(n, p, period, iters) in
-        &[(1_000usize, 50usize, 12usize, 20), (720, 50, 12, 30), (2_880, 50, 24, 10)]
-    {
+    for &(n, p, period, iters) in &[
+        (1_000usize, 50usize, 12usize, 20),
+        (720, 50, 12, 30),
+        (2_880, 50, 24, 10),
+    ] {
         let batch = make_batch(n, p, period);
         let secs = time_iters(iters, || {
             let _ = arrow_compat::seasonal_decompose_batch(
@@ -131,7 +152,12 @@ fn bench_batched() {
             )
             .unwrap();
         });
-        report("seasonal_decompose_batch", n, &format!("p={p} period={period}"), secs);
+        report(
+            "seasonal_decompose_batch",
+            n,
+            &format!("p={p} period={period}"),
+            secs,
+        );
     }
 
     for &(n, p, iters) in &[(1_000usize, 50usize, 20), (5_000, 50, 5)] {

@@ -16,13 +16,14 @@
 //!   when the series touches zero.
 //! - [`pinball_loss`] scores a quantile forecast, not a point forecast.
 
-#[track_caller]
-fn check_lengths(actual: &[f64], forecast: &[f64]) {
-    assert_eq!(
-        actual.len(),
-        forecast.len(),
-        "actual and forecast must be the same length"
-    );
+fn check_lengths(actual: &[f64], forecast: &[f64]) -> Result<(), crate::error::MetricError> {
+    if actual.len() != forecast.len() {
+        return Err(crate::error::MetricError::LengthMismatch {
+            actual: actual.len(),
+            forecast: forecast.len(),
+        });
+    }
+    Ok(())
 }
 
 /// Mean of `f(actual, forecast)` over the pairs. `NaN` when empty.
@@ -45,9 +46,15 @@ fn mean_of(actual: &[f64], forecast: &[f64], f: impl Fn(f64, f64) -> f64) -> f64
 ///
 /// assert_eq!(mae(&[1.0, 2.0, 3.0], &[1.0, 4.0, 2.0]), 1.0);
 /// ```
+#[track_caller]
 pub fn mae(actual: &[f64], forecast: &[f64]) -> f64 {
-    check_lengths(actual, forecast);
-    mean_of(actual, forecast, |a, p| (a - p).abs())
+    try_mae(actual, forecast).expect("actual and forecast must be the same length")
+}
+
+/// Checked mean absolute error. Returns a length mismatch instead of panicking.
+pub fn try_mae(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::MetricError> {
+    check_lengths(actual, forecast)?;
+    Ok(mean_of(actual, forecast, |a, p| (a - p).abs()))
 }
 
 /// Mean squared error: the average of `(actual − forecast)²`.
@@ -63,9 +70,15 @@ pub fn mae(actual: &[f64], forecast: &[f64]) -> f64 {
 ///
 /// assert_eq!(mse(&[1.0, 2.0, 3.0], &[1.0, 4.0, 2.0]), 5.0 / 3.0);
 /// ```
+#[track_caller]
 pub fn mse(actual: &[f64], forecast: &[f64]) -> f64 {
-    check_lengths(actual, forecast);
-    mean_of(actual, forecast, |a, p| (a - p) * (a - p))
+    try_mse(actual, forecast).expect("actual and forecast must be the same length")
+}
+
+/// Checked mean squared error. Returns a length mismatch instead of panicking.
+pub fn try_mse(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::MetricError> {
+    check_lengths(actual, forecast)?;
+    Ok(mean_of(actual, forecast, |a, p| (a - p) * (a - p)))
 }
 
 /// Root mean squared error: the square root of [`mse`].
@@ -82,8 +95,14 @@ pub fn mse(actual: &[f64], forecast: &[f64]) -> f64 {
 ///
 /// assert_eq!(rmse(&[0.0, 0.0], &[3.0, 4.0]), 12.5f64.sqrt());
 /// ```
+#[track_caller]
 pub fn rmse(actual: &[f64], forecast: &[f64]) -> f64 {
-    mse(actual, forecast).sqrt()
+    try_rmse(actual, forecast).expect("actual and forecast must be the same length")
+}
+
+/// Checked root mean squared error. Returns a length mismatch instead of panicking.
+pub fn try_rmse(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::MetricError> {
+    Ok(try_mse(actual, forecast)?.sqrt())
 }
 
 /// Mean absolute percentage error, in percent:
@@ -106,9 +125,15 @@ pub fn rmse(actual: &[f64], forecast: &[f64]) -> f64 {
 ///
 /// assert_eq!(mape(&[100.0, 200.0], &[110.0, 180.0]), 10.0);
 /// ```
+#[track_caller]
 pub fn mape(actual: &[f64], forecast: &[f64]) -> f64 {
-    check_lengths(actual, forecast);
-    100.0 * mean_of(actual, forecast, |a, p| ((a - p) / a).abs())
+    try_mape(actual, forecast).expect("actual and forecast must be the same length")
+}
+
+/// Checked mean absolute percentage error. Returns a length mismatch instead of panicking.
+pub fn try_mape(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::MetricError> {
+    check_lengths(actual, forecast)?;
+    Ok(100.0 * mean_of(actual, forecast, |a, p| ((a - p) / a).abs()))
 }
 
 /// Symmetric mean absolute percentage error, in percent:
@@ -131,9 +156,15 @@ pub fn mape(actual: &[f64], forecast: &[f64]) -> f64 {
 /// assert_eq!(smape(&[100.0], &[100.0]), 0.0);
 /// assert_eq!(smape(&[100.0], &[0.0]), 200.0);
 /// ```
+#[track_caller]
 pub fn smape(actual: &[f64], forecast: &[f64]) -> f64 {
-    check_lengths(actual, forecast);
-    100.0
+    try_smape(actual, forecast).expect("actual and forecast must be the same length")
+}
+
+/// Checked symmetric mean absolute percentage error.
+pub fn try_smape(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::MetricError> {
+    check_lengths(actual, forecast)?;
+    Ok(100.0
         * mean_of(actual, forecast, |a, p| {
             let denom = a.abs() + p.abs();
             if denom == 0.0 {
@@ -141,7 +172,7 @@ pub fn smape(actual: &[f64], forecast: &[f64]) -> f64 {
             } else {
                 2.0 * (a - p).abs() / denom
             }
-        })
+        }))
 }
 
 /// Mean of `f(train[t] − train[t − m])` over the training series: the
@@ -189,8 +220,19 @@ fn naive_scale(train: &[f64], m: usize, f: impl Fn(f64) -> f64) -> f64 {
 /// let m = mase(&[5.0, 6.0], &[4.0, 8.0], &train, 1);
 /// assert!((m - 1.5 / (5.0 / 3.0)).abs() < 1e-12);
 /// ```
+#[track_caller]
 pub fn mase(actual: &[f64], forecast: &[f64], train: &[f64], m: usize) -> f64 {
-    mae(actual, forecast) / naive_scale(train, m, f64::abs)
+    try_mase(actual, forecast, train, m).expect("actual and forecast must be the same length")
+}
+
+/// Checked mean absolute scaled error.
+pub fn try_mase(
+    actual: &[f64],
+    forecast: &[f64],
+    train: &[f64],
+    m: usize,
+) -> Result<f64, crate::error::MetricError> {
+    Ok(try_mae(actual, forecast)? / naive_scale(train, m, f64::abs))
 }
 
 /// Root mean squared scaled error: the squared-error sibling of
@@ -219,8 +261,19 @@ pub fn mase(actual: &[f64], forecast: &[f64], train: &[f64], m: usize) -> f64 {
 /// let r = rmsse(&[5.0, 6.0], &[4.0, 8.0], &train, 1);
 /// assert!((r - (2.5f64 / 3.0).sqrt()).abs() < 1e-12);
 /// ```
+#[track_caller]
 pub fn rmsse(actual: &[f64], forecast: &[f64], train: &[f64], m: usize) -> f64 {
-    (mse(actual, forecast) / naive_scale(train, m, |d| d * d)).sqrt()
+    try_rmsse(actual, forecast, train, m).expect("actual and forecast must be the same length")
+}
+
+/// Checked root mean squared scaled error.
+pub fn try_rmsse(
+    actual: &[f64],
+    forecast: &[f64],
+    train: &[f64],
+    m: usize,
+) -> Result<f64, crate::error::MetricError> {
+    Ok((try_mse(actual, forecast)? / naive_scale(train, m, |d| d * d)).sqrt())
 }
 
 /// Pinball loss, also called quantile loss, for forecasts of the
@@ -250,19 +303,29 @@ pub fn rmsse(actual: &[f64], forecast: &[f64], train: &[f64], m: usize) -> f64 {
 /// assert!((loss - (0.9 * 2.0 + 0.1 * 2.0) / 2.0).abs() < 1e-12);
 /// ```
 #[doc(alias = "quantile_loss")]
+#[track_caller]
 pub fn pinball_loss(actual: &[f64], forecast: &[f64], q: f64) -> f64 {
-    check_lengths(actual, forecast);
+    try_pinball_loss(actual, forecast, q).expect("actual and forecast must be the same length")
+}
+
+/// Checked pinball loss. Returns a length mismatch instead of panicking.
+pub fn try_pinball_loss(
+    actual: &[f64],
+    forecast: &[f64],
+    q: f64,
+) -> Result<f64, crate::error::MetricError> {
+    check_lengths(actual, forecast)?;
     if !(0.0..=1.0).contains(&q) {
-        return f64::NAN;
+        return Ok(f64::NAN);
     }
-    mean_of(actual, forecast, |a, p| {
+    Ok(mean_of(actual, forecast, |a, p| {
         let d = a - p;
         if d >= 0.0 {
             q * d
         } else {
             (q - 1.0) * d
         }
-    })
+    }))
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@
 use crate::error::BaselineError;
 use crate::models::arima::ForecastResult;
 use crate::transforms::inv_phi;
+use crate::validation::check_finite;
 
 /// Which baseline a [`BaselineFit`] holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,8 +117,16 @@ impl BaselineFit {
                 self.sigma * self.sigma * scale
             })
             .collect();
-        let lower = mean.iter().zip(&variance).map(|(m, v)| m - z * v.sqrt()).collect();
-        let upper = mean.iter().zip(&variance).map(|(m, v)| m + z * v.sqrt()).collect();
+        let lower = mean
+            .iter()
+            .zip(&variance)
+            .map(|(m, v)| m - z * v.sqrt())
+            .collect();
+        let upper = mean
+            .iter()
+            .zip(&variance)
+            .map(|(m, v)| m + z * v.sqrt())
+            .collect();
         ForecastResult {
             mean,
             variance,
@@ -131,9 +140,7 @@ fn check(y: &[f64], min: usize) -> Result<(), BaselineError> {
     if y.len() < min {
         return Err(BaselineError::SeriesTooShort { n: y.len(), min });
     }
-    if y.iter().any(|v| !v.is_finite()) {
-        return Err(BaselineError::NonFinite);
-    }
+    check_finite(y).map_err(|_| BaselineError::NonFinite)?;
     Ok(())
 }
 
@@ -148,7 +155,11 @@ fn finish(
     anchor: Vec<f64>,
 ) -> BaselineFit {
     let residuals: Vec<f64> = y.iter().zip(&fitted).map(|(a, f)| a - f).collect();
-    let sse: f64 = residuals.iter().filter(|r| !r.is_nan()).map(|r| r * r).sum();
+    let sse: f64 = residuals
+        .iter()
+        .filter(|r| !r.is_nan())
+        .map(|r| r * r)
+        .sum();
     BaselineFit {
         method,
         fitted,
@@ -178,7 +189,14 @@ pub fn naive(y: &[f64]) -> Result<BaselineFit, BaselineError> {
     let n = y.len();
     let mut fitted = vec![f64::NAN; n];
     fitted[1..].copy_from_slice(&y[..n - 1]);
-    Ok(finish(y, Baseline::Naive, fitted, n - 1, 0.0, vec![y[n - 1]]))
+    Ok(finish(
+        y,
+        Baseline::Naive,
+        fitted,
+        n - 1,
+        0.0,
+        vec![y[n - 1]],
+    ))
 }
 
 /// Seasonal naive forecast: every future value equals the observation
@@ -234,7 +252,14 @@ pub fn drift(y: &[f64]) -> Result<BaselineFit, BaselineError> {
     for t in 1..n {
         fitted[t] = y[t - 1] + slope;
     }
-    Ok(finish(y, Baseline::Drift, fitted, n - 1, slope, vec![y[n - 1]]))
+    Ok(finish(
+        y,
+        Baseline::Drift,
+        fitted,
+        n - 1,
+        slope,
+        vec![y[n - 1]],
+    ))
 }
 
 /// Historic average forecast: every future value equals the mean of the
@@ -257,7 +282,6 @@ pub fn historic_average(y: &[f64]) -> Result<BaselineFit, BaselineError> {
     let method = Baseline::HistoricAverage;
     Ok(finish(y, method, vec![mean; n], n - 1, 0.0, vec![mean]))
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -287,7 +311,10 @@ mod tests {
 
     fn check_against(fit: &BaselineFit, want: &Reference) {
         let close = |got: f64, want: f64, tol: f64| {
-            assert!((got - want).abs() <= tol * want.abs().max(1.0), "got {got}, want {want}");
+            assert!(
+                (got - want).abs() <= tol * want.abs().max(1.0),
+                "got {got}, want {want}"
+            );
         };
         close(fit.sigma, want.0, 1e-12);
         let f = fit.forecast_with_intervals(8, 0.05);
@@ -297,7 +324,11 @@ mod tests {
             // The normal quantile is good to about 1e-9.
             close(f.lower[h], want.2[h], 1e-7);
             close(f.upper[h], want.3[h], 1e-7);
-            close(f.variance[h].sqrt() * 2.0 * 1.959963984540054, want.3[h] - want.2[h], 1e-7);
+            close(
+                f.variance[h].sqrt() * 2.0 * 1.959963984540054,
+                want.3[h] - want.2[h],
+                1e-7,
+            );
         }
         close(*fit.fitted.last().unwrap(), want.4, 1e-12);
     }
@@ -346,7 +377,10 @@ mod tests {
         let y = series();
         let (a, b) = (naive(&y).unwrap(), seasonal_naive(&y, 1).unwrap());
         assert_eq!(a.sigma, b.sigma);
-        let (fa, fb) = (a.forecast_with_intervals(5, 0.2), b.forecast_with_intervals(5, 0.2));
+        let (fa, fb) = (
+            a.forecast_with_intervals(5, 0.2),
+            b.forecast_with_intervals(5, 0.2),
+        );
         assert_eq!(fa.mean, fb.mean);
         assert_eq!(fa.lower, fb.lower);
     }
@@ -362,7 +396,9 @@ mod tests {
             assert!(h == 0 || wide.variance[h] > wide.variance[h - 1]);
         }
         // A seasonal naive interval is flat within a season, then steps up.
-        let s = seasonal_naive(&y, 6).unwrap().forecast_with_intervals(12, 0.05);
+        let s = seasonal_naive(&y, 6)
+            .unwrap()
+            .forecast_with_intervals(12, 0.05);
         assert!(s.variance[..6].iter().all(|&v| v == s.variance[0]));
         assert!((s.variance[6] - 2.0 * s.variance[0]).abs() < 1e-12);
         // A bad alpha gives NaN bounds and leaves the point forecast alone.
@@ -377,12 +413,18 @@ mod tests {
         assert_eq!(naive(&[1.0]), short);
         assert_eq!(drift(&[1.0]), short);
         assert_eq!(historic_average(&[1.0]), short);
-        assert_eq!(naive(&[]), Err(BaselineError::SeriesTooShort { n: 0, min: 2 }));
+        assert_eq!(
+            naive(&[]),
+            Err(BaselineError::SeriesTooShort { n: 0, min: 2 })
+        );
         assert_eq!(
             seasonal_naive(&[1.0, 2.0, 3.0], 3),
             Err(BaselineError::SeriesTooShort { n: 3, min: 4 })
         );
-        assert_eq!(seasonal_naive(&[1.0, 2.0, 3.0], 0), Err(BaselineError::InvalidPeriod));
+        assert_eq!(
+            seasonal_naive(&[1.0, 2.0, 3.0], 0),
+            Err(BaselineError::InvalidPeriod)
+        );
         for bad in [f64::NAN, f64::INFINITY] {
             let y = [1.0, bad, 3.0, 4.0];
             assert_eq!(naive(&y), Err(BaselineError::NonFinite));
@@ -400,33 +442,141 @@ mod tests {
     // statsforecast Naive: (sigma, mean, lo-95, hi-95, last fitted)
     const NAIVE: (f64, [f64; 8], [f64; 8], [f64; 8], f64) = (
         8.48483507688356,
-        [36.94747840082273, 36.94747840082273, 36.94747840082273, 36.94747840082273, 36.94747840082273, 36.94747840082273, 36.94747840082273, 36.94747840082273],
-        [20.317507235368815, 13.429147636764295, 8.143523413851135, 3.6875360699148985, -0.23826758899362943, -3.787465391736653, -7.051289613143311, -10.089183127294142],
-        [53.57744956627665, 60.465809164881165, 65.75143338779432, 70.20742073173056, 74.1332243906391, 77.68242219338211, 80.94624641478877, 83.98413992893961],
+        [
+            36.94747840082273,
+            36.94747840082273,
+            36.94747840082273,
+            36.94747840082273,
+            36.94747840082273,
+            36.94747840082273,
+            36.94747840082273,
+            36.94747840082273,
+        ],
+        [
+            20.317507235368815,
+            13.429147636764295,
+            8.143523413851135,
+            3.6875360699148985,
+            -0.23826758899362943,
+            -3.787465391736653,
+            -7.051289613143311,
+            -10.089183127294142,
+        ],
+        [
+            53.57744956627665,
+            60.465809164881165,
+            65.75143338779432,
+            70.20742073173056,
+            74.1332243906391,
+            77.68242219338211,
+            80.94624641478877,
+            83.98413992893961,
+        ],
         32.794360199570654,
     );
     // statsforecast SeasonalNaive: (sigma, mean, lo-95, hi-95, last fitted)
     const SEASONAL: (f64, [f64; 8], [f64; 8], [f64; 8], f64) = (
         2.1973299360543486,
-        [17.039477403089403, 21.642184774857014, 25.46162535082549, 30.21441721441224, 32.794360199570654, 36.94747840082273, 17.039477403089403, 21.642184774857014],
-        [12.73278986627118, 17.33549723803879, 21.154937814007265, 25.907729677594016, 28.48767266275243, 32.64079086400451, 10.948901479617895, 15.551608851385506],
-        [21.346164939907627, 25.948872311675238, 29.768312887643713, 34.52110475123046, 37.10104773638888, 41.254165937640956, 23.130053326560912, 27.732760698328523],
+        [
+            17.039477403089403,
+            21.642184774857014,
+            25.46162535082549,
+            30.21441721441224,
+            32.794360199570654,
+            36.94747840082273,
+            17.039477403089403,
+            21.642184774857014,
+        ],
+        [
+            12.73278986627118,
+            17.33549723803879,
+            21.154937814007265,
+            25.907729677594016,
+            28.48767266275243,
+            32.64079086400451,
+            10.948901479617895,
+            15.551608851385506,
+        ],
+        [
+            21.346164939907627,
+            25.948872311675238,
+            29.768312887643713,
+            34.52110475123046,
+            37.10104773638888,
+            41.254165937640956,
+            23.130053326560912,
+            27.732760698328523,
+        ],
         35.978932324890046,
     );
     // statsforecast RandomWalkWithDrift: (sigma, mean, lo-95, hi-95, last fitted)
     const DRIFT: (f64, [f64; 8], [f64; 8], [f64; 8], f64) = (
         8.462776561613465,
-        [37.55890227189698, 38.170326142971234, 38.781750014045485, 39.39317388511974, 40.00459775619399, 40.61602162726824, 41.22744549834249, 41.83886936941674],
-        [20.832190053906476, 14.318871261397906, 9.331334142062182, 5.113614570295013, 1.3759105493370996, -2.0288943716239842, -5.18729722959624, -8.155069474904089],
-        [54.28561448988749, 62.021781024544566, 68.23216588602878, 73.67273319994446, 78.63328496305087, 83.26093762616046, 87.64218822628122, 91.83280821373756],
+        [
+            37.55890227189698,
+            38.170326142971234,
+            38.781750014045485,
+            39.39317388511974,
+            40.00459775619399,
+            40.61602162726824,
+            41.22744549834249,
+            41.83886936941674,
+        ],
+        [
+            20.832190053906476,
+            14.318871261397906,
+            9.331334142062182,
+            5.113614570295013,
+            1.3759105493370996,
+            -2.0288943716239842,
+            -5.18729722959624,
+            -8.155069474904089,
+        ],
+        [
+            54.28561448988749,
+            62.021781024544566,
+            68.23216588602878,
+            73.67273319994446,
+            78.63328496305087,
+            83.26093762616046,
+            87.64218822628122,
+            91.83280821373756,
+        ],
         33.405784070644906,
     );
     // statsforecast HistoricAverage: (sigma, mean, lo-95, hi-95, last fitted)
     const MEAN: (f64, [f64; 8], [f64; 8], [f64; 8], f64) = (
         8.794179975864942,
-        [18.888546242611483, 18.888546242611483, 18.888546242611483, 18.888546242611483, 18.888546242611483, 18.888546242611483, 18.888546242611483, 18.888546242611483],
-        [1.5092281286117242, 1.5092281286117242, 1.5092281286117242, 1.5092281286117242, 1.5092281286117242, 1.5092281286117242, 1.5092281286117242, 1.5092281286117242],
-        [36.26786435661124, 36.26786435661124, 36.26786435661124, 36.26786435661124, 36.26786435661124, 36.26786435661124, 36.26786435661124, 36.26786435661124],
+        [
+            18.888546242611483,
+            18.888546242611483,
+            18.888546242611483,
+            18.888546242611483,
+            18.888546242611483,
+            18.888546242611483,
+            18.888546242611483,
+            18.888546242611483,
+        ],
+        [
+            1.5092281286117242,
+            1.5092281286117242,
+            1.5092281286117242,
+            1.5092281286117242,
+            1.5092281286117242,
+            1.5092281286117242,
+            1.5092281286117242,
+            1.5092281286117242,
+        ],
+        [
+            36.26786435661124,
+            36.26786435661124,
+            36.26786435661124,
+            36.26786435661124,
+            36.26786435661124,
+            36.26786435661124,
+            36.26786435661124,
+            36.26786435661124,
+        ],
         18.888546242611483,
     );
 }

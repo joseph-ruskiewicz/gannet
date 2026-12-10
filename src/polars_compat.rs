@@ -13,11 +13,11 @@
 use polars::prelude::*;
 
 use crate::error::{LoessError, SeasonalDecomposeError, StlError};
-use crate::smoothing::loess as core_loess;
 use crate::models::seasonal::interpolate_missing;
 use crate::models::{
     seasonal_decompose as core_sd, stl as core_stl, Missing, SeasonalDecomposeOpts, StlOpts,
 };
+use crate::smoothing::loess as core_loess;
 
 /// Errors returned by the Polars adapters.
 #[derive(Debug, thiserror::Error)]
@@ -94,9 +94,7 @@ fn prepare_for_loess(s: &Series, missing: Missing) -> Result<Vec<f64>, PolarsCom
         Missing::Error => Ok(v),
         Missing::Interpolate => {
             if v.iter().any(|x| !x.is_finite()) {
-                interpolate_missing(&v).ok_or_else(|| {
-                    PolarsCompatError::Loess(LoessError::Empty)
-                })
+                interpolate_missing(&v).ok_or_else(|| PolarsCompatError::Loess(LoessError::Empty))
             } else {
                 Ok(v)
             }
@@ -110,7 +108,7 @@ fn prepare_for_loess(s: &Series, missing: Missing) -> Result<Vec<f64>, PolarsCom
 #[derive(Debug, Clone)]
 pub struct PolarsDecomposition {
     /// Trend component, as a `Series` named `"trend"`.
-    pub trend:    Series,
+    pub trend: Series,
     /// Seasonal component, as a `Series` named `"seasonal"`.
     pub seasonal: Series,
     /// Residual component, as a `Series` named `"residual"`.
@@ -119,7 +117,7 @@ pub struct PolarsDecomposition {
 
 fn decomp_to_struct(d: crate::models::Decomposition) -> PolarsDecomposition {
     PolarsDecomposition {
-        trend:    Series::new("trend".into(),    d.trend),
+        trend: Series::new("trend".into(), d.trend),
         seasonal: Series::new("seasonal".into(), d.seasonal),
         residual: Series::new("residual".into(), d.residual),
     }
@@ -132,7 +130,7 @@ fn decomp_to_struct(d: crate::models::Decomposition) -> PolarsDecomposition {
 /// `Missing::Interpolate` to linearly fill Polars nulls before the
 /// decomposition (residual will be NaN at those positions on output).
 pub fn stl(s: &Series, opts: StlOpts) -> Result<PolarsDecomposition, PolarsCompatError> {
-    let v = series_to_vec(s, opts.missing)?;
+    let v = series_to_vec(s, opts.missing())?;
     Ok(decomp_to_struct(core_stl(&v, opts)?))
 }
 
@@ -144,7 +142,7 @@ pub fn seasonal_decompose(
     s: &Series,
     opts: SeasonalDecomposeOpts,
 ) -> Result<PolarsDecomposition, PolarsCompatError> {
-    let v = series_to_vec(s, opts.missing)?;
+    let v = series_to_vec(s, opts.missing())?;
     Ok(decomp_to_struct(core_sd(&v, opts)?))
 }
 
@@ -156,7 +154,7 @@ pub fn seasonal_decompose(
 #[derive(Debug, Clone)]
 pub struct PolarsDecompositionBatch {
     /// Trend components, one Float64 column per input series.
-    pub trend:    DataFrame,
+    pub trend: DataFrame,
     /// Seasonal components, one Float64 column per input series.
     pub seasonal: DataFrame,
     /// Residual components, one Float64 column per input series.
@@ -165,10 +163,7 @@ pub struct PolarsDecompositionBatch {
 
 /// Validate that every column is Float64 and convert to `Vec<f64>`.
 /// Nulls handled per `missing` (see `series_to_vec`).
-fn validated_columns(
-    df: &DataFrame,
-    missing: Missing,
-) -> Result<Vec<Vec<f64>>, PolarsCompatError> {
+fn validated_columns(df: &DataFrame, missing: Missing) -> Result<Vec<Vec<f64>>, PolarsCompatError> {
     let mut out = Vec::with_capacity(df.width());
     for col in df.columns() {
         out.push(series_to_vec(col.as_materialized_series(), missing)?);
@@ -231,8 +226,10 @@ fn run_loess_batch(
     degree: u8,
 ) -> Result<Vec<Vec<f64>>, PolarsCompatError> {
     use rayon::prelude::*;
-    let results: Result<Vec<Vec<f64>>, LoessError> =
-        cols.par_iter().map(|c| core_loess(c, span, degree)).collect();
+    let results: Result<Vec<Vec<f64>>, LoessError> = cols
+        .par_iter()
+        .map(|c| core_loess(c, span, degree))
+        .collect();
     Ok(results?)
 }
 
@@ -247,22 +244,22 @@ pub fn stl_batch(
     opts: StlOpts,
 ) -> Result<PolarsDecompositionBatch, PolarsCompatError> {
     use rayon::prelude::*;
-    let cols = validated_columns(df, opts.missing)?;
+    let cols = validated_columns(df, opts.missing())?;
     let parts: Result<Vec<crate::models::Decomposition>, StlError> =
         cols.par_iter().map(|c| core_stl(c, opts.clone())).collect();
     let parts = parts?;
     let n = if cols.is_empty() { 0 } else { cols[0].len() };
     let p = cols.len();
-    let mut trend    = allocate_outs(n, p);
+    let mut trend = allocate_outs(n, p);
     let mut seasonal = allocate_outs(n, p);
     let mut residual = allocate_outs(n, p);
     for (j, d) in parts.into_iter().enumerate() {
-        trend[j]    = d.trend;
+        trend[j] = d.trend;
         seasonal[j] = d.seasonal;
         residual[j] = d.residual;
     }
     Ok(PolarsDecompositionBatch {
-        trend:    rebuild_df(df, trend)?,
+        trend: rebuild_df(df, trend)?,
         seasonal: rebuild_df(df, seasonal)?,
         residual: rebuild_df(df, residual)?,
     })
@@ -274,22 +271,22 @@ pub fn seasonal_decompose_batch(
     opts: SeasonalDecomposeOpts,
 ) -> Result<PolarsDecompositionBatch, PolarsCompatError> {
     use rayon::prelude::*;
-    let cols = validated_columns(df, opts.missing)?;
+    let cols = validated_columns(df, opts.missing())?;
     let parts: Result<Vec<crate::models::Decomposition>, SeasonalDecomposeError> =
         cols.par_iter().map(|c| core_sd(c, opts.clone())).collect();
     let parts = parts?;
     let n = if cols.is_empty() { 0 } else { cols[0].len() };
     let p = cols.len();
-    let mut trend    = allocate_outs(n, p);
+    let mut trend = allocate_outs(n, p);
     let mut seasonal = allocate_outs(n, p);
     let mut residual = allocate_outs(n, p);
     for (j, d) in parts.into_iter().enumerate() {
-        trend[j]    = d.trend;
+        trend[j] = d.trend;
         seasonal[j] = d.seasonal;
         residual[j] = d.residual;
     }
     Ok(PolarsDecompositionBatch {
-        trend:    rebuild_df(df, trend)?,
+        trend: rebuild_df(df, trend)?,
         seasonal: rebuild_df(df, seasonal)?,
         residual: rebuild_df(df, residual)?,
     })
