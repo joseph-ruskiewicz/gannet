@@ -662,6 +662,131 @@ On batched workloads R has no native form and we lead consistently
 (3–4× on `stl_batch`, ~40× on `loess_batch`, ~180× on
 `seasonal_decompose_batch`).
 
+### Statistics, diagnostics, evaluation, and smoothing vs Python
+
+The same series (built from one integer generator on both sides) run
+through gannet and through the Python library that offers the same
+function. Milliseconds per call, median of warmed runs, Apple M2 Pro,
+rustc 1.100, statsmodels 0.15.0, SciPy 1.18.1, NumPy 2.5.5, pandas
+3.1.2, scikit-learn 1.10.0, sktime 1.3.0, statsforecast 2.1.1,
+pmdarima 2.1.1, arch 9.0.0. Rows where gannet loses are bolded.
+
+**stats**
+
+| Operation | n | gannet | reference | library | gannet is |
+| --- | ---: | ---: | ---: | --- | ---: |
+| acf (40 lags) | 1 000 | 0.050 | 0.051 | statsmodels | 1.0× faster |
+| pacf (40 lags) | 1 000 | 0.042 | 0.489 | statsmodels | 11.6× faster |
+| acf (40 lags) | 10 000 | 0.363 | 0.380 | statsmodels | 1.0× faster |
+| pacf (40 lags) | 10 000 | 0.359 | 16.9 | statsmodels | 47.1× faster |
+| acf (40 lags) | 100 000 | 3.69 | 4.17 | statsmodels | 1.1× faster |
+| pacf (40 lags) | 100 000 | 3.79 | 1 766 | statsmodels | 466.2× faster |
+| acf (40 lags) | 1 000 000 | 37.8 | 49.6 | statsmodels | 1.3× faster |
+| ccf (40 lags) | 1 000 | 0.034 | 0.084 | statsmodels | 2.4× faster |
+| ccf (40 lags) | 10 000 | 0.388 | 0.324 | statsmodels | **1.2× slower** |
+| ccf (40 lags) | 100 000 | 3.97 | 3.58 | statsmodels | **1.1× slower** |
+| skewness | 1 000 000 | 1.73 | 13.1 | scipy | 7.5× faster |
+| kurtosis | 1 000 000 | 1.76 | 12.9 | scipy | 7.3× faster |
+| quantiles (0.1, 0.5, 0.9) | 1 000 000 | 15.3 | 11.3 | numpy | **1.4× slower** |
+| rolling_mean (window 50) | 1 000 000 | 3.36 | 6.38 | pandas | 1.9× faster |
+| rolling_std (window 50) | 1 000 000 | 7.52 | 13.3 | pandas | 1.8× faster |
+| rolling_max (window 50) | 1 000 000 | 13.0 | 21.2 | pandas | 1.6× faster |
+| rfft | 1 000 000 | 13.3 | 4.73 | numpy | **2.8× slower** |
+| rfft | 1 000 000 | 13.3 | 6.98 | scipy | **1.9× slower** |
+| welch (nperseg 256) | 1 000 000 | 5.07 | 92.4 | scipy | 18.2× faster |
+| periodogram | 100 000 | 1.37 | 5.39 | scipy | 3.9× faster |
+
+**diagnostics**
+
+| Operation | n | gannet | reference | library | gannet is |
+| --- | ---: | ---: | ---: | --- | ---: |
+| ljung_box (20 lags) | 10 000 | 0.188 | 17.2 | statsmodels | 91.5× faster |
+| ljung_box (20 lags) | 100 000 | 1.91 | 1 768 | statsmodels | 923.5× faster |
+| adf | 1 000 | 2.82 | 7.61 | statsmodels | 2.7× faster |
+| kpss | 1 000 | 0.020 | 0.057 | statsmodels | 2.9× faster |
+| phillips_perron | 1 000 | 0.023 | 1.15 | arch | 50.1× faster |
+| adf | 10 000 | 120 | 173 | statsmodels | 1.4× faster |
+| kpss | 10 000 | 0.354 | 0.242 | statsmodels | **1.5× slower** |
+| phillips_perron | 10 000 | 0.384 | 4.20 | arch | 10.9× faster |
+| adf | 100 000 | 5 744 | 6 346 | statsmodels | 1.1× faster |
+| kpss | 100 000 | 6.14 | 3.46 | statsmodels | **1.8× slower** |
+| phillips_perron | 100 000 | 6.46 | 47.5 | arch | 7.3× faster |
+| zivot_andrews | 500 | 3.54 | 8.42 | statsmodels | 2.4× faster |
+| zivot_andrews | 2 000 | 53.8 | 70.1 | statsmodels | 1.3× faster |
+| jarque_bera | 100 000 | 0.343 | 2.73 | scipy | 8.0× faster |
+| kolmogorov_smirnov | 100 000 | 6.44 | 92.6 | scipy | 14.4× faster |
+| lilliefors | 10 000 | 0.614 | 0.414 | statsmodels | **1.5× slower** |
+| shapiro_wilk | 5 000 | 0.216 | 0.440 | scipy | 2.0× faster |
+| kolmogorov_smirnov | 1 000 | 2.48 | 1.16 | scipy | **2.1× slower** |
+| arch_lm (10 lags) | 10 000 | 1.34 | 2.25 | statsmodels | 1.7× faster |
+| breusch_pagan (3 regressors) | 10 000 | 0.210 | 1.03 | statsmodels | 4.9× faster |
+| white (3 regressors) | 10 000 | 1.13 | 1.81 | statsmodels | 1.6× faster |
+| friedman_test (period 12) | 12 000 | 0.125 | 0.547 | scipy | 4.4× faster |
+| kruskal_wallis_test (period 12) | 12 000 | 0.177 | 0.938 | scipy | 5.3× faster |
+| canova_hansen (period 12) | 1 200 | 5.28 | 1.45 | pmdarima | **3.6× slower** |
+| granger_causality (4 lags) | 1 000 | 0.150 | 0.830 | statsmodels | 5.5× faster |
+| engle_granger | 1 000 | 2.53 | 12.2 | statsmodels | 4.8× faster |
+| johansen (3 series) | 1 000 | 0.090 | 0.618 | statsmodels | 6.9× faster |
+| granger_causality (4 lags) | 10 000 | 1.58 | 4.30 | statsmodels | 2.7× faster |
+| engle_granger | 10 000 | 110 | 315 | statsmodels | 2.9× faster |
+| johansen (3 series) | 10 000 | 0.939 | 2.18 | statsmodels | 2.3× faster |
+
+**evaluation**
+
+| Operation | n | gannet | reference | library | gannet is |
+| --- | ---: | ---: | ---: | --- | ---: |
+| mae | 1 000 000 | 0.860 | 1.17 | scikit-learn | 1.4× faster |
+| rmse | 1 000 000 | 0.860 | 1.08 | scikit-learn | 1.3× faster |
+| mape | 1 000 000 | 0.875 | 2.02 | scikit-learn | 2.3× faster |
+| pinball_loss (q 0.9) | 1 000 000 | 0.861 | 2.99 | scikit-learn | 3.5× faster |
+| expanding_window_split (900 folds) | 10 000 | 0.0020 | 0.232 | scikit-learn | 118.4× faster |
+| mae | 1 000 000 | 0.860 | 1.18 | sktime | 1.4× faster |
+| mase | 1 000 000 | 1.72 | 2.78 | sktime | 1.6× faster |
+| expanding_window_split (900 folds) | 10 000 | 0.0020 | 49.9 | sktime | 25 502.3× faster |
+
+**models**
+
+| Operation | n | gannet | reference | library | gannet is |
+| --- | ---: | ---: | ---: | --- | ---: |
+| auto_holt_winters (additive, period 12) | 240 | 3.66 | 46.4 | statsmodels | 12.7× faster |
+| auto_holt_winters (additive, period 12) | 240 | 3.66 | 19.7 | statsforecast | 5.4× faster |
+| auto_holt_winters (additive, period 12) | 2 400 | 18.4 | 296 | statsmodels | 16.1× faster |
+| auto_holt_winters (additive, period 12) | 2 400 | 18.4 | 186 | statsforecast | 10.1× faster |
+| auto_holt_winters (additive, period 12) | 24 000 | 170 | 2 447 | statsmodels | 14.4× faster |
+| auto_holt_winters (additive, period 12) | 24 000 | 170 | 1 902 | statsforecast | 11.2× faster |
+| auto_arima | 720 | 4.68 | 526 | statsforecast | 112.4× faster |
+| auto_arima | 720 | 4.68 | 3 755 | pmdarima | 801.9× faster |
+| auto_arima | 2 880 | 224 | 255 | statsforecast | 1.1× faster |
+| auto_arima | 2 880 | 224 | 1 329 | pmdarima | 5.9× faster |
+| auto_arima (period 12) | 288 | 100 | 906 | statsforecast | 9.0× faster |
+| auto_arima (period 12) | 288 | 100 | 45 151 | pmdarima | 450.3× faster |
+
+Notes on reading this:
+
+- `pacf` and `ljung_box` look lopsided because statsmodels computes a
+  full autocovariance without an FFT on those paths, which is quadratic
+  in n. `pacf` is timed against `method="ldb"`, the same estimator
+  gannet uses.
+- gannet's `auto_arima` fits by CSS by default. pmdarima and
+  statsforecast fit by maximum likelihood, so they do more work per
+  candidate. See the `auto_arima` section above for the MLE comparison.
+- `auto_holt_winters` is timed against a fixed additive model in each
+  library (`ExponentialSmoothing(...).fit()` and statsforecast's
+  `HoltWinters`), not against a search over model forms.
+- The splitter rows time building every fold. sktime's splitter does
+  index bookkeeping per fold that the others skip.
+- Known slow spots: `rfft` (NumPy's pocketfft is faster at this size),
+  `canova_hansen`, `kpss` at large n, and the exact
+  `kolmogorov_smirnov` p-value at n = 1 000. `adf` at n = 100 000 takes
+  seconds in both libraries.
+
+Reproduce with:
+
+```sh
+cargo run --release --example bench_stats > gannet.tsv
+python3 tests/golden/bench_stats_reference.py gannet.tsv
+```
+
 ## Roadmap
 
 Things that are known to be missing or suboptimal in the current
