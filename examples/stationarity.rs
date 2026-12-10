@@ -11,7 +11,7 @@
 //!
 //!   cargo run --release --example stationarity
 
-use gannet::tsa::stationarity::{
+use gannet::diagnostics::{
     kpss, ndiffs, nsdiffs, seasonal_strength, KpssRegression,
 };
 

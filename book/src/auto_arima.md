@@ -88,4 +88,4 @@ same; you save minutes per fit on seasonal series.
 - Heteroscedastic series. Pre-transform with
   [`box_cox`](./transforms.md) first.
 
-[`auto_arima`]: https://docs.rs/gannet/latest/gannet/tsa/arima/fn.auto_arima.html
+[`auto_arima`]: https://docs.rs/gannet/latest/gannet/models/arima/fn.auto_arima.html

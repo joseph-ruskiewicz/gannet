@@ -3,10 +3,10 @@
 //! Hyndman & Khandakar's (2008) algorithm:
 //!
 //! 1. Determine seasonal differencing `D` from
-//!    [`crate::tsa::stationarity::nsdiffs`] (strength-of-seasonality
+//!    [`crate::diagnostics::nsdiffs`] (strength-of-seasonality
 //!    heuristic).
 //! 2. Determine non-seasonal differencing `d` from
-//!    [`crate::tsa::stationarity::ndiffs`] (iterated KPSS).
+//!    [`crate::diagnostics::ndiffs`] (iterated KPSS).
 //! 3. Fit a small slate of starting models with the chosen `(d, D)` and
 //!    pick the lowest AICc.
 //! 4. Walk to neighbours by changing one of `(p, q, P, Q,
@@ -20,7 +20,7 @@
 use std::collections::HashSet;
 
 use crate::error::ArimaError;
-use crate::tsa::stationarity;
+use crate::diagnostics;
 
 use super::{arima, ArimaFit, ArimaMethod, ArimaOpts};
 
@@ -97,7 +97,7 @@ impl Default for AutoArimaOpts {
 /// Stepwise model selection. Returns the best fit by AICc.
 ///
 /// Heavy on the optimiser: each candidate runs a full
-/// [`arima`][crate::tsa::arima] fit. For monthly seasonal series the
+/// [`arima`][crate::models::arima] fit. For monthly seasonal series the
 /// default `ArimaMethod::Css` is recommended; `ArimaMethod::Mle` will
 /// give slightly better estimates at the cost of substantially longer
 /// wall-clock per candidate.
@@ -107,7 +107,7 @@ pub fn auto_arima(y: &[f64], opts: AutoArimaOpts) -> Result<ArimaFit, ArimaError
 
     // 1. Pick D first (so KPSS sees the seasonally-differenced series).
     let big_d = if has_seasonal {
-        stationarity::nsdiffs(y, m, opts.max_seasonal_d)
+        diagnostics::nsdiffs(y, m, opts.max_seasonal_d)
     } else {
         0
     };
@@ -123,7 +123,7 @@ pub fn auto_arima(y: &[f64], opts: AutoArimaOpts) -> Result<ArimaFit, ArimaError
     }
     // 2. Pick d on the seasonally-differenced series.
     let d = if seasonally_diffed.len() >= 8 {
-        stationarity::ndiffs(&seasonally_diffed, opts.max_d)
+        diagnostics::ndiffs(&seasonally_diffed, opts.max_d)
     } else {
         0
     };

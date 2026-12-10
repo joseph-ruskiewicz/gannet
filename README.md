@@ -24,13 +24,17 @@ Everything ships in one crate, and Cargo features choose the parts:
 
 | Feature | Default | Module | What it adds |
 | --- | --- | --- | --- |
-| `tsa` | yes | `gannet::tsa` | STL, seasonal decomposition, ARIMA, Holt-Winters, diagnostics, stationarity tests |
+| `models` | yes | `gannet::models` | STL, seasonal decomposition, ARIMA, Holt-Winters |
 | `catch22` | yes | `gannet::transformers::catch22` | The catch22 / catch24 feature set. Pulls in `realfft`. |
-| `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `tsa`. |
-| `polars` | no | `gannet::polars_compat` | Polars adapters. Turns on `tsa`. |
+| `spectral` | yes | `gannet::stats` | Periodogram, Welch PSD, and FFT helpers. Pulls in `realfft`. |
+| `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `models`. |
+| `polars` | no | `gannet::polars_compat` | Polars adapters. Turns on `models`. |
 
-`gannet::smoothing` (LOESS) and `gannet::transforms` are always
-available. To build only what you use:
+`gannet::smoothing` (LOESS), `gannet::transforms`, the rest of
+`gannet::stats` (moments, quantiles, rolling windows, `acf`, `pacf`,
+`ccf`), `gannet::evaluation` (MAE, RMSE, MAPE, sMAPE, MASE, RMSSE,
+pinball loss, time-series CV splits), and `gannet::diagnostics` (Ljung-Box, KPSS, `ndiffs`)
+are always available. To build only what you use:
 
 ```toml
 gannet = { version = "0.1", default-features = false, features = ["catch22"] }
@@ -124,7 +128,8 @@ batched variants (`stl_batch`, `loess_batch`, `seasonal_decompose_batch`)
 - **Diagnostics** — Ljung-Box test for serial correlation in residuals;
   KPSS test for level / trend stationarity (used by `auto_arima`).
 - **Holt-Winters** — additive and multiplicative exponential smoothing
-  with caller-supplied α, β, γ.
+  with caller-supplied α, β, γ (`holt_winters`) or with the parameters
+  estimated by least squares (`auto_holt_winters`).
 - **Transforms** — `center`, `z_score`, `min_max_scale`, `box_cox`;
   the three reductions go through hand-rolled `core::arch` SIMD with
   runtime ISA dispatch (AVX2 + FMA on x86_64, NEON on aarch64).
@@ -660,7 +665,7 @@ code, roughly ordered by user-visible impact:
 - ~~**Optimiser tuning for the MLE path.**~~ Done. Four stages
   total: (1) Nelder-Mead default for the inner CSS / MLE objective;
   (2) strong-Wolfe L-BFGS for the seasonal MLE path
-  (`src/tsa/arima/lbfgs.rs`); (3) analytic Kalman gradient
+  (`src/models/arima/lbfgs.rs`); (3) analytic Kalman gradient
   (Koopman-style forward sensitivity propagation through the filter,
   with column-0 sparsity of `∂T` exploited so most per-parameter
   contributions are O(r²)); (4) companion-form structure-aware

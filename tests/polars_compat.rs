@@ -174,7 +174,7 @@ fn stl_batch_matches_scalar_column_by_column() {
 
     let res = stl_batch(&df, StlOpts::new(period)).unwrap();
     for (j, name) in names.iter().enumerate() {
-        let d = gannet::tsa::stl(&series[j], StlOpts::new(period)).unwrap();
+        let d = gannet::models::stl(&series[j], StlOpts::new(period)).unwrap();
         let t = float_col(&res.trend, name);
         let s = float_col(&res.seasonal, name);
         let r = float_col(&res.residual, name);

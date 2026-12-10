@@ -26,6 +26,17 @@
 
 - [Scalers and Box-Cox](./transforms.md)
 
+# Statistics
+
+- [Moments, quantiles, rolling windows](./descriptive.md)
+- [ACF, PACF, and cross-correlation](./stats.md)
+- [Periodogram and Welch PSD](./spectral.md)
+
+# Evaluation
+
+- [Forecast accuracy metrics](./evaluation.md)
+- [Time-series cross-validation](./cross_validation.md)
+
 # Diagnostics
 
 - [Ljung-Box, KPSS, ndiffs / nsdiffs](./diagnostics.md)

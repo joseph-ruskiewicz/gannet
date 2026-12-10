@@ -50,7 +50,7 @@ pub fn loess_at(
     Ok(local_poly_fit_at_xf64(y, xq, window, degree_us))
 }
 
-// Internal helpers below are `pub(crate)` so `tsa::seasonal::stl` (Task 4)
+// Internal helpers below are `pub(crate)` so `models::seasonal::stl` (Task 4)
 // can reuse the LOESS primitives without re-exporting them publicly.
 
 /// Window of size `k` (clipped to `n`) centred around the integer floor of

@@ -16,7 +16,7 @@
 //! has a hard data dependency between steps).
 
 use gannet::transforms::{box_cox, center, min_max_scale, z_score};
-use gannet::tsa::{holt_winters, DecomposeMode, HoltWintersOpts};
+use gannet::models::{holt_winters, DecomposeMode, HoltWintersOpts};
 use std::time::Instant;
 
 // xorshift64 RNG — same one used by examples/bench.rs.

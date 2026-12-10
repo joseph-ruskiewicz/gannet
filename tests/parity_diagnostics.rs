@@ -1,10 +1,10 @@
 //! Run all goldens through gannet and report worst-case + RMSE drift
 //! against the statsmodels reference. Used to set parity-test tolerances.
 
-#![cfg(feature = "tsa")]
+#![cfg(feature = "models")]
 
 use gannet::smoothing::loess;
-use gannet::tsa::{
+use gannet::models::{
     seasonal_decompose, stl, DecomposeMode, SeasonalDecomposeOpts, SeasonalWindow, StlOpts,
 };
 use serde::Deserialize;
