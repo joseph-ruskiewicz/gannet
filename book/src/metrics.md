@@ -1,13 +1,13 @@
 # Forecast accuracy metrics
 
-`gannet::evaluation` scores forecasts against what happened. It's
+`gannet::metrics` scores forecasts against what happened. It's
 always built, with no Cargo features needed.
 
 Every metric takes the observed values first and the forecasts second,
 and returns one number where lower is better.
 
 ```rust,no_run
-use gannet::evaluation::{mae, mape, mase, rmse};
+use gannet::metrics::{mae, mape, mase, rmse};
 use gannet::{arima, ArimaOpts};
 
 // Hold out the last 12 points.

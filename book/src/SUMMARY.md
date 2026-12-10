@@ -35,7 +35,7 @@
 
 # Evaluation
 
-- [Forecast accuracy metrics](./evaluation.md)
+- [Forecast accuracy metrics](./metrics.md)
 - [Time-series cross-validation](./cross_validation.md)
 
 # Diagnostics

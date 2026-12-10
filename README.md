@@ -15,7 +15,12 @@ decomposition, ARIMA, Holt-Winters, and the catch22 feature set.
 
 The same code is available from Python as `gannet-ts`, with functions
 on NumPy arrays and Polars expressions that take a date column. See
-[`gannet-py/`](gannet-py/README.md). It is not on PyPI yet.
+[`gannet-py/`](gannet-py/README.md).
+
+```sh
+pip install gannet-ts            # NumPy functions
+pip install "gannet-ts[polars]"  # plus Polars expressions
+```
 
 ## Quick start
 
@@ -31,15 +36,15 @@ Everything ships in one crate, and Cargo features choose the parts:
 | Feature | Default | Module | What it adds |
 | --- | --- | --- | --- |
 | `models` | yes | `gannet::models` | STL, seasonal decomposition, ARIMA, Holt-Winters, baselines |
-| `catch22` | yes | `gannet::transformers::catch22` | The catch22 / catch24 feature set. Pulls in `realfft`. |
+| `catch22` | yes | `gannet::features::catch22` | The catch22 / catch24 feature set. Pulls in `realfft`. |
 | `spectral` | yes | `gannet::stats` | Periodogram, Welch PSD, and FFT helpers. Pulls in `realfft`. |
 | `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `models`. |
 | `polars` | no | `gannet::polars_compat` | Polars adapters. Turns on `models`. |
 
 `gannet::smoothing` (LOESS), `gannet::transforms`, the rest of
 `gannet::stats` (moments, quantiles, rolling windows, `acf`, `pacf`,
-`ccf`), `gannet::evaluation` (MAE, RMSE, MAPE, sMAPE, MASE, RMSSE,
-pinball loss, time-series CV splits), and `gannet::diagnostics` (Ljung-Box; Jarque-Bera, Shapiro-Wilk, and
+`ccf`), `gannet::metrics` (MAE, RMSE, MAPE, sMAPE, MASE, RMSSE,
+pinball loss), `gannet::splitters` (time-series CV splits), and `gannet::diagnostics` (Ljung-Box; Jarque-Bera, Shapiro-Wilk, and
 Kolmogorov-Smirnov; ARCH-LM, Breusch-Pagan, and White; KPSS, ADF,
 Phillips-Perron, and Zivot-Andrews; QS, Friedman, Kruskal-Wallis, and
 Canova-Hansen; Granger causality, Engle-Granger, and Johansen;
@@ -358,7 +363,7 @@ Full tables below.
 
 ### catch22 / catch24 vs pycatch22 vs canonical C
 
-`gannet::transformers::catch22::catch24(&y)` (22 catch22 features + `DN_Mean` +
+`gannet::features::catch22::catch24(&y)` (22 catch22 features + `DN_Mean` +
 `DN_Spread_Std`) versus
 [`pycatch22.catch22_all(y, catch24=True)`](https://github.com/DynamicsAndNeuralSystems/pycatch22)
 versus the upstream
@@ -387,7 +392,7 @@ gap widens with n.
 
 The 22 features fan out across `rayon` workers; one FFT-based
 autocorrelation pass is shared by 6 of them; a single
-[order-statistic Fenwick tree](src/transformers/catch22/features.rs)
+[order-statistic Fenwick tree](src/features/catch22/features.rs)
 replaces the O(n_thresh × N) outlier-threshold scan in
 `DN_OutlierInclude` with O((N + n_thresh) log N). At n=20 000 this
 matches the polars-timeseries plugin benchmark (~113× over pycatch22)

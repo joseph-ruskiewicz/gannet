@@ -1,13 +1,13 @@
-//! Fitted scalers: transformers that learn their parameters from one
-//! series and apply them to others.
+//! Fitted scalers: types that learn their parameters from one series
+//! and apply them to others.
 //!
 //! Each type has `fit`, `transform`, and `inverse_transform`. Fit on
 //! training data, transform train and test alike, and map forecasts back
 //! to original units with the inverse. For a one-shot rescale of a single
 //! series, the stateless functions in [`crate::transforms`] are shorter.
 
+use super::{box_cox_apply, estimate_lambda, inv_box_cox, simd_impl, Lambda};
 use crate::error::BoxCoxError;
-use crate::transforms::{box_cox_apply, estimate_lambda, inv_box_cox, simd_impl, Lambda};
 
 /// Z-score (standard) scaler: subtracts mean, divides by sample
 /// standard deviation (ddof = 1, matching R's `scale()`).

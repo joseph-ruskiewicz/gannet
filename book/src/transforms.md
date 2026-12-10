@@ -23,11 +23,12 @@ All three skip non-finite entries when computing statistics and pass
 ## Fit / transform / inverse_transform
 
 The functions above are stateless: each call works from its input and
-keeps nothing. The fitted scalers hold parameters, so they live in
-`gannet::transformers` (and are re-exported at the crate root):
+keeps nothing. The fitted scalers hold parameters. They live in the
+same `gannet::transforms` module (and are re-exported at the crate
+root):
 
 ```rust,no_run
-use gannet::transformers::{StandardScaler, MinMaxScaler};
+use gannet::transforms::{StandardScaler, MinMaxScaler};
 
 let s = StandardScaler::fit(&y_train);
 let z_train = s.transform(&y_train);

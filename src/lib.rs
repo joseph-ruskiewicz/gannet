@@ -11,11 +11,12 @@
 //!
 //! - [`smoothing`] — LOESS local-polynomial smoother
 //!   ([`fn@loess`], [`fn@loess_at`]).
-//! - [`transforms`] — stateless z-score / min-max / Box-Cox functions.
-//! - [`transformers`] — fitted types: the sklearn-style [`StandardScaler`],
-//!   [`MinMaxScaler`], and [`BoxCox`] fit/transform scalers, and
-//!   [`transformers::catch22`], 22 canonical time-series features (Lubba
-//!   et al. 2019) verified against the canonical C kernel.
+//! - [`transforms`] — z-score, min-max, and Box-Cox, as stateless
+//!   functions and as the sklearn-style fit/transform types
+//!   [`StandardScaler`], [`MinMaxScaler`], and [`BoxCox`].
+//! - [`features`] — feature extraction: [`features::catch22`], 22
+//!   canonical time-series features (Lubba et al. 2019) verified against
+//!   the canonical C kernel.
 //! - [`models`] — time-series analysis:
 //!   - [`models::seasonal`] — [`fn@stl`] (Cleveland 1990) and the classical
 //!     [`fn@seasonal_decompose`].
@@ -30,9 +31,10 @@
 //!     [`fn@seasonal_naive`], [`fn@drift`], and [`fn@historic_average`].
 //! - [`stats`] — moments, quantiles, and rolling windows; `acf`, `pacf`,
 //!   and `ccf`; the periodogram and Welch PSD.
-//! - [`evaluation`] — forecast accuracy: MAE, RMSE, MAPE, sMAPE, MASE,
-//!   RMSSE, and pinball loss; expanding- and sliding-window
-//!   cross-validation splits.
+//! - [`metrics`] — forecast accuracy: MAE, RMSE, MAPE, sMAPE, MASE,
+//!   RMSSE, and pinball loss.
+//! - [`splitters`] — expanding- and sliding-window cross-validation
+//!   splits that keep time order.
 //! - [`diagnostics`] — residual checks (Ljung-Box, Jarque-Bera,
 //!   Shapiro-Wilk, Kolmogorov-Smirnov, ARCH-LM, Breusch-Pagan, White);
 //!   KPSS, ADF,
@@ -43,15 +45,15 @@
 //!
 //! # Cargo features
 //!
-//! [`smoothing`], [`transforms`], [`stats`], [`evaluation`],
+//! [`smoothing`], [`transforms`], [`stats`], [`metrics`], [`splitters`],
 //! [`diagnostics`], and the
-//! [`transformers`] namespace are always built. Features choose the
+//! [`features`] namespace are always built. Features choose the
 //! rest:
 //!
 //! | Feature | Default | Enables |
 //! | --- | --- | --- |
 //! | `models` | yes | [`models`] and its re-exports at the crate root |
-//! | `catch22` | yes | [`transformers::catch22`], and the `realfft` dependency |
+//! | `catch22` | yes | [`features::catch22`], and the `realfft` dependency |
 //! | `spectral` | yes | The periodogram, Welch PSD, and FFT helpers in [`stats`], and the `realfft` dependency |
 //! | `arrow` | no | [`arrow_compat`]: Apache Arrow `Float64Array` / `RecordBatch` in, same out. Turns on `models`. |
 //! | `polars` | no | [`polars_compat`]: Polars `Series` / `DataFrame` adapters. Turns on `models`. With `arrow`, batched LOESS routes through a shared SIMD kernel. |
@@ -90,13 +92,14 @@
 
 pub mod diagnostics;
 pub mod error;
-pub mod evaluation;
+pub mod features;
+pub mod metrics;
 #[cfg(feature = "models")]
 #[cfg_attr(docsrs, doc(cfg(feature = "models")))]
 pub mod models;
 pub mod smoothing;
+pub mod splitters;
 pub mod stats;
-pub mod transformers;
 pub mod transforms;
 
 mod validation;
@@ -122,5 +125,7 @@ pub use models::{
     SeasonalWindow, StlOpts,
 };
 pub use smoothing::{loess, loess_at};
-pub use transformers::{BoxCox, MinMaxScaler, StandardScaler};
-pub use transforms::{box_cox, center, inv_box_cox, min_max_scale, z_score, BoxCoxOutput, Lambda};
+pub use transforms::{
+    box_cox, center, inv_box_cox, min_max_scale, z_score, BoxCox, BoxCoxOutput, Lambda,
+    MinMaxScaler, StandardScaler,
+};

@@ -1,5 +1,4 @@
-//! Stationarity and unit-root tests, and the differencing rules built on
-//! them.
+//! Stationarity and unit-root tests.
 //!
 //! The tests come in two families with opposite null hypotheses:
 //!
@@ -14,13 +13,9 @@
 //! Running one of each family is a useful cross-check: a series that
 //! KPSS rejects and ADF doesn't is a clear case for differencing.
 //!
-//! [`ndiffs`] and [`nsdiffs`] turn the tests into a number of ordinary
-//! and seasonal differences, as `auto_arima` uses them.
-//! [`seasonal_strength`] is Hyndman's strength-of-seasonality measure,
-//! which `nsdiffs` thresholds at 0.64.
+//! To turn these tests into a number of differences, see
+//! [`ndiffs`](super::ndiffs).
 
-#[cfg(feature = "models")]
-use crate::models::seasonal;
 use crate::validation::all_finite;
 
 /// Result of a KPSS test.
@@ -149,101 +144,6 @@ fn interp_p_value(statistic: f64, crits: &[f64; 4]) -> f64 {
         }
     }
     0.10
-}
-
-#[cfg(feature = "models")]
-/// Hyndman's strength-of-seasonality measure (Forecasting: Principles
-/// and Practice, §6.7). Decomposes `y` into trend + seasonal + remainder
-/// via classical additive decomposition, then returns
-///
-/// ```text
-/// max(0, 1 − Var(remainder) / Var(remainder + seasonal)).
-/// ```
-///
-/// A value near 1 indicates strong seasonality. `auto_arima` typically
-/// applies seasonal differencing (`D = 1`) when this is above ~0.64.
-///
-/// Returns `0.0` (no seasonality) when `period < 2` or the series is
-/// too short for a classical decomposition.
-pub fn seasonal_strength(y: &[f64], period: u32) -> f64 {
-    if period < 2 {
-        return 0.0;
-    }
-    let opts = seasonal::SeasonalDecomposeOpts::new(period);
-    let dec = match seasonal::seasonal_decompose(y, opts) {
-        Ok(d) => d,
-        Err(_) => return 0.0,
-    };
-    let mut sum_r = 0.0;
-    let mut sum_r2 = 0.0;
-    let mut sum_rs = 0.0;
-    let mut sum_rs2 = 0.0;
-    let mut n_finite = 0usize;
-    for (r, s) in dec.residual.iter().zip(dec.seasonal.iter()) {
-        if r.is_finite() && s.is_finite() {
-            sum_r += r;
-            sum_r2 += r * r;
-            let rs = r + s;
-            sum_rs += rs;
-            sum_rs2 += rs * rs;
-            n_finite += 1;
-        }
-    }
-    if n_finite < 2 {
-        return 0.0;
-    }
-    let nf = n_finite as f64;
-    let var_r = sum_r2 / nf - (sum_r / nf).powi(2);
-    let var_rs = sum_rs2 / nf - (sum_rs / nf).powi(2);
-    if var_rs <= 0.0 {
-        return 0.0;
-    }
-    (1.0 - var_r / var_rs).max(0.0).min(1.0)
-}
-
-/// Choose ordinary differencing order `d` by iterating KPSS until the
-/// series is judged stationary, capped at `max_d`. Matches the
-/// `auto_arima` / `forecast::ndiffs(test="kpss")` default.
-pub fn ndiffs(y: &[f64], max_d: u32) -> u32 {
-    let mut cur: Vec<f64> = y.to_vec();
-    let mut d = 0u32;
-    while d < max_d {
-        if cur.len() < 8 {
-            return d;
-        }
-        let r = kpss(&cur, KpssRegression::Constant);
-        if !r.reject_stationarity {
-            return d;
-        }
-        cur = (1..cur.len()).map(|i| cur[i] - cur[i - 1]).collect();
-        d += 1;
-    }
-    d
-}
-
-#[cfg(feature = "models")]
-/// Choose seasonal differencing order `D` from the seasonal-strength
-/// heuristic, capped at `max_big_d`. Matches
-/// `forecast::nsdiffs(test="seas")`.
-pub fn nsdiffs(y: &[f64], period: u32, max_big_d: u32) -> u32 {
-    if period < 2 || max_big_d == 0 {
-        return 0;
-    }
-    let mut cur: Vec<f64> = y.to_vec();
-    let mut big_d = 0u32;
-    while big_d < max_big_d {
-        if cur.len() < 2 * period as usize {
-            return big_d;
-        }
-        let strength = seasonal_strength(&cur, period);
-        if strength <= 0.64 {
-            return big_d;
-        }
-        let m = period as usize;
-        cur = (m..cur.len()).map(|i| cur[i] - cur[i - m]).collect();
-        big_d += 1;
-    }
-    big_d
 }
 
 // ----------------------------------------------------------------------
@@ -1222,68 +1122,6 @@ mod tests {
             !r.reject_stationarity,
             "white noise flagged: stat={} crit={}",
             r.statistic, r.critical_5pct
-        );
-    }
-
-    #[test]
-    fn ndiffs_random_walk_returns_one() {
-        let mut s = 1u64;
-        let n = 500usize;
-        let mut y = vec![0.0f64; n];
-        for t in 1..n {
-            s ^= s << 13;
-            s ^= s >> 7;
-            s ^= s << 17;
-            let u1 = (s as f64 / u64::MAX as f64).max(1e-300);
-            s ^= s << 13;
-            s ^= s >> 7;
-            s ^= s << 17;
-            let u2 = s as f64 / u64::MAX as f64;
-            let eps = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
-            y[t] = y[t - 1] + eps;
-        }
-        assert_eq!(ndiffs(&y, 2), 1);
-    }
-
-    #[cfg(feature = "models")]
-    #[test]
-    fn seasonal_strength_high_for_seasonal_series() {
-        let period = 12;
-        let n_cycles = 30;
-        let mut y = Vec::with_capacity(period * n_cycles);
-        for c in 0..n_cycles {
-            for i in 0..period {
-                let phase = 2.0 * std::f64::consts::PI * i as f64 / period as f64;
-                // Strong seasonal signal, weak noise.
-                y.push(10.0 + 0.05 * c as f64 + 3.0 * phase.sin());
-            }
-        }
-        let s = seasonal_strength(&y, period as u32);
-        assert!(s > 0.6, "expected strong seasonality (>0.6), got {s}");
-    }
-
-    #[cfg(feature = "models")]
-    #[test]
-    fn seasonal_strength_low_for_noise() {
-        let mut s_rng = 1u64;
-        let n = 240usize;
-        let y: Vec<f64> = (0..n)
-            .map(|_| {
-                s_rng ^= s_rng << 13;
-                s_rng ^= s_rng >> 7;
-                s_rng ^= s_rng << 17;
-                let u1 = (s_rng as f64 / u64::MAX as f64).max(1e-300);
-                s_rng ^= s_rng << 13;
-                s_rng ^= s_rng >> 7;
-                s_rng ^= s_rng << 17;
-                let u2 = s_rng as f64 / u64::MAX as f64;
-                10.0 + (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
-            })
-            .collect();
-        let strength = seasonal_strength(&y, 12);
-        assert!(
-            strength < 0.4,
-            "expected weak seasonality (<0.4), got {strength}"
         );
     }
 

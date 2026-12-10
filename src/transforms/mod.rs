@@ -1,11 +1,17 @@
-//! Per-element transforms over `&[f64]`.
+//! Per-element transforms over `&[f64]`: scaling, centring, and Box-Cox.
 //!
-//! Stateless standardisation / scaling functions that consume a slice and
-//! produce a `Vec<f64>` of the same length. Each call computes what it
-//! needs from its input and keeps nothing. To fit once and apply the same
-//! scaling to other series, or to invert it later, use the fitted types
-//! in [`crate::transformers`]: `StandardScaler`, `MinMaxScaler`, and
-//! `BoxCox`.
+//! Each transform comes in two forms:
+//!
+//! - **Functions** ([`z_score`], [`min_max_scale`], [`center`],
+//!   [`box_cox`], [`inv_box_cox`]) are stateless. They consume a slice
+//!   and produce a `Vec<f64>` of the same length, computing what they
+//!   need from their input and keeping nothing.
+//! - **Fitted types** ([`StandardScaler`], [`MinMaxScaler`], [`BoxCox`])
+//!   learn their parameters from one series with `fit`, apply them to
+//!   others with `transform`, and undo them with `inverse_transform`.
+//!   Use these to scale train and test data alike, or to map forecasts
+//!   back to original units.
+//!
 //! All aggregates (mean, std, min, max)
 //! are computed over the finite entries; `NaN` inputs propagate to the
 //! corresponding output positions, but do not contaminate the
@@ -27,6 +33,10 @@
 //!   [`BoxCoxError::NonPositive`] otherwise.
 
 use crate::error::BoxCoxError;
+
+mod scalers;
+
+pub use scalers::{BoxCox, MinMaxScaler, StandardScaler};
 
 /// Subtract the (finite-entry) mean from every value.
 ///

@@ -2,7 +2,7 @@
 
 Ordinary k-fold cross-validation shuffles rows, so a model can train
 on the future and test on the past. The splitters in
-`gannet::evaluation` keep time order: each fold trains on one stretch
+`gannet::splitters` keep time order: each fold trains on one stretch
 of the series and tests on the stretch right after it. They're always
 built, with no Cargo features needed.
 
@@ -21,7 +21,8 @@ fold 2   T T T T T T T T x x        T = train, x = test
 ```
 
 ```rust,no_run
-use gannet::evaluation::{mase, ExpandingWindowSplit};
+use gannet::metrics::mase;
+use gannet::splitters::ExpandingWindowSplit;
 use gannet::{arima, ArimaOpts};
 
 let cv = ExpandingWindowSplit::new(48, 12);   // 48 to start, forecast 12
@@ -50,7 +51,7 @@ fold 2   . . . . T T T T x x
 ```
 
 ```rust,no_run
-use gannet::evaluation::SlidingWindowSplit;
+use gannet::splitters::SlidingWindowSplit;
 
 let cv = SlidingWindowSplit::new(48, 12);
 ```
@@ -61,7 +62,7 @@ If the defaults suit you (step equal to the horizon, no gap), skip the
 struct:
 
 ```rust,no_run
-use gannet::evaluation::{expanding_window_split, sliding_window_split};
+use gannet::splitters::{expanding_window_split, sliding_window_split};
 
 for fold in expanding_window_split(y.len(), 48, 12) {
     let (train, test) = fold.slices(&y);
@@ -80,7 +81,7 @@ twin.
 Both splitters take the same two extra settings:
 
 ```rust,no_run
-# use gannet::evaluation::ExpandingWindowSplit;
+# use gannet::splitters::ExpandingWindowSplit;
 let cv = ExpandingWindowSplit::new(48, 12)
     .with_step(1)    // move one point per fold: many overlapping folds
     .with_gap(2);    // skip 2 points between train and test
@@ -104,7 +105,7 @@ on anything indexed like the series, so you can slice exogenous
 regressors with the same fold:
 
 ```rust,no_run
-# use gannet::evaluation::ExpandingWindowSplit;
+# use gannet::splitters::ExpandingWindowSplit;
 # let (y, x): (Vec<f64>, Vec<f64>) = (vec![], vec![]);
 for fold in ExpandingWindowSplit::new(48, 12).split(y.len()) {
     let (y_train, y_test) = fold.slices(&y);

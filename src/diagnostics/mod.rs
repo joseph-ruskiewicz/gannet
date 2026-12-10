@@ -18,12 +18,15 @@
 //!
 //! **Stationarity.** [`kpss`] tests the null of stationarity. [`adf`],
 //! [`phillips_perron`], and [`zivot_andrews`] test the null of a unit
-//! root, the last allowing one structural break. [`ndiffs`] counts the
-//! differences needed to make a series stationary.
+//! root, the last allowing one structural break.
 //!
 //! **Seasonality.** [`qs_test`], [`friedman_test`], and
 //! [`kruskal_wallis_test`] test whether a series is seasonal.
 //! [`canova_hansen`] tests whether its seasonal pattern is stable.
+//!
+//! **Differencing order.** [`ndiffs`] counts the differences needed to
+//! make a series stationary, and `nsdiffs` does the same for seasonal
+//! differences.
 //!
 //! `nsdiffs` and `seasonal_strength` decompose the series, so they need
 //! the `models` Cargo feature.
@@ -33,6 +36,7 @@ mod causality;
 mod dist;
 mod heteroskedasticity;
 mod normality;
+mod order_selection;
 mod seasonality;
 mod stationarity;
 
@@ -45,14 +49,18 @@ pub use heteroskedasticity::{
     arch_lm, breusch_pagan, white, BreuschPaganForm, HeteroskedasticityTest,
 };
 pub use normality::{jarque_bera, kolmogorov_smirnov, lilliefors, shapiro_wilk, NormalityTest};
+pub use order_selection::ndiffs;
+#[cfg(feature = "models")]
+#[cfg_attr(docsrs, doc(cfg(feature = "models")))]
+pub use order_selection::nsdiffs;
+#[cfg(feature = "models")]
+#[cfg_attr(docsrs, doc(cfg(feature = "models")))]
+pub use seasonality::seasonal_strength;
 pub use seasonality::{
     canova_hansen, friedman_test, kruskal_wallis_test, qs_test, CanovaHansenResult, SeasonalityTest,
 };
 pub use stationarity::{
-    adf, kpss, ndiffs, phillips_perron, zivot_andrews, AdfOpts, BreakRegression, KpssRegression,
+    adf, kpss, phillips_perron, zivot_andrews, AdfOpts, BreakRegression, KpssRegression,
     KpssResult, LagSelection, PhillipsPerronOpts, UnitRootRegression, UnitRootResult,
     ZivotAndrewsOpts, ZivotAndrewsResult,
 };
-#[cfg(feature = "models")]
-#[cfg_attr(docsrs, doc(cfg(feature = "models")))]
-pub use stationarity::{nsdiffs, seasonal_strength};

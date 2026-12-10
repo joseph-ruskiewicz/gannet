@@ -42,7 +42,7 @@ fn mean_of(actual: &[f64], forecast: &[f64], f: impl Fn(f64, f64) -> f64) -> f64
 /// Panics if the slices differ in length.
 ///
 /// ```
-/// use gannet::evaluation::mae;
+/// use gannet::metrics::mae;
 ///
 /// assert_eq!(mae(&[1.0, 2.0, 3.0], &[1.0, 4.0, 2.0]), 1.0);
 /// ```
@@ -66,7 +66,7 @@ pub fn try_mae(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::Me
 /// Panics if the slices differ in length.
 ///
 /// ```
-/// use gannet::evaluation::mse;
+/// use gannet::metrics::mse;
 ///
 /// assert_eq!(mse(&[1.0, 2.0, 3.0], &[1.0, 4.0, 2.0]), 5.0 / 3.0);
 /// ```
@@ -91,7 +91,7 @@ pub fn try_mse(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::Me
 /// Panics if the slices differ in length.
 ///
 /// ```
-/// use gannet::evaluation::rmse;
+/// use gannet::metrics::rmse;
 ///
 /// assert_eq!(rmse(&[0.0, 0.0], &[3.0, 4.0]), 12.5f64.sqrt());
 /// ```
@@ -121,7 +121,7 @@ pub fn try_rmse(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::M
 /// Panics if the slices differ in length.
 ///
 /// ```
-/// use gannet::evaluation::mape;
+/// use gannet::metrics::mape;
 ///
 /// assert_eq!(mape(&[100.0, 200.0], &[110.0, 180.0]), 10.0);
 /// ```
@@ -151,7 +151,7 @@ pub fn try_mape(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::M
 /// Panics if the slices differ in length.
 ///
 /// ```
-/// use gannet::evaluation::smape;
+/// use gannet::metrics::smape;
 ///
 /// assert_eq!(smape(&[100.0], &[100.0]), 0.0);
 /// assert_eq!(smape(&[100.0], &[0.0]), 200.0);
@@ -214,7 +214,7 @@ fn naive_scale(train: &[f64], m: usize, f: impl Fn(f64) -> f64) -> f64 {
 /// Panics if `actual` and `forecast` differ in length.
 ///
 /// ```
-/// use gannet::evaluation::mase;
+/// use gannet::metrics::mase;
 ///
 /// let train = [1.0, 3.0, 2.0, 4.0];          // naive misses by 2, 1, 2
 /// let m = mase(&[5.0, 6.0], &[4.0, 8.0], &train, 1);
@@ -255,7 +255,7 @@ pub fn try_mase(
 /// Panics if `actual` and `forecast` differ in length.
 ///
 /// ```
-/// use gannet::evaluation::rmsse;
+/// use gannet::metrics::rmsse;
 ///
 /// let train = [1.0, 3.0, 2.0, 4.0];          // naive misses by 2, -1, 2
 /// let r = rmsse(&[5.0, 6.0], &[4.0, 8.0], &train, 1);
@@ -296,7 +296,7 @@ pub fn try_rmsse(
 /// Panics if the slices differ in length.
 ///
 /// ```
-/// use gannet::evaluation::pinball_loss;
+/// use gannet::metrics::pinball_loss;
 ///
 /// // The observed value is 2 above the forecast, then 2 below it.
 /// let loss = pinball_loss(&[10.0, 10.0], &[8.0, 12.0], 0.9);

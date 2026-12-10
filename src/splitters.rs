@@ -38,7 +38,7 @@ impl Split {
     /// Panics if `y` is shorter than the series the split was made for.
     ///
     /// ```
-    /// use gannet::evaluation::ExpandingWindowSplit;
+    /// use gannet::splitters::ExpandingWindowSplit;
     ///
     /// let y = [10.0, 11.0, 12.0, 13.0, 14.0];
     /// let folds = ExpandingWindowSplit::new(3, 1).split(y.len());
@@ -153,7 +153,8 @@ fn validate_split(train_size: usize, horizon: usize, step: usize) -> Result<(), 
 /// evaluation.
 ///
 /// ```
-/// use gannet::evaluation::{mae, ExpandingWindowSplit};
+/// use gannet::metrics::mae;
+/// use gannet::splitters::ExpandingWindowSplit;
 ///
 /// let y: Vec<f64> = (0..20).map(|t| t as f64).collect();
 /// let cv = ExpandingWindowSplit::new(12, 4);
@@ -273,7 +274,7 @@ impl ExpandingWindowSplit {
 /// cost the same at every fold.
 ///
 /// ```
-/// use gannet::evaluation::SlidingWindowSplit;
+/// use gannet::splitters::SlidingWindowSplit;
 ///
 /// let folds = SlidingWindowSplit::new(4, 2).split(10);
 /// assert_eq!(folds.len(), 3);
@@ -384,7 +385,7 @@ impl SlidingWindowSplit {
 /// Panics if `initial_train` or `horizon` is zero.
 ///
 /// ```
-/// use gannet::evaluation::expanding_window_split;
+/// use gannet::splitters::expanding_window_split;
 ///
 /// let y: Vec<f64> = (0..10).map(|t| t as f64).collect();
 /// let folds = expanding_window_split(y.len(), 4, 2);
@@ -431,7 +432,7 @@ pub fn try_expanding_window_split(
 /// Panics if `train_size` or `horizon` is zero.
 ///
 /// ```
-/// use gannet::evaluation::sliding_window_split;
+/// use gannet::splitters::sliding_window_split;
 ///
 /// let y: Vec<f64> = (0..10).map(|t| t as f64).collect();
 /// let folds = sliding_window_split(y.len(), 4, 2);

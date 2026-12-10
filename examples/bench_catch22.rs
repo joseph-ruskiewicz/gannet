@@ -5,7 +5,7 @@
 //! Run with:
 //!   cargo run --release --example bench_catch22
 
-use gannet::transformers::catch22::catch24;
+use gannet::features::catch22::catch24;
 use std::time::Instant;
 
 struct Rng(u64);

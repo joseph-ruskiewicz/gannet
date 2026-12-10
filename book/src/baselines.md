@@ -65,14 +65,15 @@ before leaning on them.
 
 ## Scoring a model against a baseline
 
-`mase` in [`gannet::evaluation`](./evaluation.md) does this in one
+`mase` in [`gannet::metrics`](./metrics.md) does this in one
 number: it divides a forecast's error by the in-sample error of the
 naive (or seasonal naive) forecast. Below 1 beats the baseline.
 
 To compare on held-out data directly:
 
 ```rust,no_run
-use gannet::evaluation::{expanding_window_split, mae};
+use gannet::metrics::mae;
+use gannet::splitters::expanding_window_split;
 use gannet::{auto_arima, seasonal_naive, AutoArimaOpts};
 
 let (mut base, mut model) = (0.0, 0.0);
