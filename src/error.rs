@@ -265,3 +265,45 @@ pub enum DescriptiveError {
     #[error("finite input produced a non-finite result")]
     NonFiniteResult,
 }
+
+/// Errors returned by the regressions in [`crate::models::regression`].
+#[derive(Debug, Error, PartialEq)]
+pub enum RegressionError {
+    /// A regressor column's length differed from the others.
+    #[error("column length mismatch: expected {expected}, got {got}")]
+    LengthMismatch {
+        /// Length the column should have had.
+        expected: usize,
+        /// Length it had.
+        got: usize,
+    },
+    /// `predict` was given a different number of columns than the model
+    /// was fitted with.
+    #[error("expected {expected} regressor columns, got {got}")]
+    ColumnCount {
+        /// Number of regressors in the fitted model.
+        expected: usize,
+        /// Number of columns supplied.
+        got: usize,
+    },
+    /// There were fewer observations than terms to estimate.
+    #[error("too few observations: needs >= {min}, got {n}")]
+    TooFewObservations {
+        /// Number of observations supplied.
+        n: usize,
+        /// Minimum number of observations required.
+        min: usize,
+    },
+    /// No regressors were given and no intercept was requested.
+    #[error("nothing to fit: no regressors and no intercept")]
+    NoRegressors,
+    /// The input contained NaN or infinite values.
+    #[error("input contains non-finite values")]
+    NonFinite,
+    /// The regressors were linearly dependent.
+    #[error("regressors are collinear; drop a column or use ridge")]
+    Singular,
+    /// The ridge penalty was negative or not finite.
+    #[error("lambda must be finite and >= 0; got {0}")]
+    InvalidLambda(f64),
+}
