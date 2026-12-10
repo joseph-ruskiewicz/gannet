@@ -29,8 +29,12 @@
 //!     [`HoltWintersFit::forecast`](models::holt_winters::HoltWintersFit::forecast).
 //!   - [`models::baselines`] — the baselines [`fn@naive`],
 //!     [`fn@seasonal_naive`], [`fn@drift`], and [`fn@historic_average`].
-//!   - [`models::regression`] — [`fn@linear_regression`] (OLS) and
-//!     [`fn@ridge`].
+//!   - [`models::regression`] — [`fn@linear_regression`] (OLS),
+//!     [`fn@ridge`], and [`fn@lasso`].
+//!   - [`mod@models::lag_regression`] — [`fn@lag_regression`], which
+//!     regresses a series on its own lags, rolling means, and seasonal
+//!     terms and forecasts recursively, and the [`fn@lag_matrix`]
+//!     builder.
 //! - [`stats`] — moments, quantiles, and rolling windows; `acf`, `pacf`,
 //!   and `ccf`; the periodogram and Welch PSD.
 //! - [`metrics`] — forecast accuracy: MAE, RMSE, MAPE, sMAPE, MASE,
@@ -121,10 +125,11 @@ pub use error::{
 #[cfg(feature = "models")]
 pub use models::{
     arima, arima_with_exog, auto_arima, auto_holt_winters, drift, historic_average, holt_winters,
-    linear_regression, naive, ridge, seasonal_decompose, seasonal_naive, stl, ArimaFit,
-    ArimaMethod, ArimaOpts, AutoArimaOpts, AutoHoltWintersOpts, Baseline, BaselineFit,
-    DecomposeMode, Decomposition, ForecastResult, HoltWintersFit, HoltWintersOpts, Missing,
-    RegressionFit, RegressionOpts, SeasonalDecomposeOpts, SeasonalWindow, StlOpts,
+    lag_matrix, lag_regression, lag_regression_with_exog, lasso, linear_regression, naive, ridge,
+    seasonal_decompose, seasonal_naive, stl, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts,
+    AutoHoltWintersOpts, Baseline, BaselineFit, DecomposeMode, Decomposition, ForecastResult,
+    HoltWintersFit, HoltWintersOpts, LagMatrix, LagRegressionFit, LagRegressionOpts, Missing,
+    Penalty, RegressionFit, RegressionOpts, SeasonalDecomposeOpts, SeasonalWindow, StlOpts,
 };
 pub use smoothing::{loess, loess_at};
 pub use transforms::{

@@ -147,7 +147,10 @@ batched variants (`stl_batch`, `loess_batch`, `seasonal_decompose_batch`)
   `historic_average`, with prediction intervals. The forecasts every
   other model has to beat.
 - **Linear regression** — `linear_regression` (OLS, with standard
-  errors and p-values) and `ridge`, both with `predict`.
+  errors and p-values), `ridge`, and `lasso`, all with `predict`.
+  `lag_regression` regresses a series on its own lags, with optional
+  rolling means, trend, seasonal dummies, Fourier terms, and outside
+  regressors, and forecasts recursively with intervals.
 - **Transforms** — `center`, `z_score`, `min_max_scale`, `box_cox`;
   the three reductions go through hand-rolled `core::arch` SIMD with
   runtime ISA dispatch (AVX2 + FMA on x86_64, NEON on aarch64).

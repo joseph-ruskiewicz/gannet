@@ -160,9 +160,13 @@ struct ForecastKwargs {
     /// name. Inside `group_by` the input series arrive unnamed, so the
     /// name travels here.
     index: Option<String>,
+    /// Seasonal period. Unused by the lag regression, which sends 0.
     period: u32,
     steps: usize,
     level: f64,
+    /// The lag regression's terms. Only that expression sends it.
+    #[serde(default)]
+    lag: Option<core::LagSpec>,
 }
 
 /// One row per step ahead. The first field is the future timestamp when
@@ -226,6 +230,19 @@ fn seasonal_naive_forecast(inputs: &[Series], kwargs: ForecastKwargs) -> PolarsR
     let forecast =
         core::seasonal_naive_forecast(&prepared.y, kwargs.period, kwargs.steps, kwargs.level)
             .map_err(compute_error)?;
+    forecast_series(&prepared, &kwargs, forecast)
+}
+
+#[polars_expr(output_type_func_with_kwargs=forecast_fields)]
+fn lag_regression_forecast(inputs: &[Series], kwargs: ForecastKwargs) -> PolarsResult<Series> {
+    let prepared = prepare(inputs, kwargs.every.as_deref())?;
+    let spec = kwargs
+        .lag
+        .as_ref()
+        .ok_or_else(|| compute_error("missing the lag regression's terms".into()))?;
+    let forecast = core::lag_regression(&prepared.y, &[], spec)
+        .and_then(|fit| core::lag_forecast(&fit, &[], kwargs.steps, kwargs.level))
+        .map_err(compute_error)?;
     forecast_series(&prepared, &kwargs, forecast)
 }
 
@@ -344,6 +361,116 @@ fn ocsb(inputs: &[Series], kwargs: OcsbKwargs) -> PolarsResult<Series> {
             Series::new("critical_5pct".into(), [r.critical_5pct]),
             Series::new("lags_used".into(), [r.lags_used as u32]),
             Series::new("seasonal_unit_root".into(), [r.seasonal_unit_root]),
+        ],
+    )
+}
+
+/// A one-row list column.
+fn list_of(name: &str, values: Series) -> Series {
+    Series::new(name.into(), [values])
+}
+
+fn floats(name: &str, values: &[f64]) -> Series {
+    list_of(name, Series::new(PlSmallStr::EMPTY, values))
+}
+
+fn float_list(name: &str) -> Field {
+    Field::new(name.into(), DataType::List(Box::new(DataType::Float64)))
+}
+
+/// A column as finite-or-not floats, refusing nulls.
+fn column(series: &Series) -> PolarsResult<Vec<f64>> {
+    let values = series.cast(&DataType::Float64)?;
+    polars_ensure!(
+        values.null_count() == 0,
+        ComputeError: "column `{}` has nulls; fill or drop them first", values.name()
+    );
+    Ok(values.f64()?.into_no_null_iter().collect())
+}
+
+#[derive(Deserialize)]
+struct RegressionKwargs {
+    method: String,
+    penalty: f64,
+    fit_intercept: bool,
+}
+
+fn regression_fields(_input_fields: &[Field]) -> PolarsResult<Field> {
+    let fields = vec![
+        Field::new("intercept".into(), DataType::Float64),
+        float_list("coefficients"),
+        float_list("std_errors"),
+        float_list("p_values"),
+        Field::new("r_squared".into(), DataType::Float64),
+        Field::new("sigma2".into(), DataType::Float64),
+        Field::new("df_residual".into(), DataType::UInt32),
+    ];
+    Ok(Field::new("regression".into(), DataType::Struct(fields)))
+}
+
+/// A single row holding the fit. The first input is the target, the
+/// rest are the regressors.
+#[polars_expr(output_type_func=regression_fields)]
+fn regression(inputs: &[Series], kwargs: RegressionKwargs) -> PolarsResult<Series> {
+    let y = column(&inputs[0])?;
+    let x: Vec<Vec<f64>> = inputs[1..]
+        .iter()
+        .map(column)
+        .collect::<PolarsResult<_>>()?;
+    let x: Vec<&[f64]> = x.iter().map(|c| c.as_slice()).collect();
+    let fit = core::regression(&y, &x, &kwargs.method, kwargs.penalty, kwargs.fit_intercept)
+        .map_err(compute_error)?;
+    struct_series(
+        "regression",
+        &[
+            Series::new("intercept".into(), [fit.intercept]),
+            floats("coefficients", &fit.coefficients),
+            floats("std_errors", &fit.std_errors),
+            floats("p_values", &fit.p_values()),
+            Series::new("r_squared".into(), [fit.r_squared]),
+            Series::new("sigma2".into(), [fit.sigma2]),
+            Series::new("df_residual".into(), [fit.df_residual as u32]),
+        ],
+    )
+}
+
+#[derive(Deserialize)]
+struct LagRegressionKwargs {
+    every: Option<String>,
+    lag: core::LagSpec,
+}
+
+fn lag_regression_fields(_input_fields: &[Field]) -> PolarsResult<Field> {
+    let fields = vec![
+        Field::new("intercept".into(), DataType::Float64),
+        Field::new("terms".into(), DataType::List(Box::new(DataType::String))),
+        float_list("coefficients"),
+        Field::new("r_squared".into(), DataType::Float64),
+        Field::new("sigma2".into(), DataType::Float64),
+        Field::new("df_residual".into(), DataType::UInt32),
+    ];
+    Ok(Field::new(
+        "lag_regression".into(),
+        DataType::Struct(fields),
+    ))
+}
+
+/// A single row holding the fitted lag regression.
+#[polars_expr(output_type_func=lag_regression_fields)]
+fn lag_regression(inputs: &[Series], kwargs: LagRegressionKwargs) -> PolarsResult<Series> {
+    let prepared = prepare(inputs, kwargs.every.as_deref())?;
+    let fit = core::lag_regression(&prepared.y, &[], &kwargs.lag).map_err(compute_error)?;
+    let r = &fit.regression;
+    let terms = Series::new(PlSmallStr::EMPTY, kwargs.lag.term_names(0));
+    struct_series(
+        "lag_regression",
+        &[
+            Series::new("intercept".into(), [r.intercept]),
+            list_of("terms", terms),
+            floats("coefficients", &r.coefficients),
+            Series::new("r_squared".into(), [r.r_squared]),
+            Series::new("sigma2".into(), [r.sigma2]),
+            Series::new("df_residual".into(), [r.df_residual as u32]),
         ],
     )
 }

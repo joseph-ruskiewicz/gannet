@@ -20,7 +20,7 @@ tells you when to reach for each one and how the pieces fit together.
 | Forecasting | [`arima`](./arima.md) | You have a model order in mind (or want SARIMA / ARIMAX). |
 | Forecasting | [`auto_arima`](./auto_arima.md) | You want Hyndman-Khandakar stepwise model selection. |
 | Forecasting | [`naive`, `seasonal_naive`, `drift`, `historic_average`](./baselines.md) | You want a baseline to judge other models against. |
-| Forecasting | [`linear_regression`, `ridge`](./regression.md) | You want to explain or predict a series from other columns. |
+| Forecasting | [`linear_regression`, `ridge`, `lasso`, `lag_regression`](./regression.md) | You want to predict a series from other columns or from its own lags. |
 | Forecasting | [`holt_winters`](./holt_winters.md) | You want exponential smoothing with α, β, γ you set. |
 | Features | [`catch22`](./catch22.md) | You need a canonical time-series feature vector. |
 | Transforms | [`box_cox`, scalers](./transforms.md) | You need to stabilise variance or scale inputs. |

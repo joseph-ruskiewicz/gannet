@@ -240,3 +240,258 @@ def test_ocsb_per_group():
     assert out.columns == ["g", "statistic", "critical_5pct", "lags_used", "seasonal_unit_root"]
     assert out["statistic"][0] == pytest.approx(gt.ocsb(walk, 4).statistic)
     assert out["statistic"][1] == pytest.approx(gt.ocsb(walk[::-1], 4).statistic)
+
+
+def _regression_data(n=80):
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=(n, 3))
+    y = 1.5 + x @ np.array([2.0, 0.0, -1.0]) + 0.1 * rng.normal(size=n)
+    return y, x
+
+
+def test_linear_regression_matches_numpy():
+    y, x = _regression_data()
+    fit = gt.linear_regression(y, x)
+    design = np.column_stack([np.ones(len(y)), x])
+    want, *_ = np.linalg.lstsq(design, y, rcond=None)
+    assert fit.intercept == pytest.approx(want[0], abs=1e-10)
+    np.testing.assert_allclose(fit.coefficients, want[1:], atol=1e-10)
+    np.testing.assert_allclose(fit.fitted + fit.residuals, y, atol=1e-12)
+    np.testing.assert_allclose(fit.predict(x), fit.fitted, atol=1e-12)
+    assert fit.df_residual == 76 and 0.99 < fit.r_squared <= 1.0
+    # The regressor with no effect is the one with a large p-value.
+    assert fit.p_values[0] < 1e-6 and fit.p_values[2] < 1e-6 < fit.p_values[1]
+    np.testing.assert_allclose(fit.t_statistics, fit.coefficients / fit.std_errors)
+    # One regressor can be given as a plain series.
+    one = gt.linear_regression(y, x[:, 0], fit_intercept=False)
+    assert one.coefficients.shape == (1,) and one.intercept == 0.0
+
+
+def test_ridge_and_lasso():
+    y, x = _regression_data()
+    ols = gt.linear_regression(y, x)
+    # Ridge has a closed form on centred data.
+    xc, yc = x - x.mean(axis=0), y - y.mean()
+    want = np.linalg.solve(xc.T @ xc + 2.0 * np.eye(3), xc.T @ yc)
+    fit = gt.ridge(y, x, 2.0)
+    np.testing.assert_allclose(fit.coefficients, want, atol=1e-10)
+    assert np.isnan(fit.std_errors).all() and np.isnan(fit.p_values).all()
+    np.testing.assert_allclose(gt.ridge(y, x, 0.0).coefficients, ols.coefficients, atol=1e-12)
+    # Lasso drops the regressor with no effect and keeps the others.
+    fit = gt.lasso(y, x, 0.1)
+    assert fit.coefficients[1] == 0.0
+    assert fit.coefficients[0] > 1.5 and fit.coefficients[2] < -0.5
+    assert np.abs(fit.coefficients).sum() < np.abs(ols.coefficients).sum()
+
+
+def test_regression_errors():
+    y, x = _regression_data()
+    with pytest.raises(ValueError, match="rows"):
+        gt.linear_regression(y[:10], x)
+    with pytest.raises(ValueError):
+        gt.linear_regression(y, np.column_stack([x, x[:, 0]]))  # collinear
+    with pytest.raises(ValueError):
+        gt.ridge(y, x, -1.0)
+    with pytest.raises(ValueError, match="columns"):
+        gt.linear_regression(y, x).predict(x[:, :2])
+
+
+def _ar_series(n=200):
+    rng = np.random.default_rng(5)
+    y = np.zeros(n)
+    for t in range(2, n):
+        y[t] = 3.0 + 0.6 * y[t - 1] - 0.2 * y[t - 2] + 0.3 * rng.normal()
+    return y
+
+
+def test_lag_regression_forecast_is_the_recursion():
+    y = _ar_series()
+    fc = gt.lag_regression_forecast(y, 8, lags=[1, 2])
+    # The same model by hand: least squares on the lag columns.
+    fit = gt.linear_regression(y[2:], np.column_stack([y[1:-1], y[:-2]]))
+    history = list(y)
+    for _ in range(8):
+        history.append(fit.intercept + fit.coefficients @ [history[-1], history[-2]])
+    np.testing.assert_allclose(fc.mean, history[len(y):], atol=1e-9)
+    assert (fc.lower < fc.mean).all() and (fc.mean < fc.upper).all()
+    width = fc.upper - fc.lower
+    assert width[-1] > width[0]
+    assert fc.upper[0] - fc.mean[0] == pytest.approx(1.959964 * math.sqrt(fit.sigma2), rel=1e-5)
+
+
+def test_lag_regression_forecast_options():
+    y = _ar_series() + 2.0 * np.tile([0.0, 1.0, -1.0, 0.5], 50) + 0.05 * np.arange(200)
+    seasonal = gt.lag_regression_forecast(y, 8, lags=[1], trend=True, seasonal_dummies=4)
+    plain = gt.lag_regression_forecast(y, 8, lags=[1])
+    assert (seasonal.upper - seasonal.lower)[0] < (plain.upper - plain.lower)[0]
+    # A full set of Fourier terms is the same seasonal model as dummies.
+    fourier = gt.lag_regression_forecast(y, 8, lags=[1], trend=True, fourier=(4, 2))
+    np.testing.assert_allclose(fourier.mean, seasonal.mean, atol=1e-7)
+    for kwargs in ({"rolling_means": [4]}, {"ridge": 1.0}, {"lasso": 0.01, "lags": range(1, 9)}):
+        fc = gt.lag_regression_forecast(y, 5, **{"lags": [1, 2], **kwargs})
+        assert fc.mean.shape == (5,) and np.isfinite(fc.mean).all()
+
+    # Outside regressors: the trend and dummies passed in by hand.
+    t = np.arange(208)
+    exog = np.column_stack([t + 1.0] + [(t % 4 == s) * 1.0 for s in (1, 2, 3)])
+    by_hand = gt.lag_regression_forecast(y, lags=[1], exog=exog[:200], exog_future=exog[200:])
+    np.testing.assert_allclose(by_hand.mean, seasonal.mean, atol=1e-7)
+
+    with pytest.raises(ValueError, match="go together"):
+        gt.lag_regression_forecast(y, 5, lags=[1], exog=exog[:200])
+    with pytest.raises(ValueError, match="steps"):
+        gt.lag_regression_forecast(y, lags=[1])
+    with pytest.raises(ValueError, match="not both"):
+        gt.lag_regression_forecast(y, 5, lags=[1], ridge=1.0, lasso=1.0)
+    with pytest.raises(ValueError):
+        gt.lag_regression_forecast(y, 5, lags=[0])
+    with pytest.raises(ValueError):
+        gt.lag_regression_forecast(y, 5, lags=[1], fourier=(4, 3))
+
+
+def test_lag_regression_forecast_per_group():
+    y = _ar_series(120)
+    start = dt.date(2020, 1, 1)
+    days = [start + dt.timedelta(days=i) for i in range(120)]
+    df = pl.DataFrame(
+        {"id": ["a"] * 120 + ["b"] * 120, "day": days * 2, "v": np.concatenate([y, y[::-1]])}
+    ).sample(fraction=1.0, shuffle=True, seed=1)
+    out = (
+        df.group_by("id")
+        .agg(
+            gp.lag_regression_forecast(
+                "v", by="day", every="1d", steps=4, lags=[1, 2], seasonal_dummies=7
+            ).alias("fc")
+        )
+        .explode("fc")
+        .unnest("fc")
+        .sort("id", "day")
+    )
+    assert out.columns == ["id", "day", "mean", "lower", "upper"]
+    assert out["day"].to_list()[:4] == [start + dt.timedelta(days=120 + i) for i in range(4)]
+    want = gt.lag_regression_forecast(y, 4, lags=[1, 2], seasonal_dummies=7)
+    np.testing.assert_allclose(out.filter(pl.col("id") == "a")["mean"], want.mean, atol=1e-10)
+    np.testing.assert_allclose(out.filter(pl.col("id") == "a")["upper"], want.upper, atol=1e-10)
+
+
+def test_lag_regression_model():
+    y = _ar_series() + 2.0 * np.tile([0.0, 1.0, -1.0, 0.5], 50)
+    model = gt.lag_regression(y, lags=[1, 2], rolling_means=[6], trend=True, seasonal_dummies=4)
+    assert model.terms == [
+        "lag_1", "lag_2", "rolling_mean_6", "trend", "season_1", "season_2", "season_3",
+    ]
+    assert list(model.coefficients) == model.terms
+    assert model.coefficients["lag_1"] == model.regression.coefficients[0]
+    assert model.intercept == model.regression.intercept
+    assert model.regression.fitted.shape == (194,)  # the first 6 rows have no full history
+    assert np.isfinite(model.regression.p_values).all()
+    assert "lag_1" in repr(model)
+
+    # One fit, many forecasts, and the one-call form agrees.
+    short, long = model.forecast(3), model.forecast(10)
+    np.testing.assert_array_equal(short.mean, long.mean[:3])
+    one_call = gt.lag_regression_forecast(
+        y, 10, lags=[1, 2], rolling_means=[6], trend=True, seasonal_dummies=4
+    )
+    np.testing.assert_array_equal(one_call.mean, long.mean)
+    wide, narrow = model.forecast(3, level=99.0), model.forecast(3, level=80.0)
+    assert ((wide.upper - wide.lower) > (narrow.upper - narrow.lower)).all()
+
+    # Fourier names skip the sine that is zero at every row.
+    names = gt.lag_regression(y, lags=[1], fourier=(4, 2)).terms
+    assert names == ["lag_1", "sin_1", "cos_1", "cos_2"]
+
+    with pytest.raises(ValueError, match="steps"):
+        model.forecast()
+    with pytest.raises(ValueError, match="without `exog`"):
+        model.forecast(3, exog_future=np.ones((3, 1)))
+
+
+def test_lag_regression_model_with_exog():
+    y = _ar_series()
+    rng = np.random.default_rng(9)
+    promo = (rng.random(206) < 0.2) * 1.0
+    y = y + 2.0 * promo[:200]
+    model = gt.lag_regression(y, lags=[1, 2], exog=promo[:200])
+    assert model.terms == ["lag_1", "lag_2", "exog_0"]
+    assert model.coefficients["exog_0"] == pytest.approx(2.0, abs=0.3)
+    fc = model.forecast(exog_future=promo[200:])
+    assert fc.mean.shape == (6,)
+    # A promotion in a step lifts that step by about the coefficient.
+    flipped = promo[200:].copy()
+    flipped[0] = 1.0 - flipped[0]
+    other = model.forecast(exog_future=flipped)
+    assert abs(other.mean[0] - fc.mean[0]) == pytest.approx(model.coefficients["exog_0"])
+    with pytest.raises(ValueError, match="needs `exog_future`"):
+        model.forecast(6)
+    with pytest.raises(ValueError, match="steps is 4"):
+        model.forecast(4, exog_future=promo[200:])
+    with pytest.raises(ValueError, match="rows"):
+        gt.lag_regression(y, lags=[1], exog=promo[:50])
+
+
+def test_regression_expressions():
+    y, x = _regression_data()
+    df = pl.DataFrame({"g": ["a"] * 40 + ["b"] * 40, "y": y, "x0": x[:, 0], "x1": x[:, 1], "x2": x[:, 2]})
+    out = (
+        df.group_by("g")
+        .agg(gp.linear_regression("y", "x0", "x1", "x2").alias("fit"))
+        .unnest("fit")
+        .sort("g")
+    )
+    assert out.columns == [
+        "g", "intercept", "coefficients", "std_errors", "p_values", "r_squared", "sigma2", "df_residual",
+    ]
+    want = gt.linear_regression(y[:40], x[:40])
+    row = out.row(0, named=True)
+    assert row["intercept"] == pytest.approx(want.intercept, abs=1e-12)
+    np.testing.assert_allclose(row["coefficients"], want.coefficients, atol=1e-12)
+    np.testing.assert_allclose(row["std_errors"], want.std_errors, atol=1e-12)
+    np.testing.assert_allclose(row["p_values"], want.p_values, atol=1e-12)
+    assert row["df_residual"] == 36 and row["r_squared"] == pytest.approx(want.r_squared)
+
+    whole = df.select(
+        gp.ridge("y", "x0", "x1", "x2", alpha=2.0).alias("ridge"),
+        gp.lasso("y", pl.col("x0"), "x1", "x2", alpha=0.1, fit_intercept=True).alias("lasso"),
+    )
+    assert whole.height == 1
+    np.testing.assert_allclose(
+        whole["ridge"].struct.field("coefficients")[0], gt.ridge(y, x, 2.0).coefficients, atol=1e-12
+    )
+    lasso = whole["lasso"].struct.field("coefficients")[0].to_list()
+    assert lasso == gt.lasso(y, x, 0.1).coefficients.tolist() and lasso[1] == 0.0
+    assert all(math.isnan(v) for v in whole["ridge"].struct.field("std_errors")[0])
+
+    with pytest.raises(ValueError, match="at least one"):
+        gp.linear_regression("y")
+    with pytest.raises(pl.exceptions.ComputeError, match="nulls"):
+        df.with_columns(pl.when(pl.col("x0") > 0).then("x0").alias("x0")).select(
+            gp.linear_regression("y", "x0")
+        )
+    with pytest.raises(pl.exceptions.ComputeError):
+        df.select(gp.linear_regression("y", "x0", "x0"))  # collinear
+
+
+def test_lag_regression_expression():
+    y = _ar_series(120)
+    start = dt.date(2020, 1, 1)
+    days = [start + dt.timedelta(days=i) for i in range(120)]
+    df = pl.DataFrame(
+        {"id": ["a"] * 120 + ["b"] * 120, "day": days * 2, "v": np.concatenate([y, y[::-1]])}
+    ).sample(fraction=1.0, shuffle=True, seed=2)
+    out = (
+        df.group_by("id")
+        .agg(gp.lag_regression("v", by="day", every="1d", lags=[1, 2], seasonal_dummies=3).alias("m"))
+        .unnest("m")
+        .sort("id")
+    )
+    assert out.columns == ["id", "intercept", "terms", "coefficients", "r_squared", "sigma2", "df_residual"]
+    want = gt.lag_regression(y, lags=[1, 2], seasonal_dummies=3)
+    row = out.row(0, named=True)
+    assert row["terms"] == want.terms == ["lag_1", "lag_2", "season_1", "season_2"]
+    np.testing.assert_allclose(row["coefficients"], want.regression.coefficients, atol=1e-12)
+    assert row["intercept"] == pytest.approx(want.intercept, abs=1e-12)
+    assert row["sigma2"] == pytest.approx(want.regression.sigma2)
+    # One row per coefficient.
+    long = out.select("id", "terms", "coefficients").explode("terms", "coefficients")
+    assert long.height == 8

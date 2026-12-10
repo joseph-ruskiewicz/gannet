@@ -36,6 +36,43 @@ m = gt.detect_period(y)          # 12, or None when nothing repeats
 gt.ocsb(y, 12).seasonal_unit_root   # True: take a seasonal difference
 ```
 
+Regression, with `x` holding one row per observation and one column
+per regressor:
+
+```python
+fit = gt.linear_regression(y, x)        # OLS
+fit.coefficients, fit.std_errors, fit.p_values, fit.r_squared
+fit.predict(x_new)
+
+gt.ridge(y, x, alpha=1.0)               # scikit-learn's Ridge(alpha=1.0)
+gt.lasso(y, x, alpha=0.1).coefficients  # some exactly zero
+```
+
+Regress a series on its own lags, then forecast. Each prediction
+feeds the next step:
+
+```python
+model = gt.lag_regression(
+    y,
+    lags=[1, 2, 7],
+    rolling_means=[7, 28],     # mean of the last 7 and 28 values
+    trend=True,
+    seasonal_dummies=7,        # or fourier=(365.25, 3)
+    lasso=0.01,                # or ridge=1.0
+)
+model.coefficients             # {"lag_1": ..., "rolling_mean_7": ..., "trend": ..., "season_1": ...}
+model.regression.r_squared     # the full regression result
+fc = model.forecast(14)
+fc99 = model.forecast(14, level=99)
+
+# Outside regressors need their future values. Their row count sets the steps.
+model = gt.lag_regression(y, lags=[1], exog=promo)
+fc = model.forecast(exog_future=next_promo)
+
+# Fit and forecast in one call.
+fc = gt.lag_regression_forecast(y, 12, lags=[1, 2, 12])
+```
+
 `detect_period` reads the period off peaks in the autocorrelation. It
 is a heuristic, so check its answer before relying on it.
 
@@ -61,6 +98,16 @@ forecasts = (
       .collect()
 )
 # store | month | mean | lower | upper, with `month` holding future dates
+```
+
+`gp.seasonal_naive_forecast` and `gp.lag_regression_forecast` return
+the same shape. The lag regression takes the options of
+`gt.lag_regression_forecast`, except outside regressors:
+
+```python
+gp.lag_regression_forecast(
+    "sales", by="month", every="1mo", steps=12, lags=[1, 2, 12], trend=True
+)
 ```
 
 Decompose each group in place:
@@ -90,6 +137,32 @@ df.group_by("store").agg(
 ```
 
 `period` is null for a group with no repeating pattern.
+
+Fit a regression per group. The first column is the target, the rest
+are regressors:
+
+```python
+df.group_by("store").agg(
+    gp.linear_regression("sales", "price", "ads").alias("fit")
+).unnest("fit")
+# store | intercept | coefficients | std_errors | p_values | r_squared | sigma2 | df_residual
+```
+
+`coefficients`, `std_errors`, and `p_values` are lists, one entry per
+regressor in the order given. `gp.ridge(..., alpha=1.0)` and
+`gp.lasso(..., alpha=0.1)` return the same shape.
+
+Fit a lag regression per group and read its coefficients:
+
+```python
+(
+    df.group_by("store")
+      .agg(gp.lag_regression("sales", by="month", every="1mo", lags=[1, 12], trend=True).alias("m"))
+      .unnest("m")
+      .explode("terms", "coefficients")
+)
+# store | intercept | terms | coefficients | r_squared | sigma2 | df_residual, one row per term
+```
 
 ### `by` and `every`
 

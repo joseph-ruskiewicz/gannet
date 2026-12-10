@@ -303,7 +303,19 @@ pub enum RegressionError {
     /// The regressors were linearly dependent.
     #[error("regressors are collinear; drop a column or use ridge")]
     Singular,
-    /// The ridge penalty was negative or not finite.
+    /// The lag list was empty, held a zero, or repeated a lag.
+    #[error("lags must be non-empty, each >= 1, with no repeats")]
+    InvalidLags,
+    /// A rolling window was under 2 or repeated.
+    #[error("rolling windows must each be >= 2, with no repeats")]
+    InvalidWindow,
+    /// A seasonal period or Fourier order was out of range.
+    #[error("seasonal period must be >= 2, and Fourier terms need 1 <= k <= period / 2")]
+    InvalidPeriod,
+    /// The lasso's coordinate descent did not settle.
+    #[error("lasso did not converge; rescale the regressors or raise lambda")]
+    NotConverged,
+    /// The ridge or lasso penalty was negative or not finite.
     #[error("lambda must be finite and >= 0; got {0}")]
     InvalidLambda(f64),
 }

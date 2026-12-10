@@ -1,12 +1,14 @@
-//! Linear regression: ordinary least squares and ridge.
+//! Linear regression: ordinary least squares, ridge, and lasso.
 //!
-//! Both fit `y ≈ intercept + x · coefficients` and return a
+//! All three fit `y ≈ intercept + x · coefficients` and return a
 //! [`RegressionFit`] that can predict from new regressor values.
 //!
 //! - [`linear_regression`] is ordinary least squares, with standard
 //!   errors, t-statistics, and p-values for each coefficient.
 //! - [`ridge`] adds a penalty on the size of the coefficients, which
 //!   steadies the fit when regressors are many or nearly collinear.
+//! - [`lasso`] uses a penalty that sets some coefficients to exactly
+//!   zero, which picks out the regressors that matter.
 //!
 //! Regressors are passed as columns, one slice per variable, the same
 //! way [`arima_with_exog`](crate::models::arima_with_exog) takes them.
@@ -52,7 +54,8 @@ impl RegressionOpts {
     }
 }
 
-/// A fitted linear regression, from [`linear_regression`] or [`ridge`].
+/// A fitted linear regression, from [`linear_regression`], [`ridge`], or
+/// [`lasso`].
 #[derive(Debug, Clone)]
 pub struct RegressionFit {
     /// The intercept. `0` when the model was fitted without one.
@@ -85,7 +88,7 @@ pub struct RegressionFit {
     pub n: usize,
     /// Observations minus fitted terms (regressors, plus the intercept).
     pub df_residual: usize,
-    /// The ridge penalty. `0` for ordinary least squares.
+    /// The ridge or lasso penalty. `0` for ordinary least squares.
     pub lambda: f64,
     /// Whether the model has an intercept.
     pub fit_intercept: bool,
@@ -332,7 +335,127 @@ pub fn ridge(
     Ok(summarise(y, x, intercept, coefficients, opts, lambda))
 }
 
-/// Shape and finiteness checks shared by both fits.
+/// Sweeps over the coefficients before [`lasso`] gives up.
+const LASSO_MAX_SWEEPS: usize = 100_000;
+
+/// Lasso regression: least squares with a penalty of `lambda` times the
+/// sum of the absolute coefficients.
+///
+/// Where ridge shrinks every coefficient a little, the lasso sets the
+/// weakest to exactly zero. Use it to find which of many regressors, or
+/// which lags, carry the signal. `lambda = 0` is ordinary least
+/// squares, and a large enough `lambda` zeroes every coefficient.
+///
+/// The objective is scikit-learn's:
+///
+/// ```text
+/// (1 / 2n) · Σ (y − intercept − x·b)²  +  lambda · Σ |b|
+/// ```
+///
+/// so `lambda` here is `alpha` in `sklearn.linear_model.Lasso`, and the
+/// coefficients match it. Note the `1 / 2n`: this `lambda` is on a
+/// different scale from [`ridge`]'s.
+///
+/// The intercept is not penalised, and the regressors are used as
+/// given: put them on a common scale first, for example with
+/// [`StandardScaler`](crate::transforms::StandardScaler).
+///
+/// Solved by cyclic coordinate descent, run until no coefficient moves
+/// by more than a rounding-level amount. Standard errors are `NaN`, and
+/// `sigma2` and `df_residual` count terms as least squares would.
+///
+/// ```
+/// use gannet::models::regression::{lasso, RegressionOpts};
+///
+/// // y depends on a, not on b.
+/// let a = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+/// let b = [0.3, -0.2, 0.1, 0.4, -0.3, 0.2, -0.1, 0.0];
+/// let y = [2.1, 3.9, 6.2, 8.0, 9.8, 12.1, 14.0, 15.9];
+/// let fit = lasso(&y, &[&a, &b], 0.1, RegressionOpts::new()).unwrap();
+/// assert!(fit.coefficients[0] > 1.5);
+/// assert_eq!(fit.coefficients[1], 0.0);
+/// ```
+///
+/// # Errors
+///
+/// As [`linear_regression`], except that collinear and constant
+/// columns are allowed and one observation is enough, plus
+/// [`RegressionError::InvalidLambda`] for a negative or non-finite
+/// `lambda` and [`RegressionError::NotConverged`] if the descent runs
+/// out of sweeps.
+pub fn lasso(
+    y: &[f64],
+    x: &[&[f64]],
+    lambda: f64,
+    opts: RegressionOpts,
+) -> Result<RegressionFit, RegressionError> {
+    if !(lambda >= 0.0 && lambda.is_finite()) {
+        return Err(RegressionError::InvalidLambda(lambda));
+    }
+    if lambda == 0.0 {
+        return linear_regression(y, x, opts);
+    }
+    check_inputs(y, x, opts)?;
+    let n = y.len();
+    let k = x.len();
+    let nf = n as f64;
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / nf;
+    let (y_mean, x_means): (f64, Vec<f64>) = if opts.fit_intercept {
+        (mean(y), x.iter().map(|c| mean(c)).collect())
+    } else {
+        (0.0, vec![0.0; k])
+    };
+    let columns: Vec<Vec<f64>> = x
+        .iter()
+        .zip(&x_means)
+        .map(|(column, m)| column.iter().map(|v| v - m).collect())
+        .collect();
+    // Mean square of each column.
+    let scale: Vec<f64> = columns
+        .iter()
+        .map(|c| c.iter().map(|v| v * v).sum::<f64>() / nf)
+        .collect();
+    let mut residual: Vec<f64> = y.iter().map(|v| v - y_mean).collect();
+    let y_scale = (residual.iter().map(|v| v * v).sum::<f64>() / nf).sqrt();
+    let mut beta = vec![0.0; k];
+    let mut converged = y_scale == 0.0;
+    for _ in 0..LASSO_MAX_SWEEPS {
+        if converged {
+            break;
+        }
+        // Largest change this sweep, in units of the fitted values.
+        let mut moved: f64 = 0.0;
+        for j in 0..k {
+            if scale[j] == 0.0 {
+                continue;
+            }
+            let dot: f64 = columns[j].iter().zip(&residual).map(|(a, r)| a * r).sum();
+            let rho = dot / nf + scale[j] * beta[j];
+            // Soft threshold.
+            let updated = (rho.abs() - lambda).max(0.0) * rho.signum() / scale[j];
+            let step = updated - beta[j];
+            if step != 0.0 {
+                for (r, a) in residual.iter_mut().zip(&columns[j]) {
+                    *r -= step * a;
+                }
+                beta[j] = updated;
+                moved = moved.max(step.abs() * scale[j].sqrt());
+            }
+        }
+        converged = moved <= 1e-13 * y_scale;
+    }
+    if !converged {
+        return Err(RegressionError::NotConverged);
+    }
+    let intercept = if opts.fit_intercept {
+        y_mean - x_means.iter().zip(&beta).map(|(m, b)| m * b).sum::<f64>()
+    } else {
+        0.0
+    };
+    Ok(summarise(y, x, intercept, beta, opts, lambda))
+}
+
+/// Shape and finiteness checks shared by the fits.
 fn check_inputs(y: &[f64], x: &[&[f64]], opts: RegressionOpts) -> Result<(), RegressionError> {
     if x.is_empty() && !opts.fit_intercept {
         return Err(RegressionError::NoRegressors);
@@ -565,6 +688,21 @@ mod tests {
         0.14190566236687938,
     ];
     const RIDGE_DUP: &[f64] = &[1.2708972524438742, 0.5061226092800544, 0.5061226092800539];
+
+    const LASSO_SMALL: &[f64] = &[
+        1.4732242747754691,
+        1.8023611386920337,
+        -0.8568351428841864,
+        0.30589082779942345,
+    ];
+    const LASSO_MID: &[f64] = &[
+        1.495809705291195,
+        0.027566147468495686,
+        0.0,
+        0.2587779877339575,
+    ];
+    const LASSO_NC: &[f64] = &[0.0, 1.4460872980757578, 0.0, 0.1401767478475354];
+    const LASSO_DUP: &[f64] = &[1.2796406935973677, 0.8117735524783827, 0.0];
 
     fn lcg(n: usize, seed: u64) -> Vec<f64> {
         let mut x = seed;
@@ -812,5 +950,95 @@ mod tests {
         }
         // Ridge needs no minimum sample: one row is enough.
         assert!(ridge(&y[..1], &[&x[..1]], 1.0, opts).is_ok());
+    }
+
+    #[test]
+    fn lasso_matches_scikit_learn() {
+        let (y, [a, b, c]) = data();
+        let x: [&[f64]; 3] = [&a, &b, &c];
+        for (lambda, intercept, want) in [
+            (0.01, true, LASSO_SMALL),
+            (0.1, true, LASSO_MID),
+            (0.05, false, LASSO_NC),
+        ] {
+            let opts = RegressionOpts::new().with_fit_intercept(intercept);
+            let fit = lasso(&y, &x, lambda, opts).unwrap();
+            assert!(
+                (fit.intercept - want[0]).abs() < 1e-9,
+                "intercept at {lambda}"
+            );
+            for j in 0..3 {
+                let got = fit.coefficients[j];
+                assert!(
+                    (got - want[j + 1]).abs() < 1e-9,
+                    "coef {j} at {lambda}: {got}"
+                );
+                // Dropped regressors are exactly zero.
+                assert_eq!(got == 0.0, want[j + 1] == 0.0, "zero pattern {j}");
+            }
+            assert_eq!(fit.lambda, lambda);
+            assert!(fit.std_errors.iter().all(|v| v.is_nan()));
+            assert!(fit.p_values().iter().all(|v| v.is_nan()));
+            let sse: f64 = fit.residuals.iter().map(|e| e * e).sum();
+            assert!(close(fit.sse, sse, 1e-12));
+        }
+        // Two identical columns: one takes the weight, the other is dropped.
+        let fit = lasso(&y, &[&a, &a], 0.02, RegressionOpts::new()).unwrap();
+        assert!((fit.intercept - LASSO_DUP[0]).abs() < 1e-9);
+        assert!((fit.coefficients[0] - LASSO_DUP[1]).abs() < 1e-9);
+        assert_eq!(fit.coefficients[1], 0.0);
+    }
+
+    #[test]
+    fn lasso_limits_and_errors() {
+        let (y, [a, b, c]) = data();
+        let x: [&[f64]; 3] = [&a, &b, &c];
+        // No penalty is least squares.
+        let ols = linear_regression(&y, &x, RegressionOpts::new()).unwrap();
+        let zero = lasso(&y, &x, 0.0, RegressionOpts::new()).unwrap();
+        assert_eq!(zero.coefficients, ols.coefficients);
+        // A tiny penalty lands next to it.
+        let tiny = lasso(&y, &x, 1e-9, RegressionOpts::new()).unwrap();
+        for j in 0..3 {
+            assert!((tiny.coefficients[j] - ols.coefficients[j]).abs() < 1e-6);
+        }
+        // A heavy one leaves the mean.
+        let heavy = lasso(&y, &x, 100.0, RegressionOpts::new()).unwrap();
+        assert_eq!(heavy.coefficients, [0.0; 3]);
+        let mean = y.iter().sum::<f64>() / y.len() as f64;
+        assert!((heavy.intercept - mean).abs() < 1e-12);
+        assert_eq!(
+            heavy.predict(&[&[1.0], &[2.0], &[3.0]]).unwrap(),
+            [heavy.intercept]
+        );
+        // Constant columns and a constant target are fine.
+        let ones = vec![1.0; y.len()];
+        let fit = lasso(&y, &[&ones, &c], 0.01, RegressionOpts::new()).unwrap();
+        assert_eq!(fit.coefficients[0], 0.0);
+        let flat = lasso(&ones, &x, 0.01, RegressionOpts::new()).unwrap();
+        assert_eq!(
+            (flat.intercept, flat.coefficients.as_slice()),
+            (1.0, &[0.0; 3][..])
+        );
+
+        for bad in [-0.1, f64::NAN, f64::INFINITY] {
+            assert!(matches!(
+                lasso(&y, &x, bad, RegressionOpts::new()).unwrap_err(),
+                RegressionError::InvalidLambda(_)
+            ));
+        }
+        assert_eq!(
+            lasso(&y[..10], &x, 0.1, RegressionOpts::new()).unwrap_err(),
+            RegressionError::LengthMismatch {
+                expected: 10,
+                got: 40
+            }
+        );
+        let mut bad = a.clone();
+        bad[3] = f64::NAN;
+        assert_eq!(
+            lasso(&y, &[&bad], 0.1, RegressionOpts::new()).unwrap_err(),
+            RegressionError::NonFinite
+        );
     }
 }
