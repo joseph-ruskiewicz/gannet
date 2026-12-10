@@ -29,6 +29,8 @@
 //!     [`HoltWintersFit::forecast`](models::holt_winters::HoltWintersFit::forecast).
 //!   - [`models::baselines`] — the baselines [`fn@naive`],
 //!     [`fn@seasonal_naive`], [`fn@drift`], and [`fn@historic_average`].
+//!   - [`models::regression`] — [`fn@linear_regression`] (OLS) and
+//!     [`fn@ridge`].
 //! - [`stats`] — moments, quantiles, and rolling windows; `acf`, `pacf`,
 //!   and `ccf`; the periodogram and Welch PSD.
 //! - [`metrics`] — forecast accuracy: MAE, RMSE, MAPE, sMAPE, MASE,
@@ -114,15 +116,15 @@ pub mod polars_compat;
 
 pub use error::{
     ArimaError, BaselineError, BoxCoxError, DescriptiveError, HoltWintersError, LoessError,
-    MetricError, SeasonalDecomposeError, SplitError, StlError,
+    MetricError, RegressionError, SeasonalDecomposeError, SplitError, StlError,
 };
 #[cfg(feature = "models")]
 pub use models::{
     arima, arima_with_exog, auto_arima, auto_holt_winters, drift, historic_average, holt_winters,
-    naive, seasonal_decompose, seasonal_naive, stl, ArimaFit, ArimaMethod, ArimaOpts,
-    AutoArimaOpts, AutoHoltWintersOpts, Baseline, BaselineFit, DecomposeMode, Decomposition,
-    ForecastResult, HoltWintersFit, HoltWintersOpts, Missing, SeasonalDecomposeOpts,
-    SeasonalWindow, StlOpts,
+    linear_regression, naive, ridge, seasonal_decompose, seasonal_naive, stl, ArimaFit,
+    ArimaMethod, ArimaOpts, AutoArimaOpts, AutoHoltWintersOpts, Baseline, BaselineFit,
+    DecomposeMode, Decomposition, ForecastResult, HoltWintersFit, HoltWintersOpts, Missing,
+    RegressionFit, RegressionOpts, SeasonalDecomposeOpts, SeasonalWindow, StlOpts,
 };
 pub use smoothing::{loess, loess_at};
 pub use transforms::{

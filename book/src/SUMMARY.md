@@ -18,6 +18,7 @@
 - [auto_arima](./auto_arima.md)
 - [Holt-Winters](./holt_winters.md)
 - [Baselines: naive, seasonal naive, drift, mean](./baselines.md)
+- [Linear regression: OLS and ridge](./regression.md)
 
 # Features
 

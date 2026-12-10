@@ -38,7 +38,7 @@
 
 mod autocorrelation;
 mod causality;
-mod dist;
+pub(crate) mod dist;
 mod heteroskedasticity;
 mod normality;
 mod order_selection;

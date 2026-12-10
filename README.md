@@ -35,7 +35,7 @@ Everything ships in one crate, and Cargo features choose the parts:
 
 | Feature | Default | Module | What it adds |
 | --- | --- | --- | --- |
-| `models` | yes | `gannet::models` | STL, seasonal decomposition, ARIMA, Holt-Winters, baselines |
+| `models` | yes | `gannet::models` | STL, seasonal decomposition, ARIMA, Holt-Winters, baselines, linear regression |
 | `catch22` | yes | `gannet::features::catch22` | The catch22 / catch24 feature set. Pulls in `realfft`. |
 | `spectral` | yes | `gannet::stats` | Periodogram, Welch PSD, and FFT helpers. Pulls in `realfft`. |
 | `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `models`. |
@@ -146,6 +146,8 @@ batched variants (`stl_batch`, `loess_batch`, `seasonal_decompose_batch`)
 - **Baselines** — `naive`, `seasonal_naive`, `drift`, and
   `historic_average`, with prediction intervals. The forecasts every
   other model has to beat.
+- **Linear regression** — `linear_regression` (OLS, with standard
+  errors and p-values) and `ridge`, both with `predict`.
 - **Transforms** — `center`, `z_score`, `min_max_scale`, `box_cox`;
   the three reductions go through hand-rolled `core::arch` SIMD with
   runtime ISA dispatch (AVX2 + FMA on x86_64, NEON on aarch64).
