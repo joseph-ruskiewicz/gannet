@@ -11,6 +11,12 @@ decomposition, ARIMA, Holt-Winters, and the catch22 feature set.
   (worked examples per module; the long-form companion to the API
   reference)
 
+## Python
+
+The same code is available from Python as `gannet-ts`, with functions
+on NumPy arrays and Polars expressions that take a date column. See
+[`gannet-py/`](gannet-py/README.md). It is not on PyPI yet.
+
 ## Quick start
 
 Add the dependency:

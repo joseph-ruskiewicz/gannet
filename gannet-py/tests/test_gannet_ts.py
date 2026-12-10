@@ -1,0 +1,188 @@
+import datetime as dt
+import math
+
+import numpy as np
+import polars as pl
+import pytest
+
+import gannet_ts as gt
+import gannet_ts.polars as gp
+
+
+def monthly(n=72, level=100.0):
+    """A trending series with a 12-month cycle and a little noise."""
+    t = np.arange(n)
+    noise = ((t * 7919) % 13 - 6) / 10.0
+    return level + 0.5 * t + 8.0 * np.sin(2 * math.pi * t / 12) + noise
+
+
+def frame(stores=("A", "B"), n=72):
+    months = pl.date_range(dt.date(2020, 1, 1), dt.date(2020, 1, 1), "1mo", eager=True)
+    months = pl.date_range(
+        dt.date(2020, 1, 1), months[0] + dt.timedelta(days=31 * n), "1mo", eager=True
+    )[:n]
+    parts = [
+        pl.DataFrame({"store": s, "month": months, "sales": monthly(n, 100.0 * (i + 1))})
+        for i, s in enumerate(stores)
+    ]
+    return pl.concat(parts)
+
+
+# ---- NumPy functions -----------------------------------------------------
+
+
+def test_forecast_shapes_and_order():
+    f = gt.auto_arima_forecast(monthly(), 12, period=12)
+    assert f.mean.shape == f.lower.shape == f.upper.shape == (12,)
+    assert np.all(f.lower < f.mean) and np.all(f.mean < f.upper)
+    # The series climbs about 6 a year, so next year sits above last year.
+    assert f.mean.mean() > monthly()[-12:].mean()
+
+
+def test_seasonal_naive_repeats_last_season():
+    y = monthly()
+    f = gt.seasonal_naive_forecast(y, 18, period=12)
+    np.testing.assert_array_equal(f.mean[:12], y[-12:])
+    np.testing.assert_array_equal(f.mean[12:], y[-12:-6])
+    wide = gt.seasonal_naive_forecast(y, 3, period=12, level=99)
+    assert np.all(wide.upper - wide.lower > f.upper[:3] - f.lower[:3])
+
+
+def test_stl_reconstructs():
+    y = monthly()
+    d = gt.stl(y, 12)
+    np.testing.assert_allclose(d.trend + d.seasonal + d.residual, y, atol=1e-9)
+
+
+def test_adf():
+    rng = np.random.default_rng(0)
+    walk = np.cumsum(rng.normal(size=500))
+    noise = rng.normal(size=500)
+    assert not gt.adf(walk).reject_unit_root
+    r = gt.adf(noise)
+    assert r.reject_unit_root and r.p_value < 0.01
+    assert r.critical_values["1%"] < r.critical_values["5%"] < r.critical_values["10%"]
+
+
+def test_accepts_lists_and_other_dtypes():
+    y = monthly()
+    a = gt.seasonal_naive_forecast(list(y), 4, period=12)
+    b = gt.seasonal_naive_forecast(y.astype(np.float32).astype(np.float64)[::1], 4, period=12)
+    np.testing.assert_allclose(a.mean, b.mean, rtol=1e-6)
+    ints = gt.seasonal_naive_forecast(np.arange(30), 2, period=5)
+    np.testing.assert_array_equal(ints.mean, [25.0, 26.0])
+
+
+def test_errors_are_value_errors():
+    with pytest.raises(ValueError, match="too short"):
+        gt.seasonal_naive_forecast([1.0, 2.0], 3, period=12)
+    with pytest.raises(ValueError, match="level"):
+        gt.seasonal_naive_forecast(monthly(), 3, period=12, level=120)
+    with pytest.raises(ValueError, match="one-dimensional"):
+        gt.stl(np.zeros((4, 4)), 2)
+    with pytest.raises(ValueError, match="non-finite"):
+        gt.stl([1.0, float("nan")] * 20, 4)
+
+
+# ---- Polars expressions --------------------------------------------------
+
+
+def test_grouped_forecast_with_dates():
+    df = frame()
+    out = (
+        df.lazy()
+        .group_by("store")
+        .agg(gp.auto_arima_forecast("sales", by="month", every="1mo", period=12, steps=6).alias("fc"))
+        .explode("fc")
+        .unnest("fc")
+        .sort("store", "month")
+        .collect()
+    )
+    assert out.columns == ["store", "month", "mean", "lower", "upper"]
+    assert out.schema["month"] == pl.Date
+    assert out.height == 12
+    a = out.filter(pl.col("store") == "A")
+    assert a["month"].to_list() == [dt.date(2026, m, 1) for m in range(1, 7)]
+    # Each group matches the plain function on that group's values.
+    want = gt.auto_arima_forecast(df.filter(pl.col("store") == "A")["sales"], 6, period=12)
+    np.testing.assert_allclose(a["mean"], want.mean)
+    np.testing.assert_allclose(a["upper"], want.upper)
+
+
+def test_by_sorts_rows():
+    df = frame(stores=("A",))
+    shuffled = df.sample(fraction=1.0, shuffle=True, seed=1)
+    expr = gp.seasonal_naive_forecast("sales", by="month", every="1mo", period=12, steps=12)
+    got = shuffled.select(expr.alias("fc")).unnest("fc")
+    np.testing.assert_array_equal(got["mean"], df["sales"][-12:])
+    assert got["month"][0] == dt.date(2026, 1, 1)
+
+
+def test_without_by_uses_a_step_counter():
+    df = frame(stores=("A",))
+    got = df.select(gp.seasonal_naive_forecast("sales", period=12, steps=3).alias("fc")).unnest("fc")
+    assert got.columns == ["step", "mean", "lower", "upper"]
+    assert got["step"].to_list() == [1, 2, 3]
+
+
+def test_gaps_and_duplicates_are_errors():
+    df = frame(stores=("A",))
+    expr = gp.seasonal_naive_forecast("sales", by="month", every="1mo", period=12, steps=3)
+    holed = df.filter(pl.col("month") != dt.date(2022, 5, 1))
+    with pytest.raises(pl.exceptions.ComputeError, match="not regular.*2022-04-01.*2022-05-01.*2022-06-01"):
+        holed.select(expr)
+    doubled = pl.concat([df, df.head(1)])
+    with pytest.raises(pl.exceptions.ComputeError, match="more than once"):
+        doubled.select(expr)
+    with pytest.raises(pl.exceptions.ComputeError, match="nulls"):
+        df.with_columns(pl.when(pl.col("sales") > 110).then(pl.col("sales")).alias("sales")).select(expr)
+
+
+def test_datetime_axis():
+    n = 96
+    start = dt.datetime(2026, 3, 1)
+    df = pl.DataFrame(
+        {
+            "ts": [start + dt.timedelta(minutes=15 * i) for i in range(n)],
+            "load": monthly(n),
+        }
+    )
+    got = df.select(
+        gp.seasonal_naive_forecast("load", by="ts", every="15m", period=4, steps=2).alias("fc")
+    ).unnest("fc")
+    assert got["ts"].to_list() == [start + dt.timedelta(minutes=15 * (n + k)) for k in range(2)]
+    assert got.schema["ts"] == df.schema["ts"]
+
+
+def test_stl_over_groups_keeps_row_order():
+    df = frame().sample(fraction=1.0, shuffle=True, seed=3)
+    out = df.with_columns(
+        gp.stl("sales", by="month", every="1mo", period=12).over("store").alias("stl")
+    ).unnest("stl")
+    assert out.height == df.height
+    assert out["month"].to_list() == df["month"].to_list()
+    np.testing.assert_allclose(out["trend"] + out["seasonal"] + out["residual"], out["sales"], atol=1e-9)
+    # Same numbers as decomposing the sorted group directly.
+    a = out.filter(pl.col("store") == "A").sort("month")
+    want = gt.stl(frame(stores=("A",))["sales"], 12)
+    np.testing.assert_allclose(a["trend"], want.trend)
+
+
+def test_adf_per_group():
+    rng = np.random.default_rng(0)
+    df = pl.DataFrame(
+        {
+            "id": ["walk"] * 400 + ["noise"] * 400,
+            "y": np.concatenate([np.cumsum(rng.normal(size=400)), rng.normal(size=400)]),
+        }
+    )
+    out = df.group_by("id").agg(gp.adf("y").alias("adf")).unnest("adf").sort("id")
+    assert out.columns == ["id", "statistic", "p_value", "lags_used", "reject_unit_root"]
+    assert out["reject_unit_root"].to_list() == [True, False]
+
+
+def test_argument_checks():
+    with pytest.raises(ValueError, match="needs `by`"):
+        gp.adf("y", every="1d")
+    with pytest.raises(ValueError, match="needs `every`"):
+        gp.auto_arima_forecast("y", by="t", steps=3)

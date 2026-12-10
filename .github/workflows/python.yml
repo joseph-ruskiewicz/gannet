@@ -1,0 +1,140 @@
+# Builds the gannet-ts Python wheels from gannet-py/.
+#
+# - Pull requests that touch gannet-py/ build and test on Linux.
+# - A tag like `py-v0.1.0` builds every wheel and publishes to PyPI.
+# - A manual run builds every wheel without publishing.
+#
+# Publishing uses PyPI trusted publishing: add this repository and
+# workflow as a trusted publisher on the gannet-ts PyPI project first.
+# Adapted from `maturin generate-ci github`.
+name: Python wheels
+
+on:
+  push:
+    tags:
+      - "py-v*"
+  pull_request:
+    paths:
+      - "gannet-py/**"
+      - "src/**"
+      - "Cargo.toml"
+      - ".github/workflows/python.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build and install
+        run: pip install "./gannet-py[polars]" pytest
+      - name: Test
+        working-directory: gannet-py
+        run: pytest -q tests
+
+  linux:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        target: [x86_64, aarch64]
+        manylinux: [auto, musllinux_1_2]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+      - name: Build wheels
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: gannet-py
+          target: ${{ matrix.target }}
+          args: --release --out dist
+          manylinux: ${{ matrix.manylinux }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: wheels-linux-${{ matrix.target }}-${{ matrix.manylinux }}
+          path: gannet-py/dist
+
+  windows:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          architecture: x64
+      - name: Build wheels
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: gannet-py
+          target: x64
+          args: --release --out dist
+      - uses: actions/upload-artifact@v6
+        with:
+          name: wheels-windows-x64
+          path: gannet-py/dist
+
+  macos:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      matrix:
+        platform:
+          - runner: macos-15-intel
+            target: x86_64
+          - runner: macos-latest
+            target: aarch64
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+      - name: Build wheels
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: gannet-py
+          target: ${{ matrix.platform.target }}
+          args: --release --out dist
+      - uses: actions/upload-artifact@v6
+        with:
+          name: wheels-macos-${{ matrix.platform.target }}
+          path: gannet-py/dist
+
+  sdist:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build sdist
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: gannet-py
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v6
+        with:
+          name: wheels-sdist
+          path: gannet-py/dist
+
+  publish:
+    name: Publish to PyPI
+    if: ${{ startsWith(github.ref, 'refs/tags/py-v') }}
+    needs: [test, linux, windows, macos, sdist]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      # Trusted publishing: PyPI checks this workflow's identity token.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Publish
+        run: uv publish --trusted-publishing always 'wheels-*/*'
