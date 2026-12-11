@@ -2,6 +2,7 @@
 statsmodels, SciPy, arch and pycatch22."""
 
 import dataclasses
+from importlib import metadata
 
 import numpy as np
 import pytest
@@ -213,7 +214,7 @@ def test_seasonality_checks_agree_with_each_other(monthly, noise):
 
 def test_granger_matches_statsmodels(ar1, driven):
     got = gt.granger_causality(driven, ar1, 2)
-    want = smt.grangercausalitytests(np.column_stack([driven, ar1]), [2], verbose=False)[2][0]
+    want = smt.grangercausalitytests(np.column_stack([driven, ar1]), [2])[2][0]
     assert got.f_statistic == pytest.approx(want["ssr_ftest"][0], rel=1e-8)
     assert got.f_p_value == pytest.approx(want["ssr_ftest"][1], rel=1e-6)
     assert (got.df_num, got.df_denom) == (want["ssr_ftest"][3], want["ssr_ftest"][2])
@@ -250,6 +251,11 @@ def test_engle_granger_matches_statsmodels(walk):
 
 def test_catch24_matches_pycatch22(monthly, noise):
     pycatch22 = pytest.importorskip("pycatch22")
+    # gannet implements catch22 as pycatch22 0.4 defines it. From 0.6 on
+    # pycatch22 redefines features to follow hctsa, so its values differ.
+    version = tuple(int(part) for part in metadata.version("pycatch22").split(".")[:2])
+    if version >= (0, 6):
+        pytest.skip("gannet's catch22 matches pycatch22 < 0.6")
     for series in (monthly, noise):
         want = pycatch22.catch22_all(list(series), catch24=True, short_names=True)
         got = gt.catch24(series)

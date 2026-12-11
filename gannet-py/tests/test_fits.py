@@ -154,7 +154,8 @@ def skewed() -> dict[str, np.ndarray]:
 def test_kolmogorov_smirnov_matches_scipy(skewed):
     stats = pytest.importorskip("scipy.stats")
     got = gt.kolmogorov_smirnov(skewed["e"], mean=0.1, std=1.3)
-    ref = stats.kstest(skewed["e"], "norm", args=(0.1, 1.3))
+    # A frozen distribution: scipy 1.18 no longer takes `args` with a named one.
+    ref = stats.kstest(skewed["e"], stats.norm(0.1, 1.3).cdf)
     assert got.statistic == pytest.approx(ref.statistic, abs=1e-12)
     assert got.p_value == pytest.approx(ref.pvalue, abs=1e-8)
     with pytest.raises(ValueError, match="positive std"):
