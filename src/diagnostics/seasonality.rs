@@ -29,7 +29,7 @@
 
 use super::dist::chi2_sf;
 use super::stationarity::LagSelection;
-use crate::linalg::{invert_spd, PIVOT_TOL};
+use crate::linalg::{invert_spd, least_squares, PIVOT_TOL};
 use crate::transforms::decomposition;
 use crate::validation::has_non_finite;
 
@@ -439,26 +439,10 @@ fn ocsb_fit(x: &[f64], m: usize, lag: usize, max_lag: usize) -> Option<OcsbFit> 
     let lambda = if lag == 0 {
         Vec::new()
     } else {
-        let mut xtx = vec![0.0; lag * lag];
-        let mut xty = vec![0.0; lag];
-        for t in start..n {
-            for i in 0..lag {
-                let wi = w(t - 1 - i);
-                xty[i] += wi * w(t);
-                for j in 0..=i {
-                    xtx[i * lag + j] += wi * w(t - 1 - j);
-                }
-            }
-        }
-        for i in 0..lag {
-            for j in 0..i {
-                xtx[j * lag + i] = xtx[i * lag + j];
-            }
-        }
-        let inv = invert_spd(&xtx, lag, PIVOT_TOL)?;
-        (0..lag)
-            .map(|i| (0..lag).map(|j| inv[i * lag + j] * xty[j]).sum())
-            .collect::<Vec<f64>>()
+        let lags: Vec<Vec<f64>> = (0..lag)
+            .map(|i| (start..n).map(|t| w(t - 1 - i)).collect())
+            .collect();
+        least_squares(lags, (start..n).map(w).collect())?.beta
     };
 
     // Design: the lags, then the two filtered terms.
@@ -479,26 +463,11 @@ fn ocsb_fit(x: &[f64], m: usize, lag: usize, max_lag: usize) -> Option<OcsbFit> 
         row[lag] = z4;
         row[lag + 1] = z5;
     }
-    let mut xtx = vec![0.0; p * p];
-    let mut xty = vec![0.0; p];
-    for r in 0..rows {
-        let row = &design[r * p..(r + 1) * p];
-        for i in 0..p {
-            xty[i] += row[i] * target[r];
-            for j in 0..=i {
-                xtx[i * p + j] += row[i] * row[j];
-            }
-        }
-    }
-    for i in 0..p {
-        for j in 0..i {
-            xtx[j * p + i] = xtx[i * p + j];
-        }
-    }
-    let inv = invert_spd(&xtx, p, PIVOT_TOL)?;
-    let beta: Vec<f64> = (0..p)
-        .map(|i| (0..p).map(|j| inv[i * p + j] * xty[j]).sum())
+    let columns = (0..p)
+        .map(|c| (0..rows).map(|r| design[r * p + c]).collect())
         .collect();
+    let fit = least_squares(columns, target.clone())?;
+    let beta = &fit.beta;
     let ssr: f64 = (0..rows)
         .map(|r| {
             let fitted: f64 = (0..p).map(|i| design[r * p + i] * beta[i]).sum();
@@ -506,7 +475,7 @@ fn ocsb_fit(x: &[f64], m: usize, lag: usize, max_lag: usize) -> Option<OcsbFit> 
         })
         .sum();
     let s2 = ssr / (rows - p) as f64;
-    let se = (s2 * inv[(p - 1) * p + (p - 1)]).sqrt();
+    let se = (s2 * fit.inv_diag[p - 1]).sqrt();
     Some(OcsbFit {
         t_seasonal: beta[p - 1] / se,
         ssr,
@@ -682,29 +651,15 @@ fn ch_statistic(y: &[f64], m: usize) -> f64 {
 /// regressors are collinear.
 fn residuals_with_const(cols: &[Vec<f64>], y: &[f64]) -> Option<Vec<f64>> {
     let n = y.len() as f64;
-    let p = cols.len();
     let centre = |v: &[f64]| -> Vec<f64> {
         let m = v.iter().sum::<f64>() / n;
         v.iter().map(|x| x - m).collect()
     };
     let mut resid = centre(y);
     let x: Vec<Vec<f64>> = cols.iter().map(|c| centre(c)).collect();
-    let mut gram = vec![0.0; p * p];
-    for i in 0..p {
-        for j in 0..=i {
-            let dot: f64 = x[i].iter().zip(&x[j]).map(|(a, b)| a * b).sum();
-            gram[i * p + j] = dot;
-            gram[j * p + i] = dot;
-        }
-    }
-    let inv = invert_spd(&gram, p, PIVOT_TOL)?;
-    let xty: Vec<f64> = x
-        .iter()
-        .map(|c| c.iter().zip(&resid).map(|(a, b)| a * b).sum())
-        .collect();
-    for i in 0..p {
-        let beta: f64 = (0..p).map(|j| inv[i * p + j] * xty[j]).sum();
-        for (r, v) in resid.iter_mut().zip(&x[i]) {
+    let fit = least_squares(x.clone(), resid.clone())?;
+    for (beta, column) in fit.beta.iter().zip(&x) {
+        for (r, v) in resid.iter_mut().zip(column) {
             *r -= beta * v;
         }
     }

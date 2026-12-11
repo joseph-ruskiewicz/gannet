@@ -32,7 +32,6 @@ mod auto;
 mod kalman;
 mod lbfgs;
 pub(crate) mod nelder_mead;
-mod ols;
 mod transform;
 
 pub use auto::{auto_arima, AutoArimaOpts};
@@ -390,7 +389,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
             design[i * cols + 1 + j] = exog[j][i];
         }
     }
-    let coefs = ols::solve(&design, y, n, cols).ok_or(ArimaError::Singular)?;
+    let coefs = solve_rows(&design, y, n, cols).ok_or(ArimaError::Singular)?;
     let beta0_seed = coefs[0];
     let beta_seed: Vec<f64> = coefs[1..].to_vec();
 
@@ -1718,7 +1717,7 @@ fn hannan_rissanen_seed(w: &[f64], p: usize, q: usize) -> Result<(Vec<f64>, Vec<
             x[r * cols + p + i] = eps_hat[t - 1 - i];
         }
     }
-    let beta = ols::solve(&x, &y, rows, cols).unwrap_or_else(|| vec![0.0; cols]);
+    let beta = solve_rows(&x, &y, rows, cols).unwrap_or_else(|| vec![0.0; cols]);
     let mut phi = beta[..p].to_vec();
     let mut theta = beta[p..p + q].to_vec();
 
@@ -1727,6 +1726,16 @@ fn hannan_rissanen_seed(w: &[f64], p: usize, q: usize) -> Result<(Vec<f64>, Vec<
     shrink_to_stationary(&mut phi);
     shrink_to_stationary(&mut theta);
     Ok((phi, theta))
+}
+
+/// Least-squares coefficients for a row-major `rows × cols` design.
+/// `None` if its columns are linearly dependent.
+fn solve_rows(x: &[f64], y: &[f64], rows: usize, cols: usize) -> Option<Vec<f64>> {
+    debug_assert_eq!(x.len(), rows * cols);
+    let columns = (0..cols)
+        .map(|c| (0..rows).map(|r| x[r * cols + c]).collect())
+        .collect();
+    crate::linalg::least_squares(columns, y.to_vec()).map(|fit| fit.beta)
 }
 
 fn ols_ar(w: &[f64], p: usize) -> Result<Vec<f64>, ArimaError> {
@@ -1746,7 +1755,7 @@ fn ols_ar(w: &[f64], p: usize) -> Result<Vec<f64>, ArimaError> {
             x[r * p + i] = w[t - 1 - i];
         }
     }
-    Ok(ols::solve(&x, &y, rows, p).unwrap_or_else(|| vec![0.0; p]))
+    Ok(solve_rows(&x, &y, rows, p).unwrap_or_else(|| vec![0.0; p]))
 }
 
 /// If the PACF representation has any |pacf| ≥ 1, shrink the polynomial

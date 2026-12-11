@@ -17,6 +17,7 @@
 
 use crate::diagnostics::dist::f_sf;
 use crate::error::RegressionError;
+use crate::linalg::least_squares;
 use crate::validation::has_non_finite;
 
 /// Options for [`linear_regression`] and [`ridge`].
@@ -218,7 +219,7 @@ pub fn linear_regression(
         design.push(vec![1.0; n]);
     }
     design.extend(x.iter().map(|c| c.to_vec()));
-    let solution = solve_qr(design, y.to_vec(), terms).ok_or(RegressionError::Singular)?;
+    let solution = least_squares(design, y.to_vec()).ok_or(RegressionError::Singular)?;
 
     let offset = opts.fit_intercept as usize;
     let intercept = if opts.fit_intercept {
@@ -319,7 +320,7 @@ pub fn ridge(
         .collect();
     let mut target: Vec<f64> = y.iter().map(|v| v - y_mean).collect();
     target.extend(std::iter::repeat(0.0).take(k));
-    let solution = solve_qr(design, target, k).ok_or(RegressionError::Singular)?;
+    let solution = least_squares(design, target).ok_or(RegressionError::Singular)?;
 
     let coefficients = solution.beta;
     let intercept = if opts.fit_intercept {
@@ -540,88 +541,6 @@ fn summarise(
         lambda,
         fit_intercept: opts.fit_intercept,
     }
-}
-
-struct QrSolution {
-    beta: Vec<f64>,
-    /// Diagonal of `(AᵀA)⁻¹`.
-    inv_diag: Vec<f64>,
-}
-
-/// Least squares by Householder QR. `columns` is the design matrix, one
-/// vector per column, each as long as `target`. Returns `None` when the
-/// columns are linearly dependent.
-fn solve_qr(mut columns: Vec<Vec<f64>>, mut target: Vec<f64>, k: usize) -> Option<QrSolution> {
-    let rows = target.len();
-    if k == 0 {
-        return Some(QrSolution {
-            beta: Vec::new(),
-            inv_diag: Vec::new(),
-        });
-    }
-    if rows < k {
-        return None;
-    }
-    // Upper-triangular R, row-major k × k.
-    let mut r = vec![0.0; k * k];
-    let norms: Vec<f64> = columns
-        .iter()
-        .map(|c| c.iter().map(|v| v * v).sum::<f64>().sqrt())
-        .collect();
-    for j in 0..k {
-        // Reflect column j so that everything below row j becomes zero.
-        let tail: f64 = columns[j][j..].iter().map(|v| v * v).sum::<f64>().sqrt();
-        // What is left of the column after removing the earlier ones is
-        // noise relative to its original size: the column is dependent.
-        if !(tail > norms[j] * 1e-11) || norms[j] == 0.0 {
-            return None;
-        }
-        let alpha = if columns[j][j] > 0.0 { -tail } else { tail };
-        let mut v: Vec<f64> = columns[j][j..].to_vec();
-        v[0] -= alpha;
-        let vtv: f64 = v.iter().map(|x| x * x).sum();
-        r[j * k + j] = alpha;
-        if vtv > 0.0 {
-            let reflect = |col: &mut [f64]| {
-                let dot: f64 = v.iter().zip(col.iter()).map(|(a, b)| a * b).sum();
-                let scale = 2.0 * dot / vtv;
-                for (c, a) in col.iter_mut().zip(&v) {
-                    *c -= scale * a;
-                }
-            };
-            for later in columns.iter_mut().skip(j + 1) {
-                reflect(&mut later[j..]);
-            }
-            reflect(&mut target[j..]);
-        }
-        for (c, column) in columns.iter().enumerate().skip(j + 1) {
-            r[j * k + c] = column[j];
-        }
-    }
-    // Back-substitute R·beta = Qᵀy.
-    let mut beta = vec![0.0; k];
-    for i in (0..k).rev() {
-        let mut s = target[i];
-        for c in i + 1..k {
-            s -= r[i * k + c] * beta[c];
-        }
-        beta[i] = s / r[i * k + i];
-    }
-    // (AᵀA)⁻¹ = R⁻¹·R⁻ᵀ, so its diagonal is the squared row norms of R⁻¹.
-    let mut inv = vec![0.0; k * k];
-    for c in 0..k {
-        for i in (0..=c).rev() {
-            let mut s = if i == c { 1.0 } else { 0.0 };
-            for m in i + 1..=c {
-                s -= r[i * k + m] * inv[m * k + c];
-            }
-            inv[i * k + c] = s / r[i * k + i];
-        }
-    }
-    let inv_diag = (0..k)
-        .map(|i| (i..k).map(|c| inv[i * k + c].powi(2)).sum())
-        .collect();
-    Some(QrSolution { beta, inv_diag })
 }
 
 #[cfg(test)]

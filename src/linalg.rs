@@ -141,6 +141,101 @@ pub(crate) fn gauss_solve_n(n: usize, mut mat: Vec<f64>, mut rhs: Vec<f64>) -> O
     Some(x)
 }
 
+/// A least-squares solution, from [`least_squares`].
+pub(crate) struct LeastSquares {
+    /// Coefficients, one per column.
+    pub(crate) beta: Vec<f64>,
+    /// Diagonal of `(AᵀA)⁻¹`.
+    pub(crate) inv_diag: Vec<f64>,
+}
+
+/// Least squares by Householder QR: the `beta` that minimises
+/// `‖target − columns·beta‖`.
+///
+/// `columns` is the design matrix, one vector per column, each as long
+/// as `target`. Returns `None` when the columns are linearly dependent
+/// to working precision, or there are fewer rows than columns. This is
+/// the one least-squares solver in the crate: the regressors, the
+/// ARIMA starting values, and the unit-root regressions all use it.
+/// QR works on the design matrix itself, so it keeps about twice the
+/// digits that forming the normal equations would.
+pub(crate) fn least_squares(
+    mut columns: Vec<Vec<f64>>,
+    mut target: Vec<f64>,
+) -> Option<LeastSquares> {
+    let k = columns.len();
+    let rows = target.len();
+    if k == 0 {
+        return Some(LeastSquares {
+            beta: Vec::new(),
+            inv_diag: Vec::new(),
+        });
+    }
+    if rows < k {
+        return None;
+    }
+    // Upper-triangular R, row-major k × k.
+    let mut r = vec![0.0; k * k];
+    let norms: Vec<f64> = columns
+        .iter()
+        .map(|c| c.iter().map(|v| v * v).sum::<f64>().sqrt())
+        .collect();
+    for j in 0..k {
+        // Reflect column j so that everything below row j becomes zero.
+        let tail: f64 = columns[j][j..].iter().map(|v| v * v).sum::<f64>().sqrt();
+        // What is left of the column after removing the earlier ones is
+        // noise relative to its original size: the column is dependent.
+        if !(tail > norms[j] * 1e-11) || norms[j] == 0.0 {
+            return None;
+        }
+        let alpha = if columns[j][j] > 0.0 { -tail } else { tail };
+        let mut v: Vec<f64> = columns[j][j..].to_vec();
+        v[0] -= alpha;
+        let vtv: f64 = v.iter().map(|x| x * x).sum();
+        r[j * k + j] = alpha;
+        if vtv > 0.0 {
+            let reflect = |col: &mut [f64]| {
+                let dot: f64 = v.iter().zip(col.iter()).map(|(a, b)| a * b).sum();
+                let scale = 2.0 * dot / vtv;
+                for (c, a) in col.iter_mut().zip(&v) {
+                    *c -= scale * a;
+                }
+            };
+            for later in columns.iter_mut().skip(j + 1) {
+                reflect(&mut later[j..]);
+            }
+            reflect(&mut target[j..]);
+        }
+        for (c, column) in columns.iter().enumerate().skip(j + 1) {
+            r[j * k + c] = column[j];
+        }
+    }
+    // Back-substitute R·beta = Qᵀy.
+    let mut beta = vec![0.0; k];
+    for i in (0..k).rev() {
+        let mut s = target[i];
+        for c in i + 1..k {
+            s -= r[i * k + c] * beta[c];
+        }
+        beta[i] = s / r[i * k + i];
+    }
+    // (AᵀA)⁻¹ = R⁻¹·R⁻ᵀ, so its diagonal is the squared row norms of R⁻¹.
+    let mut inv = vec![0.0; k * k];
+    for c in 0..k {
+        for i in (0..=c).rev() {
+            let mut s = if i == c { 1.0 } else { 0.0 };
+            for m in i + 1..=c {
+                s -= r[i * k + m] * inv[m * k + c];
+            }
+            inv[i * k + c] = s / r[i * k + i];
+        }
+    }
+    let inv_diag = (0..k)
+        .map(|i| (i..k).map(|c| inv[i * k + c].powi(2)).sum())
+        .collect();
+    Some(LeastSquares { beta, inv_diag })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +356,52 @@ mod tests {
         }
         // Singular: two equal rows.
         assert!(gauss_solve_n(2, vec![1.0, 2.0, 1.0, 2.0], vec![1.0, 1.0]).is_none());
+    }
+
+    #[test]
+    fn least_squares_recovers_an_exact_fit() {
+        let x1: Vec<f64> = (0..12).map(|i| (i as f64 * 0.7).sin()).collect();
+        let x2: Vec<f64> = (0..12).map(|i| (i * i % 7) as f64).collect();
+        let ones = vec![1.0; 12];
+        let y: Vec<f64> = (0..12).map(|i| 3.0 - 2.0 * x1[i] + 0.5 * x2[i]).collect();
+        let fit = least_squares(vec![ones.clone(), x1.clone(), x2.clone()], y).unwrap();
+        for (got, want) in fit.beta.iter().zip([3.0, -2.0, 0.5]) {
+            assert!((got - want).abs() < 1e-12);
+        }
+        // inv_diag is the diagonal of (X'X)⁻¹.
+        let cols = [ones, x1, x2];
+        let mut xtx = vec![0.0; 9];
+        for i in 0..3 {
+            for j in 0..3 {
+                xtx[i * 3 + j] = cols[i].iter().zip(&cols[j]).map(|(a, b)| a * b).sum();
+            }
+        }
+        let inv = invert_spd(&xtx, 3, PIVOT_TOL).unwrap();
+        for i in 0..3 {
+            assert!((fit.inv_diag[i] - inv[i * 3 + i]).abs() < 1e-12 * inv[i * 3 + i].abs());
+        }
+    }
+
+    #[test]
+    fn least_squares_rejects_dependent_columns_and_short_systems() {
+        let a = vec![1.0, 2.0, 3.0, 4.0];
+        let twice: Vec<f64> = a.iter().map(|v| 2.0 * v).collect();
+        assert!(least_squares(vec![a.clone(), twice], vec![1.0; 4]).is_none());
+        assert!(least_squares(vec![a.clone(), vec![0.0; 4]], vec![1.0; 4]).is_none());
+        assert!(least_squares(vec![vec![1.0], vec![2.0]], vec![1.0]).is_none());
+        assert!(least_squares(Vec::new(), vec![1.0; 3])
+            .unwrap()
+            .beta
+            .is_empty());
+    }
+
+    #[test]
+    fn least_squares_survives_a_badly_scaled_design() {
+        // A constant next to a column near 1e8: the normal equations
+        // lose most of their digits here.
+        let x: Vec<f64> = (0..20).map(|i| 1e8 + i as f64).collect();
+        let y: Vec<f64> = x.iter().map(|v| 5.0 + 0.25 * (v - 1e8)).collect();
+        let fit = least_squares(vec![vec![1.0; 20], x], y).unwrap();
+        assert!((fit.beta[1] - 0.25).abs() < 1e-7);
     }
 }
