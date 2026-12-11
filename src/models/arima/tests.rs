@@ -1003,3 +1003,76 @@ fn standard_errors_match_statsmodels_on_a_differenced_model() {
     assert!(fixed.intercept_se.is_nan());
     assert!(fixed.phi_se.iter().all(|v| v.is_finite() && *v > 0.0));
 }
+
+/// A near-normal draw from a fixed stream: twelve uniforms, centred.
+fn css_test_noise(state: &mut u64) -> f64 {
+    let mut total = -6.0;
+    for _ in 0..12 {
+        *state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        total += (*state >> 11) as f64 / (1u64 << 53) as f64;
+    }
+    total
+}
+
+#[test]
+fn css_standard_errors_are_finite_on_a_heavily_seasonal_fit() {
+    // A trend, a yearly cycle, and noise. The seasonal AR and MA terms
+    // nearly cancel, so the Kalman likelihood's Hessian at the CSS
+    // optimum isn't positive definite. The CSS Hessian is.
+    let mut state = 42u64;
+    let y: Vec<f64> = (0..240)
+        .map(|t| {
+            let t = t as f64;
+            50.0 + 0.3 * t
+                + 6.0 * (2.0 * std::f64::consts::PI * t / 12.0).sin()
+                + css_test_noise(&mut state)
+        })
+        .collect();
+    let opts = ArimaOpts::new(0, 0, 3)
+        .with_seasonal_p(2)
+        .with_seasonal_d(1)
+        .with_seasonal_q(2)
+        .with_seasonal_period(12)
+        .with_method(ArimaMethod::Css);
+    let fit = arima(&y, opts).unwrap();
+    let all = fit
+        .theta_se
+        .iter()
+        .chain(&fit.seasonal_phi_se)
+        .chain(&fit.seasonal_theta_se)
+        .chain(std::iter::once(&fit.intercept_se));
+    for se in all {
+        assert!(se.is_finite() && *se > 0.0, "standard error {se}");
+    }
+}
+
+#[test]
+fn css_standard_errors_match_r() {
+    let mut state = 7u64;
+    let n = 600;
+    let e: Vec<f64> = (0..n).map(|_| css_test_noise(&mut state)).collect();
+    let mut y = vec![0.0f64; n];
+    for t in 2..n {
+        y[t] = 0.6 * y[t - 1] - 0.2 * y[t - 2] + e[t] + 0.4 * e[t - 1];
+    }
+    for v in &mut y {
+        *v += 10.0;
+    }
+    let fit = arima(&y, ArimaOpts::new(2, 0, 1).with_method(ArimaMethod::Css)).unwrap();
+    // R: arima(y, order = c(2, 0, 1), method = "CSS"), coefficients and
+    // sqrt(diag(var.coef)). R estimates the mean jointly and gannet
+    // uses the sample mean, which moves the last digits.
+    for (name, got, want, tol) in [
+        ("phi 1", fit.phi[0], 0.582930197, 1e-3),
+        ("phi 2", fit.phi[1], -0.189543326, 1e-3),
+        ("theta 1", fit.theta[0], 0.404393743, 1e-3),
+        ("phi 1 se", fit.phi_se[0], 0.092586139, 5e-4),
+        ("phi 2 se", fit.phi_se[1], 0.074090887, 5e-4),
+        ("theta 1 se", fit.theta_se[0], 0.091516604, 5e-4),
+        ("intercept se", fit.intercept_se, 0.095747276, 5e-4),
+    ] {
+        assert!((got - want).abs() < tol, "{name}: {got}, R gives {want}");
+    }
+}

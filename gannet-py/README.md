@@ -530,12 +530,61 @@ exceptions are `gp.forward_fill`, `gp.backward_fill`, and
 `gp.linear_interpolate`, which treat nulls and NaN alike as gaps. A row
 a fill can't reach stays as it was.
 
+### Fitting on the training rows
+
+The scalers and power transforms take `train`, a boolean column. They
+learn from the rows where it's true and transform every row, so the
+test rows don't leak into the scaling. `gp.detrend` and
+`gp.deseasonalize` take it too, and there it has to pick the earliest
+rows.
+
+```python
+is_train = pl.col("month") < date(2024, 1, 1)
+df.with_columns(
+    z=gp.standardize("sales", train=is_train).over("store"),
+    flat=gp.detrend("sales", train=is_train, by="month").over("store"),
+)
+```
+
+`gp.inverse_transform` goes back. It learns the parameters from the
+`reference` column again and inverts them, and the values it maps
+don't have to line up with that column. That brings a forecast made on
+a scaled series back to the original units:
+
+```python
+scaled = gp.forecast(gp.standardize("sales"), "theta", steps=12, period=12)
+df.group_by("store").agg(
+    mean=gp.inverse_transform(scaled.struct.field("mean"), "standardize", reference="sales")
+)
+```
+
+It covers `standardize`, `min_max_scale`, `robust_scale`,
+`quantile_transform`, `box_cox`, and `yeo_johnson`.
+
+### Backtesting
+
+`gp.backtest` takes the settings of `gt.backtest` and returns one row
+per fold and step ahead: `fold`, `step`, `actual`, `forecast`, the
+timestamp with `by`, and `lower` and `upper` with `level`. Score it
+with the metric expressions.
+
+```python
+bt = (
+    df.group_by("store")
+    .agg(bt=gp.backtest("sales", "theta", horizon=12, initial_train=60, period=12))
+    .explode("bt")
+    .unnest("bt")
+)
+bt.group_by("store").agg(smape=gp.smape("actual", "forecast"))   # one score per store
+bt.group_by("step").agg(mae=gp.mae("actual", "forecast"))        # accuracy by horizon
+```
+
 ### Only on arrays
 
-The fitted transform classes, `backtest`, the split functions,
-`lag_matrix`, and `catch22_batch` have no expression. To backtest per group, call
-`gt.backtest` on each group's array, for example from
-`DataFrame.partition_by`.
+The fitted transform classes, the split functions, `lag_matrix`, and
+`catch22_batch` have no expression. `train=` and `gp.inverse_transform`
+stand in for the classes. `mase` and `rmsse` need each fold's training
+data, so for those use `gt.backtest(...).scores("mase")`.
 
 ## Building from source
 
