@@ -2,7 +2,6 @@
 name = "gannet"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/joseph-ruskiewicz/gannet"
 readme = "README.md"
@@ -30,8 +29,6 @@ catch22 = ["dep:realfft"]
 spectral = ["dep:realfft"]
 # Apache Arrow and Polars adapters. Both wrap `models` routines.
 arrow   = ["models", "dep:arrow"]
-# `polars` pulls in dependencies that need Rust 1.89. The rest of the
-# crate builds on the `rust-version` above.
 polars  = ["models", "dep:polars"]
 
 [dev-dependencies]

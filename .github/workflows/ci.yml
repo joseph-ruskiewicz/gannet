@@ -1,8 +1,8 @@
-# Tests the Rust crate on every platform it claims to support.
+# Tests the Rust crate on current stable Rust, on every platform it
+# claims to support.
 #
 # - `test` runs the suite on Linux and Windows (x86-64, the AVX2
 #   kernels) and macOS (aarch64, the NEON kernels).
-# - `msrv` builds on the Rust version `Cargo.toml` declares.
 # - `fingerprint` prints catch22 features as raw bits on each platform
 #   and `compare` reports where they differ. A difference is a warning,
 #   not a failure: see "Ties on regular series" in
@@ -63,37 +63,6 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps --all-features
-
-  msrv:
-    # The `polars` feature and the bindings pull in dependencies that
-    # need a newer Rust than the crate itself, so the crate is checked
-    # without that feature and the bindings declare their own version.
-    name: msrv (${{ matrix.crate }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - crate: "."
-            flags: --features arrow
-          - crate: gannet-py
-            flags: --all-features
-    steps:
-      - uses: actions/checkout@v6
-      - name: Read the declared version
-        id: msrv
-        shell: bash
-        working-directory: ${{ matrix.crate }}
-        run: echo "version=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
-      - name: Toolchain
-        run: rustup toolchain install ${{ steps.msrv.outputs.version }} --profile minimal && rustup default ${{ steps.msrv.outputs.version }}
-      - uses: actions/setup-python@v6
-        if: matrix.crate == 'gannet-py'
-        with:
-          python-version: "3.12"
-      - name: Check
-        working-directory: ${{ matrix.crate }}
-        run: cargo check ${{ matrix.flags }}
 
   fingerprint:
     name: fingerprint (${{ matrix.os }})
