@@ -1,0 +1,128 @@
+# Tests the Rust crate on every platform it claims to support.
+#
+# - `test` runs the suite on Linux and Windows (x86-64, the AVX2
+#   kernels) and macOS (aarch64, the NEON kernels).
+# - `msrv` builds on the Rust version `Cargo.toml` declares.
+# - `fingerprint` prints catch22 features as raw bits on each platform
+#   and `compare` reports where they differ. A difference is a warning,
+#   not a failure: see "Ties on regular series" in
+#   src/transforms/features/catch22/fluctuation.rs.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    paths-ignore:
+      - "book/**"
+      - "**.md"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: CPU features
+        if: runner.os == 'Linux'
+        run: grep -m1 -o -w -E "avx2|fma|avx512f" /proc/cpuinfo | sort -u | tr '\n' ' '
+      - name: Test, all features
+        run: cargo test --all-features
+      - name: Test, no default features
+        run: cargo test --no-default-features
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
+      - name: Format
+        run: cargo fmt --check
+      - name: Format, bindings
+        working-directory: gannet-py
+        run: cargo fmt --check
+      - name: Docs
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --all-features
+
+  msrv:
+    name: msrv (${{ matrix.crate }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [".", "gannet-py"]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Read the declared version
+        id: msrv
+        shell: bash
+        run: echo "version=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Toolchain
+        run: rustup toolchain install ${{ steps.msrv.outputs.version }} --profile minimal && rustup default ${{ steps.msrv.outputs.version }}
+      - uses: actions/setup-python@v6
+        if: matrix.crate == 'gannet-py'
+        with:
+          python-version: "3.12"
+      - name: Check
+        working-directory: ${{ matrix.crate }}
+        run: cargo check --all-features
+
+  fingerprint:
+    name: fingerprint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Print catch22 bits
+        shell: bash
+        run: cargo run --release --example catch22_fingerprint > fingerprint-${{ matrix.os }}.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: fingerprint-${{ matrix.os }}
+          path: fingerprint-${{ matrix.os }}.txt
+
+  compare:
+    needs: fingerprint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: fingerprint-*
+          merge-multiple: true
+      - name: Compare platforms
+        run: |
+          base=fingerprint-macos-latest.txt
+          for other in fingerprint-ubuntu-latest.txt fingerprint-windows-latest.txt; do
+            if diff "$base" "$other" > diff.txt; then
+              echo "$other matches $base bit for bit"
+            else
+              count=$(grep -c '^>' diff.txt)
+              echo "::warning::$other differs from $base on $count of $(wc -l < "$base") features"
+              cat diff.txt
+            fi
+          done
