@@ -29,7 +29,7 @@
 
 use super::dist::chi2_sf;
 use super::stationarity::LagSelection;
-use crate::linalg::{invert_spd, least_squares, PIVOT_TOL};
+use crate::linalg::{dot, invert_spd, least_squares, PIVOT_TOL};
 use crate::transforms::decomposition;
 use crate::validation::has_non_finite;
 
@@ -610,30 +610,33 @@ fn ch_statistic(y: &[f64], m: usize) -> f64 {
     let ltrunc = (m as f64 * (nf / 100.0).powf(0.25)).round_ties_even() as usize;
     let ltrunc = ltrunc.min(n - 1);
 
+    // Both matrices are symmetric, so fill the upper half and mirror.
+    let running: Vec<Vec<f64>> = scores
+        .iter()
+        .map(|f| {
+            f.iter()
+                .scan(0.0, |acc, v| {
+                    *acc += v;
+                    Some(*acc)
+                })
+                .collect()
+        })
+        .collect();
     let mut omega = vec![0.0; q * q];
     let mut cum = vec![0.0; q * q];
     for i in 0..q {
-        for j in 0..q {
+        for j in i..q {
             let (fi, fj) = (&scores[i], &scores[j]);
-            let mut o: f64 = fi.iter().zip(fj).map(|(a, b)| a * b).sum();
+            let mut o = dot(fi, fj);
             for k in 1..=ltrunc {
                 let w = 1.0 - k as f64 / (ltrunc + 1) as f64;
-                let a: f64 = fi[k..].iter().zip(fj).map(|(a, b)| a * b).sum();
-                let b: f64 = fj[k..].iter().zip(fi).map(|(a, b)| a * b).sum();
-                o += w * (a + b);
+                o += w * (dot(&fi[k..], fj) + dot(&fj[k..], fi));
             }
             omega[i * q + j] = o / nf;
-
-            if j >= i {
-                let (mut si, mut sj, mut acc) = (0.0, 0.0, 0.0);
-                for t in 0..n {
-                    si += fi[t];
-                    sj += fj[t];
-                    acc += si * sj;
-                }
-                cum[i * q + j] = acc;
-                cum[j * q + i] = acc;
-            }
+            omega[j * q + i] = o / nf;
+            let acc = dot(&running[i], &running[j]);
+            cum[i * q + j] = acc;
+            cum[j * q + i] = acc;
         }
     }
 

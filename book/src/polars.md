@@ -91,11 +91,54 @@ scalar rayon-over-columns fallback. On a 50-column DataFrame at
 gannet = { version = "0.1", features = ["polars", "arrow"] }
 ```
 
+## Transforms
+
+The same-length transforms take a `Series` and return one of the same
+length and name:
+
+| Kind | Functions |
+|------|-----------|
+| Scaling | `center`, `standardize`, `min_max_scale`, `robust_scale`, `quantile_transform` |
+| Power | `box_cox`, `inv_box_cox`, `yeo_johnson`, `inv_yeo_johnson` |
+| Smoothing | `sma`, `ewma` |
+| Trend and season | `detrend`, `deseasonalize` |
+| Gap filling | `forward_fill`, `backward_fill`, `linear_interpolate` |
+
+```rust,no_run
+# #[cfg(feature = "polars")]
+# {
+use gannet::polars_compat;
+use gannet::{DecomposeMode, Lambda};
+use polars::prelude::*;
+
+let y: Series = /* ... */;
+
+let z = polars_compat::standardize(&y)?;
+let smooth = polars_compat::ewma(&y, 0.3)?;
+let adjusted = polars_compat::deseasonalize(&y, 12, DecomposeMode::Additive)?;
+
+// Power transforms return the values and the lambda they used.
+let bc = polars_compat::box_cox(&y, Lambda::Mle)?;
+let back = polars_compat::inv_box_cox(&bc.transformed, bc.lambda)?;
+# }
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+A single-chunk `Series` with no nulls is read in place, and the output
+buffer goes to Polars without a copy.
+
+A null is an error here too, except in the three fills. They treat
+nulls and `NaN` alike as gaps. A row a fill can't reach keeps what it
+had, so a leading null stays null after `forward_fill`.
+
+`sma` marks the ends it can't average with `NaN`, as the core function
+does. Differencing isn't here because it returns a shorter series. Call
+`gannet::difference` on the values.
+
 ## What's not in the adapter
 
-ARIMA, Holt-Winters, catch22, and the transforms aren't exposed through
-the adapter. Pull a `Vec<f64>` out of your `Series` and call the core
-API directly:
+Models, tests, and catch22 aren't exposed through the adapter. Pull a
+`Vec<f64>` out of your `Series` and call the core API directly:
 
 ```rust,no_run
 # #[cfg(feature = "polars")]
@@ -110,8 +153,12 @@ let fit = arima(&v, ArimaOpts::new(1, 1, 1))?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+From Python, the `gannet-ts` package has all of them as Polars
+expressions that run inside `group_by` and `over`.
+
 ## Errors
 
 `PolarsCompatError` covers `NotFloat64(col)`, `HasNulls { col, nulls }`,
 and transparent forwards from the core errors (`LoessError`,
-`StlError`, `SeasonalDecomposeError`) and from `PolarsError`.
+`StlError`, `SeasonalDecomposeError`, `BoxCoxError`, `YeoJohnsonError`,
+`DetrendError`) and from `PolarsError`.

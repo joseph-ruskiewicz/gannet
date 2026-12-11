@@ -867,3 +867,36 @@ fn aic_bic_finite() {
     assert!(fit.bic.is_finite(), "bic={}", fit.bic);
     assert!(fit.bic >= fit.aic - 1e-9, "BIC penalises more than AIC");
 }
+
+/// A trend plus a yearly cycle, differenced once: the Hannan-Rissanen
+/// seed has AR and MA roots that nearly cancel, and exact likelihood
+/// started there used to slide to the MA unit root. statsmodels and R
+/// both find the interior optimum that CSS-ML reaches.
+#[test]
+fn exact_likelihood_does_not_stop_at_the_ma_unit_root() {
+    let mut state = 7u64;
+    let y: Vec<f64> = (0..144)
+        .map(|t| {
+            // Sum of four uniforms: roughly normal, unit variance.
+            let mut noise = 0.0;
+            for _ in 0..4 {
+                state = (state * 1103515245 + 12345) % 2147483648;
+                noise += state as f64 / 2147483648.0 - 0.5;
+            }
+            let t = t as f64;
+            50.0 + 0.3 * t + 6.0 * (std::f64::consts::TAU * t / 12.0).sin() + noise * 3f64.sqrt()
+        })
+        .collect();
+    let opts = ArimaOpts::new(1, 1, 1).with_include_constant(true);
+    let mle = arima(&y, opts.clone().with_method(ArimaMethod::Mle)).unwrap();
+    let css_mle = arima(&y, opts.with_method(ArimaMethod::CssMle)).unwrap();
+    assert!(mle.theta[0] > -0.9, "theta = {}", mle.theta[0]);
+    assert!(
+        mle.log_likelihood > css_mle.log_likelihood - 1e-4,
+        "{} vs {}",
+        mle.log_likelihood,
+        css_mle.log_likelihood
+    );
+    assert!((mle.phi[0] - css_mle.phi[0]).abs() < 1e-3);
+    assert!((mle.theta[0] - css_mle.theta[0]).abs() < 1e-3);
+}

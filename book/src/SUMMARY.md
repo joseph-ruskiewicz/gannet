@@ -57,3 +57,4 @@
 # Reference
 
 - [statsmodels parity](./parity.md)
+- [Benchmarks](./benchmarks.md)

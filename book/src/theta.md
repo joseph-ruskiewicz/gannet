@@ -77,5 +77,10 @@ significant figures. The estimated `α` itself differs: statsmodels fits
 it by maximum likelihood on an IMA(1, 1) model, and gannet by least
 squares on the model above.
 
-`dynamic_theta` follows the published DSTM equations. It has not been
-checked against another implementation.
+`dynamic_theta` follows the published DSTM equations. Past the end of
+the data it feeds each forecast back in as the next observation, so the
+trend line keeps updating over the horizon. With `α` fixed, its
+forecasts match R's `forecTheta::dstm` to ten significant figures, and
+`theta` matches `forecTheta::stm` the same way. With `α` estimated,
+non-seasonal forecasts match statsforecast's `DynamicTheta` to
+rounding, and seasonal ones to about 0.005 on a series near 100.

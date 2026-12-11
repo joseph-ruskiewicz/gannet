@@ -10,51 +10,235 @@ see :mod:`gannet_ts.polars`.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from gannet_ts import _internal
+from gannet_ts._common import Decomposition, Forecast, _flat, _matrix, _series
+from gannet_ts._metrics import (
+    coverage,
+    mae,
+    mape,
+    mase,
+    mse,
+    pinball_loss,
+    r2_score,
+    rmse,
+    rmsse,
+    smape,
+    winkler_score,
+)
+from gannet_ts._models import (
+    Backtest,
+    BacktestFold,
+    Model,
+    arima_forecast,
+    backtest,
+    croston_forecast,
+    drift_forecast,
+    expanding_window_split,
+    forecast,
+    historic_average_forecast,
+    holt_winters_forecast,
+    naive_forecast,
+    sliding_window_split,
+    stl_forecast,
+    theta_forecast,
+)
+from gannet_ts._spec import lag_terms as _lag_terms
+from gannet_ts._stats import (
+    CATCH22_NAMES,
+    CATCH24_NAMES,
+    ArchLmResult,
+    CanovaHansenResult,
+    CointegrationResult,
+    GrangerResult,
+    KpssResult,
+    LjungBoxResult,
+    MstlDecomposition,
+    NormalityResult,
+    PeriodCandidate,
+    PhillipsPerronResult,
+    SeasonalityResult,
+    ZivotAndrewsResult,
+    acf,
+    arch_lm,
+    canova_hansen,
+    catch22,
+    catch22_batch,
+    catch24,
+    ccf,
+    engle_granger,
+    find_periods,
+    friedman_test,
+    granger_causality,
+    jarque_bera,
+    kpss,
+    kruskal_wallis_test,
+    lilliefors,
+    ljung_box,
+    mstl,
+    ndiffs,
+    nsdiffs,
+    pacf,
+    phillips_perron,
+    qs_test,
+    seasonal_decompose,
+    seasonal_strength,
+    shapiro_wilk,
+    zivot_andrews,
+)
+from gannet_ts._transforms import (
+    BoxCox,
+    Deseasonalizer,
+    Detrender,
+    Differencer,
+    MinMaxScaler,
+    QuantileTransformer,
+    RobustScaler,
+    SeasonalDifferencer,
+    StandardScaler,
+    YeoJohnson,
+    backward_fill,
+    box_cox,
+    center,
+    deseasonalize,
+    detrend,
+    difference,
+    ewma,
+    forward_fill,
+    inv_box_cox,
+    inv_yeo_johnson,
+    linear_interpolate,
+    loess,
+    min_max_scale,
+    quantile_transform,
+    robust_scale,
+    seasonal_difference,
+    sma,
+    standardize,
+    yeo_johnson,
+)
 
-__version__ = _internal.__version__
+__version__: str = _internal.__version__
 
 __all__ = [
+    "CATCH22_NAMES",
+    "CATCH24_NAMES",
     "AdfResult",
+    "ArchLmResult",
+    "Backtest",
+    "BacktestFold",
+    "BoxCox",
+    "CanovaHansenResult",
+    "CointegrationResult",
     "Decomposition",
+    "Deseasonalizer",
+    "Detrender",
+    "Differencer",
     "Forecast",
+    "GrangerResult",
+    "KpssResult",
     "LagRegression",
+    "LjungBoxResult",
+    "MinMaxScaler",
+    "Model",
+    "MstlDecomposition",
+    "NormalityResult",
     "OcsbResult",
+    "PeriodCandidate",
+    "PhillipsPerronResult",
+    "QuantileTransformer",
     "Regression",
+    "RobustScaler",
+    "SeasonalDifferencer",
+    "SeasonalityResult",
+    "StandardScaler",
+    "YeoJohnson",
+    "ZivotAndrewsResult",
+    "acf",
     "adf",
+    "arch_lm",
+    "arima_forecast",
     "auto_arima_forecast",
+    "backtest",
+    "backward_fill",
+    "box_cox",
+    "canova_hansen",
+    "catch22",
+    "catch22_batch",
+    "catch24",
+    "ccf",
+    "center",
+    "coverage",
+    "croston_forecast",
+    "deseasonalize",
     "detect_period",
+    "detrend",
+    "difference",
+    "drift_forecast",
+    "engle_granger",
+    "ewma",
+    "expanding_window_split",
+    "find_periods",
+    "forecast",
+    "forward_fill",
+    "friedman_test",
+    "granger_causality",
+    "historic_average_forecast",
+    "holt_winters_forecast",
+    "inv_box_cox",
+    "inv_yeo_johnson",
+    "jarque_bera",
+    "kpss",
+    "kruskal_wallis_test",
     "lag_regression",
     "lag_regression_forecast",
     "lasso",
+    "lilliefors",
+    "linear_interpolate",
     "linear_regression",
+    "ljung_box",
+    "loess",
+    "mae",
+    "mape",
+    "mase",
+    "min_max_scale",
+    "mse",
+    "mstl",
+    "naive_forecast",
+    "ndiffs",
+    "nsdiffs",
     "ocsb",
+    "pacf",
+    "phillips_perron",
+    "pinball_loss",
+    "qs_test",
+    "quantile_transform",
+    "r2_score",
     "ridge",
+    "rmse",
+    "rmsse",
+    "robust_scale",
+    "seasonal_decompose",
+    "seasonal_difference",
     "seasonal_naive_forecast",
+    "seasonal_strength",
+    "shapiro_wilk",
+    "sliding_window_split",
+    "sma",
+    "smape",
+    "standardize",
     "stl",
+    "stl_forecast",
+    "theta_forecast",
+    "winkler_score",
+    "yeo_johnson",
+    "zivot_andrews",
 ]
-
-
-@dataclass(frozen=True)
-class Forecast:
-    """Point forecasts with a prediction interval, one entry per step."""
-
-    mean: np.ndarray
-    lower: np.ndarray
-    upper: np.ndarray
-
-
-@dataclass(frozen=True)
-class Decomposition:
-    """Trend, seasonal, and residual parts of a series."""
-
-    trend: np.ndarray
-    seasonal: np.ndarray
-    residual: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -105,42 +289,19 @@ class Regression:
     sigma2: float
     df_residual: int
 
-    def predict(self, x) -> np.ndarray:
+    def predict(self, x: ArrayLike) -> np.ndarray:
         """Predictions for new rows of the same columns."""
         return self.intercept + _matrix(x, len(self.coefficients)) @ self.coefficients
 
 
-def _series(y) -> np.ndarray:
-    values = np.ascontiguousarray(y, dtype=np.float64)
-    if values.ndim != 1:
-        raise ValueError(f"expected a one-dimensional series, got shape {values.shape}")
-    return values
-
-
-def _matrix(x, columns: int | None = None) -> np.ndarray:
-    """Rows are observations, columns are regressors. A one-dimensional
-    input is one regressor."""
-    values = np.asarray(x, dtype=np.float64)
-    if values.ndim == 1:
-        values = values.reshape(-1, 1)
-    if values.ndim != 2:
-        raise ValueError(f"expected a two-dimensional matrix, got shape {values.shape}")
-    if columns is not None and values.shape[1] != columns:
-        raise ValueError(f"expected {columns} columns, got {values.shape[1]}")
-    return values
-
-
-def _flat(x: np.ndarray) -> np.ndarray:
-    """Column after column, the layout the extension reads."""
-    return np.ascontiguousarray(x.ravel(order="F"))
-
-
-def _regression_result(output) -> Regression:
+def _regression_result(output: tuple) -> Regression:
     *parts, summary = output
     return Regression(*parts, *summary)
 
 
-def _regression(y, x, method: str, alpha: float, fit_intercept: bool) -> Regression:
+def _regression(
+    y: ArrayLike, x: ArrayLike, method: str, alpha: float, fit_intercept: bool
+) -> Regression:
     y, x = _series(y), _matrix(x)
     if x.shape[0] != len(y):
         raise ValueError(f"x has {x.shape[0]} rows but y has {len(y)} values")
@@ -149,7 +310,7 @@ def _regression(y, x, method: str, alpha: float, fit_intercept: bool) -> Regress
     )
 
 
-def linear_regression(y, x, *, fit_intercept: bool = True) -> Regression:
+def linear_regression(y: ArrayLike, x: ArrayLike, *, fit_intercept: bool = True) -> Regression:
     """Ordinary least squares of ``y`` on the columns of ``x``.
 
     ``x`` has one row per observation and one column per regressor. The
@@ -159,33 +320,18 @@ def linear_regression(y, x, *, fit_intercept: bool = True) -> Regression:
     return _regression(y, x, "ols", 0.0, fit_intercept)
 
 
-def ridge(y, x, alpha: float, *, fit_intercept: bool = True) -> Regression:
+def ridge(y: ArrayLike, x: ArrayLike, alpha: float, *, fit_intercept: bool = True) -> Regression:
     """Ridge regression: least squares with a penalty of ``alpha`` times
     the sum of squared coefficients. Matches scikit-learn's
     ``Ridge(alpha=alpha)``. Put the columns on a common scale first."""
     return _regression(y, x, "ridge", alpha, fit_intercept)
 
 
-def lasso(y, x, alpha: float, *, fit_intercept: bool = True) -> Regression:
+def lasso(y: ArrayLike, x: ArrayLike, alpha: float, *, fit_intercept: bool = True) -> Regression:
     """Lasso regression, which sets the weakest coefficients to exactly
     zero. Matches scikit-learn's ``Lasso(alpha=alpha)``. Put the columns
     on a common scale first."""
     return _regression(y, x, "lasso", alpha, fit_intercept)
-
-
-def _lag_terms(lags, rolling_means, trend, seasonal_dummies, fourier, ridge, lasso, fit_intercept):
-    period, k = (0.0, 0) if fourier is None else fourier
-    return {
-        "lags": [int(v) for v in lags],
-        "rolling_means": [int(v) for v in rolling_means],
-        "trend": bool(trend),
-        "seasonal_dummies": int(seasonal_dummies),
-        "fourier_period": float(period),
-        "fourier_k": int(k),
-        "ridge": float(ridge),
-        "lasso": float(lasso),
-        "fit_intercept": bool(fit_intercept),
-    }
 
 
 class LagRegression:
@@ -194,13 +340,13 @@ class LagRegression:
     Fit once, then forecast as often as needed.
     """
 
-    def __init__(self, model, n_obs: int):
+    def __init__(self, model: _internal.LagModel, n_obs: int) -> None:
         self._model = model
         self._n_obs = n_obs
         #: The underlying regression: coefficients, standard errors,
         #: p-values, R². Its ``fitted`` and ``residuals`` start at the
         #: first observation with a full history.
-        self.regression = _regression_result(model.regression())
+        self.regression: Regression = _regression_result(model.regression())
         #: A name for each coefficient: ``lag_1``, ``rolling_mean_7``,
         #: ``trend``, ``season_1``, ``sin_1``, ``cos_1``, ``exog_0``.
         self.terms: list[str] = model.terms()
@@ -214,7 +360,13 @@ class LagRegression:
         """Each coefficient by term name."""
         return dict(zip(self.terms, self.regression.coefficients.tolist()))
 
-    def forecast(self, steps: int | None = None, *, exog_future=None, level: float = 95.0) -> Forecast:
+    def forecast(
+        self,
+        steps: int | None = None,
+        *,
+        exog_future: ArrayLike | None = None,
+        level: float = 95.0,
+    ) -> Forecast:
         """Forecast ``steps`` ahead, feeding each prediction back in as
         the next step's lag.
 
@@ -243,17 +395,17 @@ class LagRegression:
 
 
 def lag_regression(
-    y,
+    y: ArrayLike,
     *,
-    lags,
-    rolling_means=(),
+    lags: Iterable[int],
+    rolling_means: Iterable[int] = (),
     trend: bool = False,
     seasonal_dummies: int = 0,
     fourier: tuple[float, int] | None = None,
     ridge: float = 0.0,
     lasso: float = 0.0,
     fit_intercept: bool = True,
-    exog=None,
+    exog: ArrayLike | None = None,
 ) -> LagRegression:
     """Regress a series on its own lags.
 
@@ -293,19 +445,19 @@ def lag_regression(
 
 
 def lag_regression_forecast(
-    y,
+    y: ArrayLike,
     steps: int | None = None,
     *,
-    lags,
-    rolling_means=(),
+    lags: Iterable[int],
+    rolling_means: Iterable[int] = (),
     trend: bool = False,
     seasonal_dummies: int = 0,
     fourier: tuple[float, int] | None = None,
     ridge: float = 0.0,
     lasso: float = 0.0,
     fit_intercept: bool = True,
-    exog=None,
-    exog_future=None,
+    exog: ArrayLike | None = None,
+    exog_future: ArrayLike | None = None,
     level: float = 95.0,
 ) -> Forecast:
     """Fit :func:`lag_regression` and forecast in one call. The options
@@ -329,7 +481,9 @@ def lag_regression_forecast(
     return model.forecast(steps, exog_future=exog_future, level=level)
 
 
-def auto_arima_forecast(y, steps: int, *, period: int = 0, level: float = 95.0) -> Forecast:
+def auto_arima_forecast(
+    y: ArrayLike, steps: int, *, period: int = 0, level: float = 95.0
+) -> Forecast:
     """Pick an ARIMA model by stepwise search and forecast ``steps`` ahead.
 
     ``period`` is the length of the seasonal cycle (12 for monthly data
@@ -339,17 +493,19 @@ def auto_arima_forecast(y, steps: int, *, period: int = 0, level: float = 95.0) 
     return Forecast(*_internal.auto_arima_forecast(_series(y), period, steps, level))
 
 
-def seasonal_naive_forecast(y, steps: int, *, period: int, level: float = 95.0) -> Forecast:
+def seasonal_naive_forecast(
+    y: ArrayLike, steps: int, *, period: int, level: float = 95.0
+) -> Forecast:
     """Forecast by repeating the last season. The baseline to beat."""
     return Forecast(*_internal.seasonal_naive_forecast(_series(y), period, steps, level))
 
 
-def stl(y, period: int) -> Decomposition:
+def stl(y: ArrayLike, period: int) -> Decomposition:
     """STL decomposition into trend, seasonal, and residual."""
     return Decomposition(*_internal.stl(_series(y), period))
 
 
-def adf(y) -> AdfResult:
+def adf(y: ArrayLike) -> AdfResult:
     """Augmented Dickey-Fuller test. The null hypothesis is a unit root."""
     statistic, p_value, lags_used, n_obs, critical, reject = _internal.adf(_series(y))
     return AdfResult(
@@ -362,7 +518,7 @@ def adf(y) -> AdfResult:
     )
 
 
-def detect_period(y, *, max_period: int | None = None) -> int | None:
+def detect_period(y: ArrayLike, *, max_period: int | None = None) -> int | None:
     """Find the seasonal period from peaks in the autocorrelation.
 
     Returns the strongest period, or ``None`` when the series shows no
@@ -373,7 +529,7 @@ def detect_period(y, *, max_period: int | None = None) -> int | None:
     return _internal.detect_period(_series(y), max_period)
 
 
-def ocsb(y, period: int) -> OcsbResult:
+def ocsb(y: ArrayLike, period: int) -> OcsbResult:
     """OCSB test. The null hypothesis is a seasonal unit root, so
     ``seasonal_unit_root`` true means take a seasonal difference."""
     return OcsbResult(*_internal.ocsb(_series(y), period))

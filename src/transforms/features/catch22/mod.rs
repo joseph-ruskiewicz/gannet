@@ -2,10 +2,9 @@
 //!
 //! Computes the canonical 22-feature catch22 set (Lubba et al. 2019) and
 //! the two catch24 extras (`DN_Mean`, `DN_Spread_Std`) on a slice of
-//! `f64` values. The 22 features are bit-for-bit comparable to the
-//! canonical C implementation
+//! `f64` values. The values agree with the canonical C implementation
 //! ([pycatch22](https://github.com/DynamicsAndNeuralSystems/pycatch22))
-//! to ~`1e-6` relative tolerance on multiple seeded inputs.
+//! to about `1e-6` relative tolerance on the committed reference inputs.
 //!
 //! ```ignore
 //! use gannet::transforms::features::catch22::catch22_named;
@@ -18,9 +17,10 @@
 //!
 //! ## Input requirements
 //!
-//! Inputs must be finite. NaN or ±∞ entries are not silently filtered;
-//! they propagate through the kernels and corrupt every feature. Strip
-//! them upstream. In debug builds this is checked with `debug_assert!`.
+//! Inputs must be finite. NaN or ±∞ entries are not filtered out. In a
+//! release build a series that contains one is treated like a constant
+//! series: three features are 0 and the rest are NaN. In debug builds the
+//! input is checked with `debug_assert!`. Strip non-finite values upstream.
 //!
 //! ## Many series, or a few features
 //!
@@ -53,37 +53,62 @@
 //! assert_eq!(timescale, rows[0][Feature::AcfTimescale.index()]);
 //! ```
 //!
-//! Every route returns the same values for the same series.
+//! Every route returns the same values for the same series, on every
+//! machine: no code path depends on the thread count or the instruction set.
 //!
-//! ## Algorithm shape
+//! ## How it is put together
 //!
-//! - Input is z-scored internally (sample std, ddof = 1) before the 22
-//!   features are computed. The catch24 extras (`DN_Mean` /
-//!   `DN_Spread_Std`) are computed on the **raw** series — that's the
-//!   canonical pycatch22 convention.
-//! - Intermediate results are shared. One FFT-based autocorrelation
-//!   serves six features (`CO_f1ecac`, `CO_FirstMin_ac`,
-//!   `SB_TransitionMatrix*`, `FC_LocalSimple_mean1*`, `CO_Embed2_Dist*`,
-//!   `IN_AutoMutualInfoStats*`). On the [`Catch22`] route one sort also
-//!   serves three features, one spectrum two, one set of prefix sums two,
-//!   and a single scan of the series produces seven.
-//! - One long series has its 22 features spread across `rayon` workers.
-//!   A short one is evaluated on the calling thread, where handing out 22
-//!   small tasks would cost more than it saves. The batch functions put
-//!   the threads across series instead.
+//! The series is z-scored (sample standard deviation, divisor `n − 1`) and
+//! every feature but the two catch24 extras reads that. The extras describe
+//! the raw series, as in pycatch22.
 //!
-//! Individual feature functions are public under [`features`] for
-//! advanced callers that want to call a kernel directly, on data that is
-//! already z-scored.
+//! The features are grouped by the intermediate result they read, and each
+//! intermediate is built once:
+//!
+//! - **Values.** One pass over the series gives both histogram modes, the
+//!   lag-2 mutual information, the two first-difference statistics, and the
+//!   two longest-stretch features. The forecast error is a pass of its own.
+//! - **Ranks.** The motif entropy needs the terciles, which selection finds
+//!   without a sort. The two outlier timings sweep a threshold upward in
+//!   steps of 0.01, so a counting pass groups the points by the step they
+//!   drop out at, and a linked list of the survivors keeps their median
+//!   position up to date in constant time per point.
+//! - **Spectrum.** One forward FFT gives the power spectrum. Every second
+//!   bin of it is the Welch spectrum behind two features. Its inverse is the
+//!   autocorrelation behind six more. Two of those six, the auto mutual
+//!   information and the timescale of the first differences, need lagged
+//!   products, and read them back out of the autocorrelation instead of
+//!   summing them again.
+//! - **Fluctuation.** Both scaling features fit a line to every window of a
+//!   running sum, at up to 50 window lengths. Those fits run through the
+//!   vector kernels.
+//! - **Periodicity.** A spline fit and one more FFT pair.
+//!
+//! A series of 1 024 points or more runs its groups on rayon's workers. A
+//! shorter one stays on the calling thread, where the hand-off would cost
+//! more than it saves. The batch functions put the threads across series
+//! instead. [`Catch22::par_catch22`] and [`Catch22::par_catch24`] spread the
+//! groups for a workspace you keep yourself.
+//!
+//! The functions in [`features`] run one feature at a time, under the names
+//! the C library uses, on data that is already z-scored.
 
 use crate::validation::all_finite;
-use rayon::prelude::*;
-use std::cell::RefCell;
+use std::cell::Cell;
 
-mod context;
+mod autocorr;
+mod feature;
 pub mod features;
+mod fluctuation;
+mod order;
+mod periodicity;
+mod scan;
+mod simd;
+mod spectral;
+mod workspace;
 
-pub use context::{catch22_batch, catch24_batch, features_batch, Catch22, Feature, Workspace};
+pub use feature::Feature;
+pub use workspace::{catch22_batch, catch24_batch, features_batch, Catch22, Workspace};
 
 /// Names of the 22 catch22 features in the canonical pycatch22 order.
 /// Reference: <https://github.com/DynamicsAndNeuralSystems/catch22>
@@ -124,61 +149,68 @@ pub const CATCH24_EXTRA_NAMES: [&str; 2] = [Feature::Mean.name(), Feature::Sprea
 pub const CATCH24_EXTRA_SHORT_NAMES: [&str; 2] =
     [Feature::Mean.short_name(), Feature::SpreadStd.short_name()];
 
-/// Series shorter than this are evaluated on the calling thread. Below it,
-/// handing 22 small tasks to the thread pool costs more than it saves.
-const PARALLEL_FROM: usize = 256;
+/// Series with at least this many points have their feature groups spread
+/// across rayon's workers by [`catch22`] and [`catch24`]. Shorter ones are
+/// evaluated on the calling thread, where the hand-off costs more than it
+/// saves.
+const PARALLEL_FROM: usize = 1_024;
+
+/// The calling thread keeps its workspace's buffers between calls for series
+/// up to this long. Past it, only the FFT plans are kept.
+const KEEP_BUFFERS_UP_TO: usize = 1 << 17;
 
 thread_local! {
-    /// Workspace behind the single-threaded route of [`catch22`] and
-    /// [`catch24`]. It only ever holds series shorter than `PARALLEL_FROM`.
-    static WORKSPACE: RefCell<Workspace> = RefCell::new(Workspace::new());
+    /// Workspace behind [`catch22`] and [`catch24`]. A call takes it out of
+    /// the cell and puts it back when done. A nested call on the same
+    /// thread, which rayon can cause while this one waits on its workers,
+    /// finds the cell empty and builds its own.
+    static WORKSPACE: Cell<Option<Box<Workspace>>> = const { Cell::new(None) };
+}
+
+/// The catch24 panel of `y`, through the calling thread's workspace.
+fn panel(y: &[f64]) -> [f64; 24] {
+    let mut ws = WORKSPACE.with(Cell::take).unwrap_or_default();
+    ws.load(y);
+    let values = ws.panel(y.len() >= PARALLEL_FROM);
+    if y.len() > KEEP_BUFFERS_UP_TO {
+        ws.release_buffers();
+    }
+    WORKSPACE.with(|cell| cell.set(Some(ws)));
+    values
 }
 
 /// Compute the canonical 22 catch22 features.
 ///
-/// Returns the values in the order given by [`CATCH22_NAMES`]. The
-/// input is z-scored internally (sample std, ddof = 1) before feature
-/// computation; constant inputs are handled via the same fallbacks as
-/// the reference C implementation.
+/// Returns the values in the order given by [`CATCH22_NAMES`]. The input is
+/// z-scored internally (sample standard deviation, divisor `n − 1`) before
+/// the features are computed. A constant series gives 0 for the three lag
+/// features and NaN for the rest, as in pycatch22.
 ///
-/// `y` must contain only finite values. NaN or ±∞ entries propagate
-/// through the kernels and corrupt every feature; strip them upstream.
-/// In debug builds this is checked with `debug_assert!`.
+/// `y` must contain only finite values. In a release build a series with a
+/// NaN or ±∞ entry gets the constant-series result. In debug builds the
+/// input is checked with `debug_assert!`.
 pub fn catch22(y: &[f64]) -> [f64; 22] {
     debug_assert!(
         all_finite(y),
         "catch22: input contains non-finite values; strip them upstream"
     );
-    if y.len() < PARALLEL_FROM {
-        return WORKSPACE.with(|ws| Catch22::with_workspace(y, &mut ws.borrow_mut()).catch22());
-    }
-    let (raw_mean, raw_std) = (features::dn_mean(y), features::dn_spread_std(y));
-    compute(y, raw_mean, raw_std)
+    let all = panel(y);
+    Feature::CATCH22.map(|feature| all[feature.index()])
 }
 
 /// Compute the catch22 panel plus the two catch24 extras
 /// (`DN_Mean`, `DN_Spread_Std`).
 ///
 /// Returns the values in the order given by [`CATCH22_NAMES`] followed
-/// by [`CATCH24_EXTRA_NAMES`]. The extras are computed on the **raw**
-/// (non-z-scored) series — this matches `pycatch22.catch22_all(..,
+/// by [`CATCH24_EXTRA_NAMES`]. The extras are computed on the raw series,
+/// not the z-scored one. This matches `pycatch22.catch22_all(..,
 /// catch24=True)`. See [`catch22`] for input requirements.
 pub fn catch24(y: &[f64]) -> [f64; 24] {
     debug_assert!(
         all_finite(y),
         "catch24: input contains non-finite values; strip them upstream"
     );
-    if y.len() < PARALLEL_FROM {
-        return WORKSPACE.with(|ws| Catch22::with_workspace(y, &mut ws.borrow_mut()).catch24());
-    }
-    let raw_mean = features::dn_mean(y);
-    let raw_std = features::dn_spread_std(y);
-    let core = compute(y, raw_mean, raw_std);
-    let mut out = [0.0f64; 24];
-    out[..22].copy_from_slice(&core);
-    out[22] = raw_mean;
-    out[23] = raw_std;
-    out
+    panel(y)
 }
 
 /// Convenience wrapper around [`catch22`] that pairs each value with its
@@ -194,77 +226,6 @@ pub fn catch22_named(y: &[f64]) -> [(&'static str, f64); 22] {
 pub fn catch24_named(y: &[f64]) -> [(&'static str, f64); 24] {
     let values = catch24(y);
     Feature::CATCH24.map(|feature| (feature.name(), values[feature.index()]))
-}
-
-/// The route for one long series: build the shared autocorrelation, then
-/// spread the 22 features across rayon's workers.
-fn compute(raw: &[f64], raw_mean: f64, raw_std: f64) -> [f64; 22] {
-    // Constant input (std == 0) carries no information. pycatch22's
-    // contract here is NaN for 19 of the 22 features; the three lag-
-    // based ones (CO_f1ecac, CO_FirstMin_ac, PD_PeriodicityWang_th0_01)
-    // canonicalise to 0. Match that exactly rather than running the
-    // kernels on a degenerate series — the C kernels short-circuit
-    // similarly, but doing it here avoids 22 redundant std checks.
-    if !raw_std.is_finite() || raw_std == 0.0 {
-        return Feature::CATCH22.map(|feature| match feature {
-            Feature::AcfTimescale | Feature::AcfFirstMin | Feature::Periodicity => 0.0,
-            _ => f64::NAN,
-        });
-    }
-    // catch22 z-scores its input internally (sample std, ddof = 1)
-    // before running any per-feature kernel.
-    let data: Vec<f64> = raw.iter().map(|v| (v - raw_mean) / raw_std).collect();
-
-    // Shared state: one FFT-based ACF pass, reused by 6 features.
-    let acf = features::autocorr_fft(&data);
-    let first_zero = features::first_zero_in_acf(&acf);
-
-    // Compute the 22 features in parallel; rayon's work-stealing handles
-    // the uneven costs.
-    let mut values = [0.0f64; 22];
-    values
-        .par_iter_mut()
-        .zip(Feature::CATCH22)
-        .for_each(|(slot, feature)| {
-            *slot = compute_feature(feature, &data, &acf, first_zero);
-        });
-    values
-}
-
-fn compute_feature(feature: Feature, data: &[f64], acf: &[f64], first_zero: usize) -> f64 {
-    match feature {
-        Feature::Mode5 => features::dn_histogram_mode(data, 5),
-        Feature::Mode10 => features::dn_histogram_mode(data, 10),
-        Feature::AcfTimescale => features::co_f1ecac(acf),
-        Feature::AcfFirstMin => features::co_first_min_ac(acf),
-        Feature::Ami2 => features::co_histogram_ami_even_2_5(data),
-        Feature::Trev => features::co_trev_1_num(data),
-        Feature::HighFluctuation => features::md_hrv_classic_pnn40(data),
-        Feature::StretchHigh => features::sb_binary_stats_mean_longstretch1(data),
-        Feature::TransitionMatrix => {
-            features::sb_transition_matrix_3ac_sumdiagcov(data, first_zero)
-        }
-        Feature::Periodicity => {
-            let residuals = features::pd_compute_residuals(data);
-            features::pd_periodicity_wang_th0_01(residuals.as_deref())
-        }
-        Feature::EmbeddingDist => features::co_embed2_dist_tau_d_expfit_meandiff(data, first_zero),
-        Feature::AmiTimescale => {
-            features::in_automutualinfostats_40_gaussian_fmmi_with_acf(data, acf)
-        }
-        Feature::WhitenTimescale => features::fc_local_simple_mean1_tauresrat(data, first_zero),
-        Feature::OutlierTimingPos => features::dn_outlier_include(data, 1),
-        Feature::OutlierTimingNeg => features::dn_outlier_include(data, -1),
-        Feature::WelchLowBandArea => features::sp_summaries_welch_rect_area_5_1(data),
-        Feature::StretchDecreasing => features::sb_binary_stats_diff_longstretch0(data),
-        Feature::EntropyPairs => features::sb_motifthree_quantile_hh(data),
-        Feature::RsRange => features::sc_fluctanal_2_rsrangefit_50_1_logi_prop_r1(data),
-        Feature::Dfa => features::sc_fluctanal_2_dfa_50_1_2_logi_prop_r1(data),
-        Feature::WelchCentroid => features::sp_summaries_welch_rect_centroid(data),
-        Feature::ForecastError => features::fc_local_simple_mean3_stderr(data),
-        // The catch24 extras are read off the raw series by the callers.
-        Feature::Mean | Feature::SpreadStd => f64::NAN,
-    }
 }
 
 #[cfg(test)]

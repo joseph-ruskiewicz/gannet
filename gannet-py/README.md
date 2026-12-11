@@ -9,14 +9,15 @@ pip install gannet-ts            # NumPy functions
 pip install "gannet-ts[polars]"  # plus Polars expressions
 ```
 
-This is an early release with a small set of functions. The Rust crate
-has many more (ARIMA, Holt-Winters, catch22, the full set of diagnostic
-tests) that will follow.
+Forecasting models, backtesting, transforms, decompositions,
+statistical tests, metrics, and catch22 features. Every function takes
+a plain array, and almost all of them are also Polars expressions.
 
 ## On arrays
 
 Any one-dimensional sequence of numbers works: a list, a NumPy array, a
-pandas or Polars column.
+pandas or Polars column. A contiguous float64 array is read in place.
+The work runs with the GIL released, so threads run in parallel.
 
 ```python
 import gannet_ts as gt
@@ -24,20 +25,207 @@ import gannet_ts as gt
 fc = gt.auto_arima_forecast(y, 12, period=12)   # 12 steps, yearly cycle
 fc.mean, fc.lower, fc.upper                     # NumPy arrays, 95% interval
 
-base = gt.seasonal_naive_forecast(y, 12, period=12)   # the baseline to beat
-
 parts = gt.stl(y, 12)
 parts.trend, parts.seasonal, parts.residual
 
 test = gt.adf(y)
 test.statistic, test.p_value, test.reject_unit_root
-
-m = gt.detect_period(y)          # 12, or None when nothing repeats
-gt.ocsb(y, 12).seasonal_unit_root   # True: take a seasonal difference
 ```
 
-Regression, with `x` holding one row per observation and one column
-per regressor:
+### Forecasts
+
+| Function | Model |
+|----------|-------|
+| `auto_arima_forecast` | ARIMA with the orders chosen for you |
+| `arima_forecast` | ARIMA or seasonal ARIMA with the orders you give |
+| `holt_winters_forecast` | Exponential smoothing: simple, Holt, damped, seasonal |
+| `theta_forecast` | Theta, and the dynamic variant with `dynamic=True` |
+| `stl_forecast` | STL, then any other model on the seasonally adjusted series |
+| `lag_regression_forecast` | Regression on lags, rolling means, trend, and season |
+| `naive_forecast`, `seasonal_naive_forecast`, `drift_forecast`, `historic_average_forecast` | Baselines |
+| `croston_forecast` | Intermittent demand: `variant="classic"`, `"sba"`, or `"tsb"` |
+
+```python
+gt.arima_forecast(y, 12, order=(1, 1, 1), seasonal_order=(0, 1, 1, 12), method="css-mle")
+gt.holt_winters_forecast(y, 12, period=12, damped=True)    # parameters fitted
+gt.holt_winters_forecast(y, 12, alpha=0.3, beta=0.1)       # or fixed
+gt.theta_forecast(y, 12, period=12, level=80)              # 80% interval
+gt.stl_forecast(y, 12, period=12, model="arima", order=(1, 1, 0))
+gt.croston_forecast(demand, 4, variant="sba")              # an array: Croston has no interval
+```
+
+All but `croston_forecast` return a `Forecast` with `mean`, `lower`,
+and `upper`. `level` is the interval's coverage in percent.
+
+`forecast` runs any of them by name, which helps when the model is a
+setting. `Model` holds a name and its settings together:
+
+```python
+gt.forecast(y, 12, "theta", period=12)
+model = gt.Model("stl", period=12, model="drift")
+gt.forecast(y, 12, model)
+```
+
+The names are `arima`, `auto_arima`, `holt_winters`, `theta`, `stl`,
+`lag_regression`, `naive`, `seasonal_naive`, `drift`,
+`historic_average`, and `croston`.
+
+### Backtesting
+
+`backtest` refits a model on each cross-validation fold and keeps the
+forecasts:
+
+```python
+bt = gt.backtest(y, "theta", horizon=12, initial_train=60, period=12, level=90)
+
+bt.forecast, bt.actual           # arrays, one row per fold, one column per step
+bt.scores("smape")               # one score per fold
+bt.mean_score("mase", period=12)
+bt.scores_by_horizon("mae")      # how accuracy falls off with the step
+bt.scores(lambda actual, forecast: abs(actual - forecast).max())
+bt.coverage()                    # share of points inside the 90% interval
+bt.winkler_score()
+
+for fold in bt.folds:
+    fold.train, fold.test        # slices into y
+    fold.actual, fold.forecast, fold.lower, fold.upper
+```
+
+Folds grow from `initial_train` by default. `window="sliding"` keeps
+the training length fixed. `step` sets how far each fold moves and
+`gap` leaves room between train and test. The splits are also
+available on their own:
+
+```python
+for train, test in gt.expanding_window_split(len(y), 60, 12, step=6):
+    y[train], y[test]
+
+gt.sliding_window_split(len(y), 60, 12, gap=1)
+```
+
+### Transforms
+
+| Kind | Functions |
+|------|-----------|
+| Scaling | `center`, `standardize`, `min_max_scale`, `robust_scale`, `quantile_transform` |
+| Power | `box_cox`, `inv_box_cox`, `yeo_johnson`, `inv_yeo_johnson` |
+| Differencing | `difference`, `seasonal_difference` |
+| Gap filling | `forward_fill`, `backward_fill`, `linear_interpolate` |
+| Smoothing | `sma`, `ewma`, `loess` |
+| Trend and season | `detrend`, `deseasonalize` |
+
+```python
+z = gt.standardize(y)
+smooth = gt.ewma(y, span=10)                 # or alpha=, or half_life=
+filled = gt.linear_interpolate(with_nans)    # NaN marks a gap
+dy = gt.difference(y)                        # one value shorter
+
+z, lmbda = gt.box_cox(y)                     # lambda by maximum likelihood
+z, lmbda = gt.box_cox(y, "guerrero", period=12)
+y_back = gt.inv_box_cox(z, lmbda)
+```
+
+`standardize` divides by the sample standard deviation (`ddof=1`).
+`sma` is centred and leaves NaN at the ends it can't average.
+
+To fit on one series and apply to another, use the classes. Each has
+`fit`, `transform`, `fit_transform`, and `inverse_transform`, and
+read-only properties for what it learned:
+
+| Class | Properties | `inverse_forecast` |
+|-------|------------|:---:|
+| `StandardScaler` | `mean`, `std_dev` | |
+| `MinMaxScaler` | `min`, `max` | |
+| `RobustScaler` | `center`, `scale` | |
+| `QuantileTransformer` | `quantiles` | |
+| `BoxCox`, `YeoJohnson` | `lmbda` | |
+| `Differencer` | `d` | yes |
+| `SeasonalDifferencer` | `period`, `d` | yes |
+| `Detrender` | `degree`, `trend(start, length)` | yes |
+| `Deseasonalizer` | `period`, `mode`, `seasonal_indices` | yes |
+
+```python
+scaler = gt.StandardScaler().fit(train)
+scaler.mean, scaler.std_dev
+scaler.inverse_transform(scaler.transform(test))
+
+# Forecast the differences, then put the levels back.
+diff = gt.Differencer().fit(train)
+fc = gt.naive_forecast(diff.transform(train), 12)
+levels = diff.inverse_forecast(fc.mean)
+```
+
+`inverse_forecast` takes values that continue the fitted series, where
+`inverse_transform` takes values that line up with it.
+
+### Decompositions
+
+```python
+gt.stl(y, 12)                                        # trend, seasonal, residual
+gt.seasonal_decompose(y, 12, mode="multiplicative")  # classical, NaN at the trend's ends
+parts = gt.mstl(hourly, [24, 168])                   # several periods
+parts.trend, parts.residual
+parts.periods                                        # (24, 168)
+parts.seasonal                                       # one row per period
+```
+
+### Tests and statistics
+
+Each test returns a small frozen dataclass with the statistic, the
+p-value, and a boolean for the decision at the 5% level.
+
+| Question | Functions |
+|----------|-----------|
+| Is it stationary? | `adf`, `kpss`, `phillips_perron`, `zivot_andrews`, `ndiffs` |
+| Is it seasonal? | `detect_period`, `find_periods`, `seasonal_strength`, `qs_test`, `friedman_test`, `kruskal_wallis_test`, `ocsb`, `canova_hansen`, `nsdiffs` |
+| Are the residuals clean? | `ljung_box`, `arch_lm`, `jarque_bera`, `shapiro_wilk`, `lilliefors` |
+| Are two series related? | `granger_causality`, `engle_granger`, `ccf` |
+| Correlation | `acf`, `pacf`, `ccf` |
+
+```python
+gt.kpss(y).reject_stationarity
+gt.ndiffs(y), gt.nsdiffs(y, 12)            # how many differences to take
+gt.ljung_box(residuals, 10, fitted_params=2).p_value
+gt.granger_causality(y, x, lags=2).causes  # does x help predict y?
+gt.engle_granger(y, x).cointegrated
+gt.acf(y, 24)                              # lags 0 to 24
+
+m = gt.detect_period(y)                    # 12, or None when nothing repeats
+gt.ocsb(y, 12).seasonal_unit_root          # True: take a seasonal difference
+```
+
+`detect_period` and `find_periods` read the period off peaks in the
+autocorrelation. They are heuristics, so check the answer before
+relying on it.
+
+### Metrics
+
+| Kind | Functions |
+|------|-----------|
+| Point | `mae`, `mse`, `rmse`, `mape`, `smape`, `r2_score` |
+| Scaled by the training series | `mase`, `rmsse` |
+| Quantile | `pinball_loss` |
+| Interval | `coverage`, `winkler_score` |
+
+```python
+gt.smape(actual, fc.mean)                 # percent
+gt.mase(actual, fc.mean, train, period=12)
+gt.pinball_loss(actual, q90, 0.9)
+gt.coverage(actual, fc.lower, fc.upper)   # a share between 0 and 1
+gt.winkler_score(actual, fc.lower, fc.upper, level=95)
+```
+
+### Features
+
+```python
+gt.catch22(y)                      # {"DN_HistogramMode_5": ..., ...}
+gt.catch24(y, short_names=True)    # plus mean and standard deviation
+gt.catch22_batch(matrix)           # one row per series in, 22 columns out
+```
+
+### Regression
+
+`x` holds one row per observation and one column per regressor:
 
 ```python
 fit = gt.linear_regression(y, x)        # OLS
@@ -73,18 +261,28 @@ fc = model.forecast(exog_future=next_promo)
 fc = gt.lag_regression_forecast(y, 12, lags=[1, 2, 12])
 ```
 
-`detect_period` reads the period off peaks in the autocorrelation. It
-is a heuristic, so check its answer before relying on it.
-
 ## In Polars
 
-The same functions as expressions. They run inside `group_by`, `over`,
-and lazy queries, and Polars fits the groups in parallel.
+The same functions as expressions, under the same names. They run
+inside `group_by`, `over`, and lazy queries, and Polars works on the
+groups in parallel.
 
 ```python
 import polars as pl
 import gannet_ts.polars as gp
+```
 
+What an expression returns depends on its kind:
+
+| Kind | Returns | Use it in |
+|------|---------|-----------|
+| Forecast | One struct per step ahead | `group_by().agg()`, then `explode` and `unnest` |
+| Transform, decomposition | One value or struct per row, on the row it came from | `with_columns`, `.over()` |
+| Test, statistic, metric | One number, list, or struct per series | `group_by().agg()`, `select` |
+
+### Forecasts
+
+```python
 forecasts = (
     df.lazy()
       .group_by("store")
@@ -100,43 +298,119 @@ forecasts = (
 # store | month | mean | lower | upper, with `month` holding future dates
 ```
 
-`gp.seasonal_naive_forecast` and `gp.lag_regression_forecast` return
-the same shape. The lag regression takes the options of
-`gt.lag_regression_forecast`, except outside regressors:
+Every forecast in the table above has an expression with the same
+options, and `gp.forecast` takes a model by name:
 
 ```python
+gp.theta_forecast("sales", by="month", every="1mo", steps=12, period=12, level=80)
+gp.stl_forecast("sales", by="month", every="1mo", steps=12, period=12, model="drift")
+gp.forecast("sales", "holt_winters", by="month", every="1mo", steps=12, period=12)
+gp.croston_forecast("units", by="day", every="1d", steps=7, variant="sba")   # no lower | upper
 gp.lag_regression_forecast(
     "sales", by="month", every="1mo", steps=12, lags=[1, 2, 12], trend=True
 )
 ```
 
-Decompose each group in place:
+The lag regression takes the options of `gt.lag_regression_forecast`,
+except outside regressors.
+
+### Transforms
+
+Every transform in the table above has an expression. Each returns one
+value per row, so it fits `.over()`:
+
+```python
+df.with_columns(
+    gp.standardize("sales").over("store").alias("z"),
+    gp.ewma("sales", span=6, by="month").over("store").alias("smooth"),
+    gp.difference("sales", by="month").over("store").alias("change"),
+    gp.linear_interpolate("sales", by="month").over("store").alias("filled"),
+)
+```
+
+Rows a transform has no value for come back null: the first row of
+`difference`, the first `period` rows of `seasonal_difference`, the
+ends of `sma`. On arrays, `difference` returns a shorter array instead.
+
+`gp.box_cox` and `gp.yeo_johnson` return the transformed column.
+`gp.box_cox_lambda` and `gp.yeo_johnson_lambda` return the lambda they
+would pick, one number per series.
+
+### Decompositions
 
 ```python
 df.with_columns(
     gp.stl("sales", by="month", every="1mo", period=12).over("store").alias("stl")
 ).unnest("stl")
 # adds trend | seasonal | residual, aligned to the rows as given
+
+df.with_columns(gp.mstl("load", periods=[24, 168], by="hour").alias("parts")).unnest("parts")
+# adds trend | seasonal_24 | seasonal_168 | residual
 ```
 
-Test each group:
+`gp.seasonal_decompose` returns the same three fields as `gp.stl`, with
+nulls where the trend's moving average runs out.
+
+### Tests and statistics
 
 ```python
 df.group_by("store").agg(gp.adf("sales", by="month").alias("adf")).unnest("adf")
 # store | statistic | p_value | lags_used | reject_unit_root
-```
 
-Find each group's period, then test it:
-
-```python
 df.group_by("store").agg(
     gp.detect_period("sales", by="month").alias("period"),
-    gp.ocsb("sales", period=12, by="month").alias("ocsb"),
-).unnest("ocsb")
-# store | period | statistic | critical_5pct | lags_used | seasonal_unit_root
+    gp.ndiffs("sales", by="month").alias("d"),
+    gp.seasonal_strength("sales", period=12, by="month").alias("strength"),
+    gp.acf("sales", 12, by="month").alias("acf"),             # a list
+    gp.ljung_box("sales", lags=10, by="month").alias("lb"),   # a struct
+    gp.granger_causality("sales", "ads", lags=2, by="month").alias("granger"),
+)
 ```
 
-`period` is null for a group with no repeating pattern.
+Every test and statistic in the table above has an expression. A test
+returns a struct with the fields of its NumPy result. Critical values
+become fields of their own (`critical_1pct`, `critical_5pct`,
+`critical_10pct`). `gp.find_periods` returns two lists, `periods` and
+`acf`. `period` from `gp.detect_period` is null for a group with no
+repeating pattern.
+
+`gp.catch22` and `gp.catch24` return a struct with one field per
+feature:
+
+```python
+df.group_by("store").agg(gp.catch22("sales", by="month", short_names=True).alias("f")).unnest("f")
+# store | mode_5 | mode_10 | ... one row per store, 22 feature columns
+```
+
+### Metrics
+
+Metrics take two or three columns and return one number:
+
+```python
+scored.group_by("store").agg(
+    gp.mae("actual", "forecast").alias("mae"),
+    gp.smape("actual", "forecast").alias("smape"),
+    gp.coverage("actual", "lower", "upper").alias("coverage"),
+    gp.winkler_score("actual", "lower", "upper", level=95).alias("winkler"),
+)
+```
+
+`gp.mase` and `gp.rmsse` take the training series as a third column,
+which can be longer than the other two:
+
+```python
+is_test = pl.col("month") >= date(2024, 1, 1)
+df.group_by("store").agg(
+    gp.mase(
+        pl.col("sales").filter(is_test),
+        pl.col("forecast").filter(is_test),
+        pl.col("sales").filter(~is_test),
+        period=12,
+    )
+)
+```
+
+### Regression
 
 Fit a regression per group. The first column is the target, the rest
 are regressors:
@@ -167,15 +441,31 @@ Fit a lag regression per group and read its coefficients:
 ### `by` and `every`
 
 - `by` names a date or datetime column. Rows are put in time order
-  before fitting, so the frame doesn't need to be sorted.
+  before the work, so the frame doesn't need to be sorted. Transforms
+  hand each result back on the row it came from.
 - `every` gives the spacing in Polars interval syntax (`"1d"`, `"1mo"`,
   `"15m"`). With it, a duplicate or missing timestamp raises an error
   that names the gap. Fill gaps first, for example with
   `DataFrame.upsample`.
-- Forecasts need both, and label each forecast row with its future
-  timestamp. Without `by`, forecast rows carry a `step` counter.
+- Forecasts with `by` need `every` too, and label each forecast row
+  with its future timestamp. Without `by`, forecast rows carry a `step`
+  counter.
+- Functions that don't depend on row order (the scalers, the normality
+  tests, the metrics) take neither.
 
-Nulls in the value column are an error. Fill or drop them first.
+### Nulls
+
+A null in a value column is an error. Fill or drop them first. The
+exceptions are `gp.forward_fill`, `gp.backward_fill`, and
+`gp.linear_interpolate`, which treat nulls and NaN alike as gaps. A row
+a fill can't reach stays as it was.
+
+### Only on arrays
+
+The fitted transform classes, `backtest`, the split functions, and
+`catch22_batch` have no expression. To backtest per group, call
+`gt.backtest` on each group's array, for example from
+`DataFrame.partition_by`.
 
 ## Building from source
 
@@ -185,6 +475,8 @@ Needs a Rust toolchain and [maturin](https://www.maturin.rs).
 cd gannet-py
 python -m venv .venv && source .venv/bin/activate
 pip install maturin polars pytest
+# the tests compare against these
+pip install pandas scipy scikit-learn statsmodels statsforecast arch pycatch22
 maturin develop --release
 pytest tests
 ```

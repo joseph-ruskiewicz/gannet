@@ -33,23 +33,43 @@ pub fn sma(y: &[f64], window: usize) -> Vec<f64> {
     if window == 0 || n < window {
         return out;
     }
-    if window % 2 == 1 {
-        let half = window / 2;
-        let inv = 1.0 / window as f64;
-        for i in half..(n - half) {
-            let sum: f64 = y[i - half..=i + half].iter().sum();
-            out[i] = sum * inv;
-        }
+    let half = window / 2;
+    let odd = window % 2 == 1;
+    // The plain sum of the inner terms of the window centred on `i`:
+    // all `window` of them when it is odd, the `window − 1` between the
+    // two half-weighted end points when it is even.
+    let (lead, trail) = if odd {
+        (half, half)
     } else {
-        let half = window / 2;
-        let inv = 1.0 / (2 * window) as f64;
-        for i in half..(n - half) {
-            let mut sum = y[i - half] + y[i + half];
-            for j in (i - half + 1)..(i + half) {
-                sum += 2.0 * y[j];
-            }
-            out[i] = sum * inv;
+        (half - 1, half - 1)
+    };
+    let inner = |i: usize| -> f64 { y[i - lead..=i + trail].iter().sum() };
+    let finish = |i: usize, s: f64| -> f64 {
+        if odd {
+            s / window as f64
+        } else {
+            (y[i - half] + y[i + half] + 2.0 * s) / (2 * window) as f64
         }
+    };
+    // Slide the sum along instead of re-adding the window at each step,
+    // and restart it from scratch every `RESYNC` steps so rounding can't
+    // build up. A non-finite value would stick in a sliding sum, so such
+    // a series takes the direct route.
+    const RESYNC: usize = 32;
+    if window < 8 || !y.iter().all(|v| v.is_finite()) {
+        for i in half..(n - half) {
+            out[i] = finish(i, inner(i));
+        }
+        return out;
+    }
+    let mut s = 0.0;
+    for i in half..(n - half) {
+        if (i - half) % RESYNC == 0 {
+            s = inner(i);
+        } else {
+            s += y[i + trail] - y[i - lead - 1];
+        }
+        out[i] = finish(i, s);
     }
     out
 }

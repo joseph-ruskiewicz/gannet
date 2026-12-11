@@ -47,10 +47,7 @@ pub fn acovf(y: &[f64], nlags: usize) -> Vec<f64> {
             out.push(0.0);
             continue;
         }
-        let mut sum = 0.0;
-        for t in k..n {
-            sum += centered[t] * centered[t - k];
-        }
+        let sum = crate::linalg::dot(&centered[k..], &centered[..n - k]);
         out.push(sum / nf);
     }
     out
@@ -259,10 +256,7 @@ pub fn ccf(x: &[f64], y: &[f64], nlags: usize) -> Vec<f64> {
             out.push(0.0);
             continue;
         }
-        let mut sum = 0.0;
-        for t in 0..n - k {
-            sum += xc[t + k] * yc[t];
-        }
+        let sum = crate::linalg::dot(&xc[k..], &yc[..n - k]);
         out.push(sum / denom);
     }
     out
@@ -277,7 +271,7 @@ fn centered(y: &[f64]) -> (Vec<f64>, f64) {
         y.iter().sum::<f64>() / n as f64
     };
     let c: Vec<f64> = y.iter().map(|v| v - mean).collect();
-    let ss = c.iter().map(|v| v * v).sum();
+    let ss = crate::linalg::dot(&c, &c);
     (c, ss)
 }
 

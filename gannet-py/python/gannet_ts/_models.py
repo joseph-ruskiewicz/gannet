@@ -1,0 +1,441 @@
+"""Forecasting models, cross-validation splits, and backtesting."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any, Union
+
+import numpy as np
+from numpy.typing import ArrayLike
+
+from gannet_ts import _internal, _metrics, _spec
+from gannet_ts._common import Array, Forecast, _series
+from gannet_ts._spec import Model, ModelLike
+
+Metric = Union[str, Callable[[np.ndarray, np.ndarray], float]]
+
+
+def _forecast(y: ArrayLike, spec: _spec.Spec, steps: int, level: float) -> Forecast:
+    return Forecast(*_internal.forecast(_series(y), json.dumps(spec), steps, level))
+
+
+def forecast(
+    y: ArrayLike, steps: int, model: ModelLike, /, *, level: float = 95.0, **params: Any
+) -> Forecast:
+    """Fit ``model`` and forecast ``steps`` ahead.
+
+    ``model`` is a name with its settings as keyword arguments, or a
+    :class:`Model`: ``forecast(y, 12, "theta", period=12)``. The named
+    functions (:func:`arima_forecast`, :func:`theta_forecast`, ...) do
+    the same with the settings spelled out.
+
+    ``level`` is the coverage of the prediction interval, in percent.
+    Croston has no interval, so its ``lower`` and ``upper`` are NaN.
+    """
+    return _forecast(y, _spec.model_spec(model, params), steps, level)
+
+
+def arima_forecast(
+    y: ArrayLike,
+    steps: int,
+    *,
+    order: tuple[int, int, int],
+    seasonal_order: tuple[int, int, int, int] | None = None,
+    include_constant: bool = True,
+    method: str = "css",
+    level: float = 95.0,
+) -> Forecast:
+    """Fit an ARIMA model of a given order and forecast ``steps`` ahead.
+
+    ``order`` is ``(p, d, q)``. ``seasonal_order`` is ``(P, D, Q,
+    period)``, as in statsmodels. ``method`` is ``"css"`` (conditional
+    sum of squares, the default), ``"mle"`` (exact likelihood), or
+    ``"css-mle"``. To have the order chosen for you, use
+    :func:`auto_arima_forecast`.
+    """
+    spec = _spec.model_spec(
+        "arima",
+        dict(order=order, seasonal_order=seasonal_order, include_constant=include_constant, method=method),
+    )
+    return _forecast(y, spec, steps, level)
+
+
+def holt_winters_forecast(
+    y: ArrayLike,
+    steps: int,
+    *,
+    period: int = 0,
+    trend: bool = True,
+    damped: bool = False,
+    seasonal: str = "additive",
+    alpha: float | None = None,
+    beta: float | None = None,
+    gamma: float | None = None,
+    phi: float | None = None,
+    level: float = 95.0,
+) -> Forecast:
+    """Exponential smoothing with estimated weights.
+
+    With ``period`` of 2 or more the model has a seasonal term
+    (Holt-Winters). Without it, it is Holt's linear method, or simple
+    exponential smoothing when ``trend`` is false. ``seasonal`` is
+    ``"additive"`` or ``"multiplicative"``. ``damped`` flattens the
+    trend over the horizon.
+
+    ``alpha``, ``beta``, ``gamma``, and ``phi`` are estimated by least
+    squares on the one-step errors. Give a value to hold it fixed.
+    """
+    spec = _spec.model_spec(
+        "holt_winters",
+        dict(
+            period=period, trend=trend, damped=damped, seasonal=seasonal,
+            alpha=alpha, beta=beta, gamma=gamma, phi=phi,
+        ),
+    )
+    return _forecast(y, spec, steps, level)
+
+
+def theta_forecast(
+    y: ArrayLike,
+    steps: int,
+    *,
+    period: int = 0,
+    theta: float = 2.0,
+    alpha: float | None = None,
+    dynamic: bool = False,
+    seasonal: str = "multiplicative",
+    level: float = 95.0,
+) -> Forecast:
+    """The Theta method, the M3 competition winner.
+
+    With ``period`` of 2 or more the series is seasonally adjusted
+    first and the pattern put back on the forecast. ``dynamic=True``
+    refits the trend line at every step (the dynamic model of Fiorucci
+    et al.), so each in-sample forecast uses only the past. ``alpha``
+    is estimated unless given.
+    """
+    spec = _spec.model_spec(
+        "theta", dict(period=period, theta=theta, alpha=alpha, dynamic=dynamic, seasonal=seasonal)
+    )
+    return _forecast(y, spec, steps, level)
+
+
+def naive_forecast(y: ArrayLike, steps: int, *, level: float = 95.0) -> Forecast:
+    """Forecast every step as the last observed value."""
+    return _forecast(y, {"model": "naive"}, steps, level)
+
+
+def drift_forecast(y: ArrayLike, steps: int, *, level: float = 95.0) -> Forecast:
+    """Extend the straight line from the first value to the last."""
+    return _forecast(y, {"model": "drift"}, steps, level)
+
+
+def historic_average_forecast(y: ArrayLike, steps: int, *, level: float = 95.0) -> Forecast:
+    """Forecast every step as the mean of the series."""
+    return _forecast(y, {"model": "historic_average"}, steps, level)
+
+
+def stl_forecast(
+    y: ArrayLike,
+    steps: int,
+    *,
+    period: int,
+    model: ModelLike = "auto_arima",
+    robust: bool = False,
+    seasonal: str = "additive",
+    level: float = 95.0,
+    **params: Any,
+) -> Forecast:
+    """Forecast a seasonal series by parts.
+
+    STL removes the seasonal component, ``model`` forecasts what is
+    left, and the last seasonal cycle is put back. This is statsmodels'
+    ``STLForecast`` and R's ``stlm``.
+
+    ``model`` is the inner model: a name, with its settings as extra
+    keyword arguments, or a :class:`Model`. It sees a series with no
+    seasonal pattern, so leave its own ``period`` unset::
+
+        stl_forecast(y, 12, period=12, model="arima", order=(1, 1, 0))
+        stl_forecast(y, 12, period=12, model="holt_winters")
+    """
+    spec = _spec.model_spec(
+        "stl", dict(period=period, model=model, robust=robust, seasonal=seasonal, **params)
+    )
+    return _forecast(y, spec, steps, level)
+
+
+def croston_forecast(
+    y: ArrayLike,
+    steps: int,
+    *,
+    variant: str = "classic",
+    alpha: float = 0.1,
+    interval_alpha: float | None = None,
+) -> Array:
+    """Croston's method for intermittent demand.
+
+    ``y`` holds one value per period: zero for no demand, positive for
+    a demand of that size. The forecast is a demand rate per period,
+    the same at every step. There are no prediction intervals, so the
+    result is a plain array.
+
+    ``variant`` is ``"classic"``, ``"sba"`` (the Syntetos-Boylan
+    correction), or ``"tsb"`` (Teunter-Syntetos-Babai, which updates
+    every period). ``alpha`` smooths the demand sizes and
+    ``interval_alpha`` the gaps between them. It defaults to ``alpha``.
+    """
+    spec = _spec.model_spec(
+        "croston", dict(variant=variant, alpha=alpha, interval_alpha=interval_alpha)
+    )
+    return _internal.forecast(_series(y), json.dumps(spec), steps, 95.0)[0]
+
+
+# ---- splitters -------------------------------------------------------------
+
+Split = tuple[slice, slice]
+
+
+def _length(n: int | ArrayLike) -> int:
+    return int(n) if isinstance(n, (int, np.integer)) else len(n)  # type: ignore[arg-type]
+
+
+def _splits(n: int, train: int, horizon: int, step: int | None, gap: int, window: str) -> list[Split]:
+    return [
+        (slice(a, b), slice(c, d))
+        for a, b, c, d in _internal.splits(n, train, horizon, step, gap, window)
+    ]
+
+
+def expanding_window_split(
+    n: int | ArrayLike,
+    initial_train: int,
+    horizon: int,
+    *,
+    step: int | None = None,
+    gap: int = 0,
+) -> list[Split]:
+    """Cross-validation folds whose training set grows at each fold.
+
+    Returns ``(train, test)`` pairs of slices into a series of ``n``
+    points (pass the length, or the series itself). The first fold
+    trains on ``initial_train`` points and every fold tests on the next
+    ``horizon``. ``step`` is how far the split point moves between
+    folds, ``horizon`` by default. ``gap`` skips that many points
+    between training and testing.
+
+    Only folds with a full test window are returned.
+    """
+    return _splits(_length(n), initial_train, horizon, step, gap, "expanding")
+
+
+def sliding_window_split(
+    n: int | ArrayLike,
+    train_size: int,
+    horizon: int,
+    *,
+    step: int | None = None,
+    gap: int = 0,
+) -> list[Split]:
+    """Cross-validation folds whose training set keeps a fixed length
+    and slides forward. Otherwise as :func:`expanding_window_split`."""
+    return _splits(_length(n), train_size, horizon, step, gap, "sliding")
+
+
+# ---- backtesting -----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BacktestFold:
+    """One fold of a backtest."""
+
+    #: Where the fold trained and tested, as slices into the series.
+    train: slice
+    test: slice
+    actual: np.ndarray
+    forecast: np.ndarray
+    #: Interval bounds, or ``None`` when the backtest ran without ``level``.
+    lower: np.ndarray | None
+    upper: np.ndarray | None
+
+
+class Backtest:
+    """The result of :func:`backtest`: forecasts for every fold, and
+    ways to score them.
+
+    ``actual`` and ``forecast`` have one row per fold and one column
+    per step ahead. ``lower`` and ``upper`` have the same shape, or are
+    ``None`` when the backtest ran without ``level``.
+    """
+
+    def __init__(
+        self,
+        y: Array,
+        folds: list[Split],
+        forecast: Array,
+        lower: Array | None,
+        upper: Array | None,
+        level: float | None,
+    ) -> None:
+        self._y = y
+        self._splits = folds
+        #: Interval coverage in percent, or ``None``.
+        self.level: float | None = level
+        self.actual: np.ndarray = np.stack([y[test] for _, test in folds])
+        self.forecast: np.ndarray = forecast
+        self.lower: np.ndarray | None = lower
+        self.upper: np.ndarray | None = upper
+
+    @property
+    def folds(self) -> list[BacktestFold]:
+        """The folds, earliest first."""
+        return [
+            BacktestFold(
+                train,
+                test,
+                self.actual[i],
+                self.forecast[i],
+                None if self.lower is None else self.lower[i],
+                None if self.upper is None else self.upper[i],
+            )
+            for i, (train, test) in enumerate(self._splits)
+        ]
+
+    def __len__(self) -> int:
+        return len(self._splits)
+
+    def __repr__(self) -> str:
+        return f"Backtest(folds={len(self)}, horizon={self.forecast.shape[1]}, level={self.level})"
+
+    def scores(self, metric: Metric = "mae", **options: Any) -> np.ndarray:
+        """One score per fold.
+
+        ``metric`` is a name (``"mae"``, ``"mse"``, ``"rmse"``,
+        ``"mape"``, ``"smape"``, ``"r2_score"``, ``"pinball_loss"``,
+        ``"mase"``, ``"rmsse"``) or a function of ``(actual,
+        forecast)``. Options go to the metric: ``q`` for the pinball
+        loss, ``period`` for MASE and RMSSE, which scale by each fold's
+        own training data.
+        """
+        if callable(metric):
+            return np.array(
+                [float(metric(a, f, **options)) for a, f in zip(self.actual, self.forecast)]
+            )
+        if metric in ("mase", "rmsse"):
+            return np.array(
+                [
+                    _metrics._score(metric, a, f, self._y[train], **options)
+                    for a, f, (train, _) in zip(self.actual, self.forecast, self._splits)
+                ]
+            )
+        return np.array(
+            [_metrics._score(metric, a, f, **options) for a, f in zip(self.actual, self.forecast)]
+        )
+
+    def mean_score(self, metric: Metric = "mae", **options: Any) -> float:
+        """The mean of :meth:`scores` over the folds."""
+        return float(np.mean(self.scores(metric, **options)))
+
+    def scores_by_horizon(self, metric: Metric = "mae", **options: Any) -> np.ndarray:
+        """One score per step ahead, each pooled over the folds. Shows
+        how accuracy falls off with the horizon. MASE and RMSSE need
+        one training series, so they aren't available here."""
+        if not callable(metric):
+            if metric in ("mase", "rmsse"):
+                raise ValueError(f"{metric} scales by a fold's training data; use `scores`")
+            name = metric
+
+            def metric(a: np.ndarray, f: np.ndarray, **options: Any) -> float:
+                return _metrics._score(name, a, f, **options)
+
+        actual = np.ascontiguousarray(self.actual.T)
+        forecast = np.ascontiguousarray(self.forecast.T)
+        return np.array([float(metric(a, f, **options)) for a, f in zip(actual, forecast)])
+
+    def _bounds(self) -> tuple[np.ndarray, np.ndarray, float]:
+        if self.lower is None or self.upper is None or self.level is None:
+            raise ValueError("the backtest ran without `level`, so it has no intervals")
+        return self.lower, self.upper, self.level
+
+    def coverage(self) -> float:
+        """The share of test points inside their interval, over all
+        folds. Compare it with ``level / 100``."""
+        lower, upper, _ = self._bounds()
+        return _metrics.coverage(self.actual.ravel(), lower.ravel(), upper.ravel())
+
+    def winkler_score(self) -> float:
+        """The Winkler score of the intervals, over all folds: their
+        width plus a fine for each miss. Lower is better."""
+        lower, upper, level = self._bounds()
+        return _metrics.winkler_score(
+            self.actual.ravel(), lower.ravel(), upper.ravel(), level=level
+        )
+
+
+def backtest(
+    y: ArrayLike,
+    model: ModelLike,
+    *,
+    horizon: int,
+    initial_train: int,
+    step: int | None = None,
+    gap: int = 0,
+    window: str = "expanding",
+    level: float | None = None,
+    **params: Any,
+) -> Backtest:
+    """Refit a model on each cross-validation fold and keep its
+    forecasts.
+
+    ``model`` is a name with its settings as extra keyword arguments,
+    or a :class:`Model`::
+
+        bt = backtest(y, "theta", horizon=12, initial_train=60, period=12)
+        bt.mean_score("smape")
+
+    The folds are those of :func:`expanding_window_split`, or of
+    :func:`sliding_window_split` with ``window="sliding"``, where
+    ``initial_train`` is the fixed training length. With ``level`` the
+    result carries interval bounds, and ``coverage()`` and
+    ``winkler_score()`` score them.
+
+    The STL model has a setting called ``model`` too, so give it as a
+    :class:`Model`: ``backtest(y, Model("stl", period=12, model="theta"),
+    ...)``.
+    """
+    y = _series(y)
+    spec = json.dumps(_spec.model_spec(model, params))
+    ranges, forecast, lower, upper = _internal.backtest(
+        y, spec, initial_train, horizon, step, gap, window, level
+    )
+    folds = [(slice(a, b), slice(c, d)) for a, b, c, d in ranges]
+    shape = (len(folds), horizon)
+    return Backtest(
+        y,
+        folds,
+        forecast.reshape(shape),
+        None if level is None else lower.reshape(shape),
+        None if level is None else upper.reshape(shape),
+        level,
+    )
+
+
+__all__ = [
+    "Backtest",
+    "BacktestFold",
+    "Model",
+    "arima_forecast",
+    "backtest",
+    "croston_forecast",
+    "drift_forecast",
+    "expanding_window_split",
+    "forecast",
+    "historic_average_forecast",
+    "holt_winters_forecast",
+    "naive_forecast",
+    "sliding_window_split",
+    "stl_forecast",
+    "theta_forecast",
+]
