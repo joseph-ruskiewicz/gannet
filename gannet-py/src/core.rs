@@ -7,7 +7,12 @@ use gannet::diagnostics::{
     KpssRegression, LagSelection, OcsbOpts, OcsbResult, PhillipsPerronOpts, SeasonalDiffTest,
     UnitRootRegression, UnitRootResult, ZivotAndrewsOpts,
 };
+use gannet::models::clustering::{
+    self, KMeansFit, KMeansOpts, KMedoidsAssignment, KMedoidsFit, KMedoidsInit, KMedoidsOpts,
+    KShapeFit, KShapeOpts,
+};
 use gannet::splitters::{ExpandingWindowSplit, SlidingWindowSplit, Split};
+use gannet::stats::Metric;
 use gannet::stats::{Detrend, WelchOpts, Window};
 use gannet::transforms::features::catch22;
 use gannet::transforms::smoothing::{alpha_from_half_life, alpha_from_span};
@@ -1999,4 +2004,179 @@ pub fn catch_batch(
             .flatten()
             .collect()
     })
+}
+
+/// The distance named by `name`. `window` only applies to DTW and
+/// `gamma` only to soft-DTW.
+pub fn distance_metric(name: &str, window: Option<usize>, gamma: f64) -> Result<Metric, String> {
+    if window.is_some() && name != "dtw" {
+        return Err(format!(
+            "`window` only applies to metric \"dtw\", not {name:?}"
+        ));
+    }
+    match name {
+        "euclidean" => Ok(Metric::Euclidean),
+        "dtw" => Ok(Metric::Dtw { window }),
+        "soft_dtw" => Ok(Metric::SoftDtw { gamma }),
+        "sbd" => Ok(Metric::Sbd),
+        other => Err(format!(
+            "unknown metric {other:?}; use \"euclidean\", \"dtw\", \"soft_dtw\", or \"sbd\""
+        )),
+    }
+}
+
+/// Everything a clustering model is fitted with. Each model reads the
+/// fields it uses and ignores the rest.
+#[derive(Deserialize)]
+pub struct ClusterSpec {
+    pub k: usize,
+    pub metric: String,
+    pub window: Option<usize>,
+    pub gamma: f64,
+    pub max_iter: usize,
+    pub n_init: usize,
+    pub tol: f64,
+    pub seed: u64,
+    pub barycenter_iter: usize,
+    /// k-medoids only: `"build"` (the default) or `"random"`.
+    #[serde(default)]
+    pub init: Option<String>,
+}
+
+impl ClusterSpec {
+    fn metric(&self) -> Result<Metric, String> {
+        distance_metric(&self.metric, self.window, self.gamma)
+    }
+}
+
+/// A fitted clustering model of any kind.
+#[allow(clippy::enum_variant_names)]
+pub enum ClusterFit {
+    KMeans(KMeansFit),
+    KShape(KShapeFit),
+    KMedoids(KMedoidsFit),
+}
+
+pub fn kmeans(series: &[&[f64]], spec: &ClusterSpec) -> Result<ClusterFit, String> {
+    let opts = KMeansOpts::new(spec.k)
+        .with_metric(spec.metric()?)
+        .with_max_iter(spec.max_iter)
+        .with_n_init(spec.n_init)
+        .with_tol(spec.tol)
+        .with_seed(spec.seed)
+        .with_barycenter_iter(spec.barycenter_iter);
+    clustering::kmeans(series, opts)
+        .map(ClusterFit::KMeans)
+        .map_err(|e| e.to_string())
+}
+
+pub fn kshape(series: &[&[f64]], spec: &ClusterSpec) -> Result<ClusterFit, String> {
+    let opts = KShapeOpts::new(spec.k)
+        .with_max_iter(spec.max_iter)
+        .with_n_init(spec.n_init)
+        .with_seed(spec.seed);
+    clustering::kshape(series, opts)
+        .map(ClusterFit::KShape)
+        .map_err(|e| e.to_string())
+}
+
+fn kmedoids_opts(spec: &ClusterSpec) -> Result<KMedoidsOpts, String> {
+    let init = match spec.init.as_deref() {
+        None | Some("build") => KMedoidsInit::Build,
+        Some("random") => KMedoidsInit::Random,
+        Some(other) => return Err(format!("init must be 'build' or 'random'; got '{other}'")),
+    };
+    Ok(KMedoidsOpts::new(spec.k)
+        .with_init(init)
+        .with_metric(spec.metric()?)
+        .with_max_iter(spec.max_iter)
+        .with_n_init(spec.n_init)
+        .with_seed(spec.seed))
+}
+
+pub fn kmedoids(series: &[&[f64]], spec: &ClusterSpec) -> Result<ClusterFit, String> {
+    clustering::kmedoids(series, kmedoids_opts(spec)?)
+        .map(ClusterFit::KMedoids)
+        .map_err(|e| e.to_string())
+}
+
+pub fn kmedoids_precomputed(
+    dist: &[Vec<f64>],
+    spec: &ClusterSpec,
+) -> Result<KMedoidsAssignment, String> {
+    clustering::kmedoids_precomputed(dist, kmedoids_opts(spec)?).map_err(|e| e.to_string())
+}
+
+impl ClusterFit {
+    pub fn labels(&self) -> &[usize] {
+        match self {
+            ClusterFit::KMeans(f) => &f.labels,
+            ClusterFit::KShape(f) => &f.labels,
+            ClusterFit::KMedoids(f) => &f.labels,
+        }
+    }
+
+    /// The centroids, or for k-medoids the medoid series.
+    pub fn centers(&self) -> &[Vec<f64>] {
+        match self {
+            ClusterFit::KMeans(f) => &f.centroids,
+            ClusterFit::KShape(f) => &f.centroids,
+            ClusterFit::KMedoids(f) => &f.medoids,
+        }
+    }
+
+    /// Input index of each medoid. Empty for the other models.
+    pub fn medoid_indices(&self) -> &[usize] {
+        match self {
+            ClusterFit::KMedoids(f) => &f.medoid_indices,
+            _ => &[],
+        }
+    }
+
+    pub fn inertia(&self) -> f64 {
+        match self {
+            ClusterFit::KMeans(f) => f.inertia,
+            ClusterFit::KShape(f) => f.inertia,
+            ClusterFit::KMedoids(f) => f.inertia,
+        }
+    }
+
+    pub fn n_iter(&self) -> usize {
+        match self {
+            ClusterFit::KMeans(f) => f.n_iter,
+            ClusterFit::KShape(f) => f.n_iter,
+            ClusterFit::KMedoids(f) => f.n_iter,
+        }
+    }
+
+    pub fn converged(&self) -> bool {
+        match self {
+            ClusterFit::KMeans(f) => f.converged,
+            ClusterFit::KShape(f) => f.converged,
+            ClusterFit::KMedoids(f) => f.converged,
+        }
+    }
+
+    pub fn predict(&self, series: &[&[f64]]) -> Result<Vec<usize>, String> {
+        match self {
+            ClusterFit::KMeans(f) => f.predict(series),
+            ClusterFit::KShape(f) => f.predict(series),
+            ClusterFit::KMedoids(f) => f.predict(series),
+        }
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn distances(&self, series: &[&[f64]]) -> Result<Vec<Vec<f64>>, String> {
+        match self {
+            ClusterFit::KMeans(f) => f.distances(series),
+            ClusterFit::KShape(f) => f.distances(series),
+            ClusterFit::KMedoids(f) => f.distances(series),
+        }
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// The distance between two series under `metric`.
+pub fn pair_distance(x: &[f64], y: &[f64], metric: Metric) -> Result<f64, String> {
+    metric.distance(x, y).map_err(|e| e.to_string())
 }

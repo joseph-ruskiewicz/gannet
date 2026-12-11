@@ -1071,3 +1071,118 @@ fn lag_regression(inputs: &[Series], kwargs: LagRegressionKwargs) -> PolarsResul
         ],
     )
 }
+
+/// The list column as a list of `Float64`. The Python side casts first,
+/// so this only refuses columns that are not lists at all.
+fn float_lists(series: &Series) -> PolarsResult<ListChunked> {
+    polars_ensure!(
+        matches!(series.dtype(), DataType::List(_)),
+        ComputeError:
+        "column `{}` must hold one series per row, as a List or Array of numbers; got {}",
+        series.name(), series.dtype()
+    );
+    Ok(series
+        .cast(&DataType::List(Box::new(DataType::Float64)))?
+        .list()?
+        .clone())
+}
+
+/// The values of one row, refusing nulls inside it.
+fn row_values(row: &Series, column: &PlSmallStr) -> PolarsResult<Vec<f64>> {
+    polars_ensure!(
+        row.null_count() == 0,
+        ComputeError: "a series in `{column}` has nulls; fill or drop them first"
+    );
+    Ok(row.f64()?.into_no_null_iter().collect())
+}
+
+/// Every row of a list column as one series. A null row is an error.
+fn list_rows(series: &Series) -> PolarsResult<Vec<Vec<f64>>> {
+    let name = series.name().clone();
+    float_lists(series)?
+        .series_iter()
+        .map(|row| match row {
+            Some(row) => row_values(&row, &name),
+            None => polars_bail!(
+                ComputeError: "`{name}` has a null row; drop it or fill it with a series first"
+            ),
+        })
+        .collect()
+}
+
+/// One label per row, from a model fitted to all the rows.
+fn cluster_labels(
+    inputs: &[Series],
+    spec: &core::ClusterSpec,
+    fitter: fn(&[&[f64]], &core::ClusterSpec) -> Result<core::ClusterFit, String>,
+) -> PolarsResult<Series> {
+    let name = inputs[0].name().clone();
+    let rows = list_rows(&inputs[0])?;
+    if rows.is_empty() {
+        return Ok(Series::new_empty(name, &DataType::UInt32));
+    }
+    let views: Vec<&[f64]> = rows.iter().map(|r| r.as_slice()).collect();
+    let fit = fitter(&views, spec).map_err(compute_error)?;
+    let labels: Vec<u32> = fit.labels().iter().map(|&l| l as u32).collect();
+    Ok(Series::new(name, labels))
+}
+
+/// k-means over the rows of a list column. One label per row.
+#[polars_expr(output_type=UInt32)]
+fn kmeans(inputs: &[Series], kwargs: core::ClusterSpec) -> PolarsResult<Series> {
+    cluster_labels(inputs, &kwargs, core::kmeans)
+}
+
+/// k-Shape over the rows of a list column. One label per row.
+#[polars_expr(output_type=UInt32)]
+fn kshape(inputs: &[Series], kwargs: core::ClusterSpec) -> PolarsResult<Series> {
+    cluster_labels(inputs, &kwargs, core::kshape)
+}
+
+/// k-medoids over the rows of a list column. One label per row.
+#[polars_expr(output_type=UInt32)]
+fn kmedoids(inputs: &[Series], kwargs: core::ClusterSpec) -> PolarsResult<Series> {
+    cluster_labels(inputs, &kwargs, core::kmedoids)
+}
+
+#[derive(Deserialize)]
+struct PairDistanceKwargs {
+    metric: String,
+    window: Option<usize>,
+    gamma: f64,
+}
+
+/// The distance between the two series on each row. A null row gives
+/// null. A one-row side is compared with every row of the other.
+#[polars_expr(output_type=Float64)]
+fn pair_distance(inputs: &[Series], kwargs: PairDistanceKwargs) -> PolarsResult<Series> {
+    let metric = core::distance_metric(&kwargs.metric, kwargs.window, kwargs.gamma)
+        .map_err(compute_error)?;
+    let (a_name, b_name) = (inputs[0].name().clone(), inputs[1].name().clone());
+    let a: Vec<Option<Series>> = float_lists(&inputs[0])?.series_iter().collect();
+    let b: Vec<Option<Series>> = float_lists(&inputs[1])?.series_iter().collect();
+    let n = match (a.len(), b.len()) {
+        (1, n) | (n, 1) => n,
+        (na, nb) => {
+            polars_ensure!(
+                na == nb,
+                ShapeMismatch: "`{a_name}` has {na} rows but `{b_name}` has {nb}"
+            );
+            na
+        }
+    };
+    let pick =
+        |side: &[Option<Series>], i: usize| side[if side.len() == 1 { 0 } else { i }].clone();
+    let out = (0..n)
+        .map(|i| match (pick(&a, i), pick(&b, i)) {
+            (Some(x), Some(y)) => {
+                let (x, y) = (row_values(&x, &a_name)?, row_values(&y, &b_name)?);
+                core::pair_distance(&x, &y, metric)
+                    .map(Some)
+                    .map_err(compute_error)
+            }
+            _ => Ok(None),
+        })
+        .collect::<PolarsResult<Vec<Option<f64>>>>()?;
+    Ok(Series::new(a_name, out))
+}

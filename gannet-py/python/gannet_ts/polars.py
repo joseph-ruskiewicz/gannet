@@ -31,6 +31,13 @@ A null in a value column is an error. The exceptions are
 has no value for (the first rows of a difference, the ends of a moving
 average) come back null.
 
+Clustering
+----------
+:func:`kmeans`, :func:`kshape`, and :func:`kmedoids` read a column that
+holds one whole series per row, as a ``List`` or ``Array`` of numbers,
+and return a cluster label for each row. :func:`dtw`, :func:`soft_dtw`,
+and :func:`sbd` compare the series in two such columns row by row.
+
 Install with ``pip install "gannet-ts[polars]"``.
 """
 
@@ -73,6 +80,7 @@ __all__ = [
     "detrend",
     "difference",
     "drift_forecast",
+    "dtw",
     "engle_granger",
     "ewma",
     "find_periods",
@@ -90,9 +98,12 @@ __all__ = [
     "inverse_transform",
     "jarque_bera",
     "johansen",
+    "kmeans",
+    "kmedoids",
     "kolmogorov_smirnov",
     "kpss",
     "kruskal_wallis_test",
+    "kshape",
     "lag_regression",
     "lag_regression_forecast",
     "lasso",
@@ -123,6 +134,7 @@ __all__ = [
     "rmse",
     "rmsse",
     "robust_scale",
+    "sbd",
     "seasonal_decompose",
     "seasonal_difference",
     "seasonal_dummies",
@@ -131,6 +143,7 @@ __all__ = [
     "shapiro_wilk",
     "sma",
     "smape",
+    "soft_dtw",
     "standardize",
     "stl",
     "stl_forecast",
@@ -1587,3 +1600,133 @@ def winkler_score(
     """Winkler score of a prediction interval built for ``level``
     percent coverage."""
     return _metric([actual, lower, upper], _spec.metric("winkler_score", level=level))
+# ---- Clustering and distances ----------------------------------------------
+
+
+def _series_column(column: IntoExpr) -> pl.Expr:
+    """A list or array column, as lists of floats."""
+    return _expr(column).cast(pl.List(pl.Float64))
+
+
+def _cluster(name, series, k, *, metric="euclidean", window=None, gamma=1.0, max_iter, n_init, tol=0.0, seed, barycenter_iter=0, init=None) -> pl.Expr:
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name=name,
+        args=[_series_column(series)],
+        kwargs={
+            "k": k,
+            "metric": metric,
+            "window": window,
+            "gamma": float(gamma),
+            "max_iter": max_iter,
+            "n_init": n_init,
+            "tol": float(tol),
+            "seed": seed,
+            "barycenter_iter": barycenter_iter,
+            "init": init,
+        },
+    )
+
+
+def kmeans(
+    series: IntoExpr,
+    k: int,
+    *,
+    metric: str = "euclidean",
+    window: int | None = None,
+    gamma: float = 1.0,
+    max_iter: int = 50,
+    n_init: int = 1,
+    tol: float = 1e-6,
+    seed: int = 0,
+    barycenter_iter: int = 10,
+) -> pl.Expr:
+    """k-means over the rows of a column that holds one series per row.
+
+    The column is a ``List`` or ``Array`` of numbers. Returns a
+    ``UInt32`` cluster label per row, aligned with the rows. With
+    ``.over(...)`` each group is clustered on its own. The options are
+    those of :func:`gannet_ts.kmeans`. A null row, or a null inside a
+    series, is an error.
+    """
+    return _cluster(
+        "kmeans",
+        series,
+        k,
+        metric=metric,
+        window=window,
+        gamma=gamma,
+        max_iter=max_iter,
+        n_init=n_init,
+        tol=tol,
+        seed=seed,
+        barycenter_iter=barycenter_iter,
+    )
+
+
+def kshape(series: IntoExpr, k: int, *, max_iter: int = 100, n_init: int = 1, seed: int = 0) -> pl.Expr:
+    """k-Shape over the rows of a column that holds one series per row.
+    Same output as :func:`kmeans`. The series must all be the same
+    length. The options are those of :func:`gannet_ts.kshape`."""
+    return _cluster("kshape", series, k, metric="sbd", max_iter=max_iter, n_init=n_init, seed=seed)
+
+
+def kmedoids(
+    series: IntoExpr,
+    k: int,
+    *,
+    metric: str = "dtw",
+    window: int | None = None,
+    gamma: float = 1.0,
+    max_iter: int = 100,
+    n_init: int = 1,
+    seed: int = 0,
+    init: str = "build",
+) -> pl.Expr:
+    """k-medoids over the rows of a column that holds one series per
+    row. Same output as :func:`kmeans`. The options are those of
+    :func:`gannet_ts.kmedoids`."""
+    return _cluster(
+        "kmedoids",
+        series,
+        k,
+        metric=metric,
+        window=window,
+        gamma=gamma,
+        max_iter=max_iter,
+        n_init=n_init,
+        seed=seed,
+        init=init,
+    )
+
+
+def _pair_distance(a, b, metric, window=None, gamma=1.0) -> pl.Expr:
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name="pair_distance",
+        args=[_series_column(a), _series_column(b)],
+        kwargs={"metric": metric, "window": window, "gamma": float(gamma)},
+        is_elementwise=True,
+    )
+
+
+def dtw(a: IntoExpr, b: IntoExpr, *, window: int | None = None) -> pl.Expr:
+    """DTW distance between the series in two list columns, row by row.
+
+    Returns ``Float64``, null where either row is null. A one-row side
+    (such as a literal reference series) is compared with every row of
+    the other. ``window`` is as in :func:`gannet_ts.dtw`.
+    """
+    return _pair_distance(a, b, "dtw", window=window)
+
+
+def soft_dtw(a: IntoExpr, b: IntoExpr, *, gamma: float = 1.0) -> pl.Expr:
+    """Soft-DTW between the series in two list columns, row by row. Same
+    output as :func:`dtw`."""
+    return _pair_distance(a, b, "soft_dtw", gamma=gamma)
+
+
+def sbd(a: IntoExpr, b: IntoExpr) -> pl.Expr:
+    """Shape-based distance between the series in two list columns, row
+    by row. Same output as :func:`dtw`."""
+    return _pair_distance(a, b, "sbd")

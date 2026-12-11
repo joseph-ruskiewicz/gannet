@@ -80,6 +80,53 @@ let smoothed = polars_compat::loess(&y_with_nulls, 0.3, 1, Missing::Interpolate)
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+## Clustering
+
+`kmeans`, `kshape`, `kmedoids`, and `pairwise_distances` each come in
+two layouts. The `*_columns` functions read a `DataFrame` where each
+Float64 column is one series. The `*_series` functions read a
+`List(Float64)` `Series` where each row is one series, and the rows
+may differ in length. Use that layout for DTW k-means or k-medoids on
+uneven series. Euclidean k-means and k-Shape need equal lengths.
+
+The fits are the core `KMeansFit`, `KShapeFit`, and `KMedoidsFit`.
+Labels follow column order (wide) or row order (list).
+`labels_series` turns them into a UInt32 `Series` named `"cluster"`,
+and `centroids_frame` puts the centroids in a `DataFrame` with one
+column per cluster.
+
+```rust,no_run
+# #[cfg(feature = "polars")]
+# {
+use gannet::models::clustering::{KMeansOpts, KMedoidsOpts};
+use gannet::polars_compat;
+use gannet::stats::Metric;
+use polars::prelude::*;
+
+// prices: one Float64 column per ticker, all the same length
+let fit = polars_compat::kmeans_columns(&prices, KMeansOpts::new(3).with_seed(7))?;
+// fit.labels[j] is the cluster of prices.columns()[j]
+let centroids = polars_compat::centroids_frame(&fit.centroids)?;
+// centroids has columns cluster_0, cluster_1, cluster_2
+
+// sessions: a List(Float64) column, one series per row, uneven lengths
+let fit = polars_compat::kmedoids_series(
+    sessions.column("curve")?.as_materialized_series(),
+    KMedoidsOpts::new(4).with_metric(Metric::Dtw { window: Some(10) }),
+)?;
+let sessions = sessions.hstack(&[polars_compat::labels_series(&fit.labels).into_column()])?;
+
+// Square distance matrix, columns named after the input columns
+let dist = polars_compat::pairwise_distances_columns(&prices, Metric::dtw())?;
+# }
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Nulls in any column, any row, or inside a row return `HasNulls`. A
+`*_series` input that is not `List(Float64)` returns `NotFloat64List`.
+Fixed-size `Array` columns are not read yet: cast them to `List`
+first.
+
 ## Why turn on `arrow` too
 
 When **both** `polars` and `arrow` are enabled, `polars_compat::loess_batch`
@@ -158,7 +205,8 @@ expressions that run inside `group_by` and `over`.
 
 ## Errors
 
-`PolarsCompatError` covers `NotFloat64(col)`, `HasNulls { col, nulls }`,
-and transparent forwards from the core errors (`LoessError`,
-`StlError`, `SeasonalDecomposeError`, `BoxCoxError`, `YeoJohnsonError`,
-`DetrendError`) and from `PolarsError`.
+`PolarsCompatError` covers `NotFloat64(col)`, `NotFloat64List(col)`,
+`HasNulls { col, nulls }`, and transparent forwards from the core
+errors (`LoessError`, `StlError`, `SeasonalDecomposeError`,
+`BoxCoxError`, `YeoJohnsonError`, `DetrendError`, `ClusteringError`,
+`DistanceError`) and from `PolarsError`.

@@ -15,6 +15,12 @@
 //! The same-length transforms ([`standardize`], [`ewma`], [`detrend`],
 //! and the rest) read a single-chunk, no-null `Series` in place and
 //! hand their output buffer to Polars without a copy.
+//!
+//! Clustering takes a collection of series in one of two layouts. The
+//! `*_columns` functions read a `DataFrame` where each Float64 column is
+//! one series, so every series has the same length. The `*_series`
+//! functions read one `List(Float64)` `Series` where each row is one
+//! series, so lengths may differ (useful with DTW and k-medoids).
 
 use std::borrow::Cow;
 
@@ -23,6 +29,12 @@ use polars::prelude::*;
 use crate::error::{
     BoxCoxError, DetrendError, LoessError, SeasonalDecomposeError, StlError, YeoJohnsonError,
 };
+use crate::error::{ClusteringError, DistanceError};
+use crate::models::clustering::{
+    kmeans as core_kmeans, kmedoids as core_kmedoids, kshape as core_kshape, KMeansFit, KMeansOpts,
+    KMedoidsFit, KMedoidsOpts, KShapeFit, KShapeOpts,
+};
+use crate::stats::{pairwise_distances as core_pairwise, Metric};
 use crate::transforms::impute::try_linear_interpolate as interpolate_missing;
 use crate::transforms::smoothing::loess as core_loess;
 use crate::transforms::{
@@ -36,6 +48,9 @@ pub enum PolarsCompatError {
     /// The named column is not a Float64 series.
     #[error("column '{0}' is not Float64")]
     NotFloat64(String),
+    /// The named column is not a `List(Float64)` series.
+    #[error("column '{0}' is not List(Float64)")]
+    NotFloat64List(String),
     /// The named column contains nulls, which gannet does not accept.
     #[error("column '{col}' has {nulls} null(s); gannet requires non-null inputs")]
     HasNulls {
@@ -65,6 +80,13 @@ pub enum PolarsCompatError {
     /// An error propagated from the core detrending routine.
     #[error(transparent)]
     Detrend(#[from] DetrendError),
+    /// An error propagated from the core clustering models.
+    #[error(transparent)]
+    Clustering(#[from] ClusteringError),
+    /// An error propagated from the core distances, or centroids of
+    /// different lengths passed to `centroids_frame`.
+    #[error(transparent)]
+    Distance(#[from] DistanceError),
 }
 
 /// Pull a `Series`' values into a `Vec<f64>`. Errors if the series
@@ -490,4 +512,158 @@ pub fn backward_fill(s: &Series) -> Result<Series, PolarsCompatError> {
 /// [`linear_interpolate`](crate::transforms::linear_interpolate).
 pub fn linear_interpolate(s: &Series) -> Result<Series, PolarsCompatError> {
     fill(s, core::linear_interpolate)
+}
+
+// ── Clustering ──────────────────────────────────────────────────────────
+//
+// Two layouts. Wide: each Float64 column of a `DataFrame` is one series,
+// and labels come back in column order. List: each row of a
+// `List(Float64)` `Series` is one series, lengths may differ, and labels
+// come back in row order. The fits are the core fit types unchanged;
+// use `labels_series` and `centroids_frame` to turn them into Polars.
+
+/// Validate a `List(Float64)` series and convert each row to `Vec<f64>`.
+/// A null row or a null inside a row returns `HasNulls`, counting both.
+fn list_rows(s: &Series) -> Result<Vec<Vec<f64>>, PolarsCompatError> {
+    let not_list = || PolarsCompatError::NotFloat64List(s.name().to_string());
+    let ca = s.list().map_err(|_| not_list())?;
+    if ca.inner_dtype() != &DataType::Float64 {
+        return Err(not_list());
+    }
+    let mut nulls = ca.null_count();
+    let mut out = Vec::with_capacity(ca.len());
+    for i in 0..ca.len() {
+        let Some(row) = ca.get_as_series(i) else {
+            continue;
+        };
+        let row = row.f64().map_err(|_| not_list())?;
+        nulls += row.null_count();
+        out.push(row.into_no_null_iter().collect());
+    }
+    if nulls > 0 {
+        return Err(PolarsCompatError::HasNulls {
+            col: s.name().to_string(),
+            nulls,
+        });
+    }
+    Ok(out)
+}
+
+/// k-means over the columns of `df`, one series per Float64 column.
+/// `fit.labels[j]` is the cluster of column `j`. See
+/// [`kmeans`](crate::models::clustering::kmeans) for the options.
+pub fn kmeans_columns(df: &DataFrame, opts: KMeansOpts) -> Result<KMeansFit, PolarsCompatError> {
+    let cols = validated_columns(df, Missing::Error)?;
+    Ok(core_kmeans(&cols, opts)?)
+}
+
+/// k-means over the rows of a `List(Float64)` series, one series per
+/// row. Rows may differ in length under DTW and soft-DTW; Euclidean
+/// needs them equal. `fit.labels[i]` is the cluster of row `i`.
+pub fn kmeans_series(s: &Series, opts: KMeansOpts) -> Result<KMeansFit, PolarsCompatError> {
+    let rows = list_rows(s)?;
+    Ok(core_kmeans(&rows, opts)?)
+}
+
+/// k-Shape over the columns of `df`, one series per Float64 column.
+/// See [`kshape`](crate::models::clustering::kshape).
+pub fn kshape_columns(df: &DataFrame, opts: KShapeOpts) -> Result<KShapeFit, PolarsCompatError> {
+    let cols = validated_columns(df, Missing::Error)?;
+    Ok(core_kshape(&cols, opts)?)
+}
+
+/// k-Shape over the rows of a `List(Float64)` series. k-Shape needs
+/// every row to have the same length.
+pub fn kshape_series(s: &Series, opts: KShapeOpts) -> Result<KShapeFit, PolarsCompatError> {
+    let rows = list_rows(s)?;
+    Ok(core_kshape(&rows, opts)?)
+}
+
+/// k-medoids over the columns of `df`, one series per Float64 column.
+/// `fit.medoid_indices` are column positions. See
+/// [`kmedoids`](crate::models::clustering::kmedoids).
+pub fn kmedoids_columns(
+    df: &DataFrame,
+    opts: KMedoidsOpts,
+) -> Result<KMedoidsFit, PolarsCompatError> {
+    let cols = validated_columns(df, Missing::Error)?;
+    Ok(core_kmedoids(&cols, opts)?)
+}
+
+/// k-medoids over the rows of a `List(Float64)` series. Rows may differ
+/// in length under any metric but Euclidean. `fit.medoid_indices` are
+/// row positions.
+pub fn kmedoids_series(s: &Series, opts: KMedoidsOpts) -> Result<KMedoidsFit, PolarsCompatError> {
+    let rows = list_rows(s)?;
+    Ok(core_kmedoids(&rows, opts)?)
+}
+
+fn square_frame(
+    names: Vec<PlSmallStr>,
+    dist: Vec<Vec<f64>>,
+) -> Result<DataFrame, PolarsCompatError> {
+    // The matrix is symmetric, so row j read as a column is column j.
+    let height = dist.len();
+    let columns: Vec<Column> = names
+        .into_iter()
+        .zip(dist)
+        .map(|(name, vals)| Series::new(name, vals).into_column())
+        .collect();
+    DataFrame::new(height, columns).map_err(PolarsCompatError::Polars)
+}
+
+/// Distance between every pair of columns of `df`, as a square
+/// `DataFrame`. Column `j` and row `j` both stand for input column `j`,
+/// and the output columns keep the input names. See
+/// [`pairwise_distances`](crate::stats::pairwise_distances).
+pub fn pairwise_distances_columns(
+    df: &DataFrame,
+    metric: Metric,
+) -> Result<DataFrame, PolarsCompatError> {
+    let cols = validated_columns(df, Missing::Error)?;
+    let dist = core_pairwise(&cols, metric)?;
+    let names = df.columns().iter().map(|c| c.name().clone()).collect();
+    square_frame(names, dist)
+}
+
+/// Distance between every pair of rows of a `List(Float64)` series, as
+/// a square `DataFrame`. Column `"j"` and row `j` both stand for input
+/// row `j`.
+pub fn pairwise_distances_series(
+    s: &Series,
+    metric: Metric,
+) -> Result<DataFrame, PolarsCompatError> {
+    let rows = list_rows(s)?;
+    let dist = core_pairwise(&rows, metric)?;
+    let names = (0..dist.len()).map(|j| j.to_string().into()).collect();
+    square_frame(names, dist)
+}
+
+/// Cluster labels as a UInt32 `Series` named `"cluster"`. Rename it
+/// with `Series::with_name` to attach it to a frame that already has
+/// that column.
+pub fn labels_series(labels: &[usize]) -> Series {
+    let vals: Vec<u32> = labels.iter().map(|&l| l as u32).collect();
+    Series::new("cluster".into(), vals)
+}
+
+/// Centroids (or medoids) as a `DataFrame` with one Float64 column per
+/// cluster, named `"cluster_0"`, `"cluster_1"`, and so on. Fails with
+/// `DistanceError::LengthMismatch` when the centroids differ in length,
+/// which DTW k-means can produce from rows of different lengths.
+pub fn centroids_frame(centroids: &[Vec<f64>]) -> Result<DataFrame, PolarsCompatError> {
+    let height = centroids.first().map_or(0, |c| c.len());
+    if let Some(c) = centroids.iter().find(|c| c.len() != height) {
+        return Err(DistanceError::LengthMismatch {
+            expected: height,
+            got: c.len(),
+        }
+        .into());
+    }
+    let columns: Vec<Column> = centroids
+        .iter()
+        .enumerate()
+        .map(|(j, c)| Series::new(format!("cluster_{j}").into(), c.clone()).into_column())
+        .collect();
+    DataFrame::new(height, columns).map_err(PolarsCompatError::Polars)
 }
