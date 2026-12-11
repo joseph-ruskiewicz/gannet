@@ -52,8 +52,13 @@
 //!     [`fn@ridge`], and [`fn@lasso`], and [`fn@lag_regression`],
 //!     which regresses a series on its own lags, rolling means, and
 //!     seasonal terms and forecasts recursively.
+//!   - [`models::clustering`] — time-series clustering: [`fn@kmeans`]
+//!     under Euclidean, DTW (with DTW barycenter averaging), or
+//!     soft-DTW, [`fn@kshape`], and [`fn@kmedoids`], with silhouette
+//!     and adjusted Rand scores.
 //! - [`stats`] — moments, quantiles, and rolling windows; `acf`, `pacf`,
-//!   and `ccf`; the periodogram and Welch PSD.
+//!   and `ccf`; the periodogram and Welch PSD; and the elastic
+//!   distances DTW, soft-DTW, and the shape-based distance.
 //! - [`metrics`] — forecast accuracy: MAE, RMSE, MAPE, sMAPE, MASE,
 //!   RMSSE, and pinball loss.
 //! - [`splitters`] — expanding- and sliding-window cross-validation
@@ -134,19 +139,21 @@ pub mod arrow_compat;
 pub mod polars_compat;
 
 pub use error::{
-    ArimaError, BaselineError, BoxCoxError, CrostonError, DescriptiveError, DetrendError,
-    DifferenceError, HoltWintersError, LoessError, MetricError, MstlError, RegressionError,
-    SeasonalDecomposeError, SplitError, StlError, StlForecastError, ThetaError, YeoJohnsonError,
+    ArimaError, BaselineError, BoxCoxError, ClusteringError, CrostonError, DescriptiveError,
+    DetrendError, DifferenceError, DistanceError, HoltWintersError, LoessError, MetricError,
+    MstlError, RegressionError, SeasonalDecomposeError, SplitError, StlError, StlForecastError,
+    ThetaError, YeoJohnsonError,
 };
 #[cfg(feature = "models")]
 pub use models::{
     arima, arima_with_exog, auto_arima, auto_holt_winters, backtest, backtest_with_intervals,
-    croston, drift, dynamic_theta, historic_average, holt_winters, lag_regression,
-    lag_regression_with_exog, lasso, linear_regression, naive, ridge, seasonal_naive, stl_forecast,
-    theta, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts, AutoHoltWintersOpts, Backtest,
-    BacktestFold, Baseline, BaselineFit, CrostonFit, CrostonOpts, CrostonVariant, ForecastResult,
-    Forecaster, HoltWintersFit, HoltWintersOpts, LagRegressionFit, LagRegressionOpts, Penalty,
-    RegressionFit, RegressionOpts, StlForecast, ThetaFit, ThetaOpts,
+    croston, drift, dynamic_theta, historic_average, holt_winters, kmeans, kmedoids, kshape,
+    lag_regression, lag_regression_with_exog, lasso, linear_regression, naive, ridge,
+    seasonal_naive, stl_forecast, theta, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts,
+    AutoHoltWintersOpts, Backtest, BacktestFold, Baseline, BaselineFit, CrostonFit, CrostonOpts,
+    CrostonVariant, ForecastResult, Forecaster, HoltWintersFit, HoltWintersOpts, KMeansFit,
+    KMeansOpts, KMedoidsFit, KMedoidsInit, KMedoidsOpts, KShapeFit, KShapeOpts, LagRegressionFit,
+    LagRegressionOpts, Penalty, RegressionFit, RegressionOpts, StlForecast, ThetaFit, ThetaOpts,
 };
 pub use transforms::{
     backward_fill, box_cox, center, deseasonalize, detrend, difference, ewma,
