@@ -8,10 +8,10 @@ apply them again later.
 ## Free functions
 
 ```rust,no_run
-use gannet::{center, z_score, min_max_scale};
+use gannet::{center, standardize, min_max_scale};
 
 let centered = center(&y);          // y − mean(y)
-let z        = z_score(&y);         // (y − mean) / sd
+let z        = standardize(&y);     // (y − mean) / sd
 let unit     = min_max_scale(&y);   // mapped into [0, 1]
 ```
 
@@ -82,9 +82,43 @@ let g = box_cox(&y, Lambda::Guerrero { period: 12 })?;
 extra bookkeeping.
 
 `box_cox` requires strictly positive `y`. For series that include
-zeros or negatives, shift by `min + ε` first or use the
-[Yeo-Johnson](https://en.wikipedia.org/wiki/Power_transform) transform
-(not currently in gannet; open an issue if you need it).
+zeros or negatives, use `yeo_johnson` instead.
+
+## Yeo-Johnson
+
+`yeo_johnson(y, lambda)` and the fitted `YeoJohnson` type extend
+Box-Cox to any real value. They take the same `Lambda` argument:
+`Fixed`, `Mle` (matches `scipy.stats.yeojohnson(x)`), or `Pearsonr`.
+`Guerrero` assumes positive data and returns
+`YeoJohnsonError::UnsupportedLambda`. The estimators search λ in
+`[-2, 2]`. `inv_yeo_johnson(z, lambda)` undoes the transform and
+returns `YeoJohnsonError::NonInvertible` when a value lies outside the
+range the forward transform can produce.
+
+## Differencing
+
+`difference(y, d)` applies `y[t] − y[t−1]` `d` times, matching R
+`diff(y, differences = d)`. `seasonal_difference(y, period, d)` does the same
+at lag `period`. Both shorten the series: each order drops `lag`
+leading values. Use `ndiffs` and `nsdiffs` to pick the orders.
+
+`Differencer` and `SeasonalDifferencer` remember the values that
+differencing discards, so they can undo it:
+
+```rust,no_run
+use gannet::{Differencer, SeasonalDifferencer};
+
+let sdiff = SeasonalDifferencer::fit(&y_train, 12, 1)?;
+let s = sdiff.transform(&y_train);
+let diff = Differencer::fit(&s, 1)?;
+let w = diff.transform(&s);
+// … model on w, forecast w_hat …
+let y_hat = sdiff.inverse_forecast(&diff.inverse_forecast(&w_hat));
+```
+
+`inverse_transform` rebuilds the fitted series from its differences.
+`inverse_forecast` integrates forecasts, continuing from the end of the
+fitted series. When chaining, invert in the reverse order.
 
 ## Errors
 

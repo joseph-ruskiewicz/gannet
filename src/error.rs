@@ -117,6 +117,48 @@ pub enum BoxCoxError {
     InvalidPeriod(usize),
 }
 
+/// Errors returned by the Yeo-Johnson transform and its lambda estimators.
+#[derive(Debug, Error, PartialEq)]
+pub enum YeoJohnsonError {
+    /// The inverse transform was undefined: the value lies outside the
+    /// range the forward transform can produce for this lambda.
+    #[error("inverse Yeo-Johnson is undefined: y={value} is outside the transform's range for λ={lambda}")]
+    NonInvertible {
+        /// Value being inverted.
+        value: f64,
+        /// Lambda used for the inverse transform.
+        lambda: f64,
+    },
+    /// Too few finite observations were supplied to estimate lambda.
+    #[error("Yeo-Johnson λ estimation needs at least {min} observations; got {n}")]
+    TooFewObservations {
+        /// Number of finite observations supplied.
+        n: usize,
+        /// Minimum number of observations required.
+        min: usize,
+    },
+    /// The requested estimator is not defined for Yeo-Johnson
+    /// (`Lambda::Guerrero` assumes positive data).
+    #[error("Yeo-Johnson λ estimation supports Lambda::Mle and Lambda::Pearsonr, not Guerrero")]
+    UnsupportedLambda,
+}
+
+/// Errors returned by the differencing transforms.
+#[derive(Debug, Error, PartialEq)]
+pub enum DifferenceError {
+    /// The seasonal period was 0.
+    #[error("seasonal differencing needs period >= 1")]
+    InvalidPeriod,
+    /// The series was too short to store the state the inverse needs.
+    #[error("differencing needs at least {min} observations to fit; got {n}")]
+    TooShort {
+        /// Number of observations supplied.
+        n: usize,
+        /// Minimum number of observations required.
+        min: usize,
+    },
+}
+
 /// Errors returned by ARIMA model fitting and forecasting.
 #[derive(Debug, Error, PartialEq)]
 pub enum ArimaError {

@@ -11,9 +11,10 @@
 //!
 //! - [`smoothing`] — LOESS local-polynomial smoother
 //!   ([`fn@loess`], [`fn@loess_at`]).
-//! - [`transforms`] — z-score, min-max, and Box-Cox, as stateless
-//!   functions and as the sklearn-style fit/transform types
-//!   [`StandardScaler`], [`MinMaxScaler`], and [`BoxCox`].
+//! - [`transforms`] — standardize, min-max, Box-Cox, Yeo-Johnson, and
+//!   differencing, as stateless functions and as the sklearn-style
+//!   fit/transform types [`StandardScaler`], [`MinMaxScaler`], [`BoxCox`],
+//!   [`YeoJohnson`], [`Differencer`], and [`SeasonalDifferencer`].
 //! - [`features`] — feature extraction: [`features::catch22`], 22
 //!   canonical time-series features (Lubba et al. 2019) verified against
 //!   the canonical C kernel.
@@ -119,8 +120,9 @@ pub mod arrow_compat;
 pub mod polars_compat;
 
 pub use error::{
-    ArimaError, BaselineError, BoxCoxError, DescriptiveError, HoltWintersError, LoessError,
-    MetricError, RegressionError, SeasonalDecomposeError, SplitError, StlError,
+    ArimaError, BaselineError, BoxCoxError, DescriptiveError, DifferenceError, HoltWintersError,
+    LoessError, MetricError, RegressionError, SeasonalDecomposeError, SplitError, StlError,
+    YeoJohnsonError,
 };
 #[cfg(feature = "models")]
 pub use models::{
@@ -133,6 +135,7 @@ pub use models::{
 };
 pub use smoothing::{loess, loess_at};
 pub use transforms::{
-    box_cox, center, inv_box_cox, min_max_scale, z_score, BoxCox, BoxCoxOutput, Lambda,
-    MinMaxScaler, StandardScaler,
+    box_cox, center, difference, inv_box_cox, inv_yeo_johnson, min_max_scale, seasonal_difference,
+    standardize, yeo_johnson, BoxCox, BoxCoxOutput, Differencer, Lambda, MinMaxScaler,
+    SeasonalDifferencer, StandardScaler, YeoJohnson, YeoJohnsonOutput,
 };

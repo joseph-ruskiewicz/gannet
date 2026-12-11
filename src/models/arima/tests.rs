@@ -110,6 +110,54 @@ fn combined_diff_then_integrate_roundtrips() {
     }
 }
 
+/// ARIMA keeps its own differencing helpers. They must agree with the
+/// public transforms, so a user who differences by hand sees the same
+/// series the model fits.
+#[test]
+fn differencing_agrees_with_public_transforms() {
+    use crate::transforms::{difference, seasonal_difference, Differencer, SeasonalDifferencer};
+    let y: Vec<f64> = (0..72)
+        .map(|i| (i as f64 * 0.4).sin() * 3.0 + 0.02 * (i * i) as f64)
+        .collect();
+    let (train, test) = y.split_at(60);
+    for (d, big_d, m) in [
+        (1, 0, 1),
+        (2, 0, 1),
+        (0, 1, 4),
+        (0, 2, 7),
+        (1, 1, 4),
+        (2, 1, 12),
+        (1, 2, 4),
+    ] {
+        let ctx = format!("d={d}, D={big_d}, m={m}");
+
+        // Forward: seasonal first, then regular.
+        let want = super::full_difference(&y, d, big_d, m);
+        let got = difference(&seasonal_difference(&y, m, big_d).unwrap(), d);
+        assert_eq!(got, want, "forward, {ctx}");
+
+        // Forecast integration from the end of the training series.
+        let total = d + big_d * m;
+        let w_future = &want[want.len() - test.len()..];
+        let arima =
+            super::full_integrate_from_tail(w_future, &train[train.len() - total..], d, big_d, m);
+        let sdiff = SeasonalDifferencer::fit(train, m, big_d).unwrap();
+        let diff = Differencer::fit(&sdiff.transform(train), d).unwrap();
+        let public = sdiff.inverse_forecast(&diff.inverse_forecast(w_future));
+        assert_eq!(arima.len(), public.len(), "forecast length, {ctx}");
+        for ((a, b), truth) in arima.iter().zip(public.iter()).zip(test.iter()) {
+            assert!(
+                (a - b).abs() < 1e-8,
+                "forecast, {ctx}: arima={a}, public={b}"
+            );
+            assert!(
+                (b - truth).abs() < 1e-8,
+                "forecast, {ctx}: public={b}, y={truth}"
+            );
+        }
+    }
+}
+
 #[test]
 fn diff_d0_is_identity() {
     let y = vec![1.0, 2.0, 3.0, 4.0];

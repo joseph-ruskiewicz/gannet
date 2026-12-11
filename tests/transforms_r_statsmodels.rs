@@ -2,7 +2,7 @@
 //!
 //!   - `center`        ↔ R `scale(x, center = TRUE, scale = FALSE)`
 //!                       (and `sklearn.preprocessing.StandardScaler(with_std=False)`)
-//!   - `z_score`       ↔ R `scale(x)` (note: R uses sample SD, ddof = 1;
+//!   - `standardize`   ↔ R `scale(x)` (note: R uses sample SD, ddof = 1;
 //!                       sklearn's StandardScaler uses ddof = 0, so we
 //!                       match R here, not sklearn)
 //!   - `min_max_scale` ↔ `sklearn.preprocessing.MinMaxScaler` (default range
@@ -21,7 +21,7 @@
 
 use approx::assert_relative_eq;
 use gannet::error::BoxCoxError;
-use gannet::{box_cox, center, inv_box_cox, min_max_scale, z_score, Lambda};
+use gannet::{box_cox, center, inv_box_cox, min_max_scale, standardize, Lambda};
 
 /// numpy.testing.assert_almost_equal semantics: tolerance = 1.5 * 10^-decimal.
 fn approx_eq(a: f64, b: f64, decimal: i32, ctx: &str) {
@@ -89,19 +89,19 @@ fn center_nan_propagates_per_position() {
 }
 
 // ============================================================================
-// z_score  —  R: scale(x)  (sample SD, ddof = 1)
+// standardize  —  R: scale(x)  (sample SD, ddof = 1)
 // ============================================================================
 
 /// R: `as.vector(scale(c(1,2,3,4,5)))`
 ///    mean = 3, sd = sqrt(2.5) ≈ 1.5811388
 ///    → c(-1.2649110, -0.6324555, 0, 0.6324555, 1.2649110)
 #[test]
-fn z_score_matches_r_scale_integers() {
-    let out = z_score(&[1.0, 2.0, 3.0, 4.0, 5.0]);
+fn standardize_matches_r_scale_integers() {
+    let out = standardize(&[1.0, 2.0, 3.0, 4.0, 5.0]);
     let sd = 2.5_f64.sqrt();
     let expected = [-2.0 / sd, -1.0 / sd, 0.0, 1.0 / sd, 2.0 / sd];
     for (i, (&a, &e)) in out.iter().zip(expected.iter()).enumerate() {
-        approx_eq(a, e, 12, &format!("z_score[{i}]"));
+        approx_eq(a, e, 12, &format!("standardize[{i}]"));
     }
 }
 
@@ -113,8 +113,8 @@ fn z_score_matches_r_scale_integers() {
 ///    → c(-1.403121, -0.467707, -0.467707, -0.467707,
 ///         0.000000,  0.000000,  0.935414,  1.870829)
 #[test]
-fn z_score_matches_r_scale_wikipedia_example() {
-    let out = z_score(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]);
+fn standardize_matches_r_scale_wikipedia_example() {
+    let out = standardize(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]);
     // mean = 5, sum_sq = 32, ddof=1 var = 32/7, sd = sqrt(32/7).
     let sd = (32.0_f64 / 7.0).sqrt();
     let expected = [
@@ -128,16 +128,16 @@ fn z_score_matches_r_scale_wikipedia_example() {
         4.0 / sd,
     ];
     for (i, (&a, &e)) in out.iter().zip(expected.iter()).enumerate() {
-        approx_eq(a, e, 10, &format!("z_score[{i}]"));
+        approx_eq(a, e, 10, &format!("standardize[{i}]"));
     }
 }
 
 /// Output mean ≈ 0 and ddof=1 SD ≈ 1 for a non-constant series — the
 /// defining property of R's `scale()`.
 #[test]
-fn z_score_has_zero_mean_unit_sample_sd() {
+fn standardize_has_zero_mean_unit_sample_sd() {
     let y: Vec<f64> = (1..=20).map(|i| (i as f64).sin() * 5.0 + 3.0).collect();
-    let z = z_score(&y);
+    let z = standardize(&y);
     let n = z.len() as f64;
     let mean: f64 = z.iter().sum::<f64>() / n;
     let var: f64 = z.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0);
@@ -149,15 +149,15 @@ fn z_score_has_zero_mean_unit_sample_sd() {
 /// impl returns 0 at finite positions instead (documented behaviour).
 /// Recording the divergence so a future change is intentional.
 #[test]
-fn z_score_constant_returns_zeros_diverges_from_r() {
-    let out = z_score(&[4.2, 4.2, 4.2, 4.2]);
+fn standardize_constant_returns_zeros_diverges_from_r() {
+    let out = standardize(&[4.2, 4.2, 4.2, 4.2]);
     assert_eq!(out, vec![0.0, 0.0, 0.0, 0.0]);
 }
 
 /// Empty input → empty output.
 #[test]
-fn z_score_empty() {
-    assert_eq!(z_score(&[]), Vec::<f64>::new());
+fn standardize_empty() {
+    assert_eq!(standardize(&[]), Vec::<f64>::new());
 }
 
 // ============================================================================
