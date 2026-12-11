@@ -2,7 +2,8 @@
 
 Fast time-series analysis and feature extraction in pure Rust,
 statsmodels-inspired. LOESS smoothing, STL and classical seasonal
-decomposition, ARIMA, Holt-Winters, and the catch22 feature set.
+decomposition, ARIMA, Holt-Winters, time-series clustering, and the
+catch22 feature set.
 
 ## Documentation
 
@@ -35,7 +36,7 @@ Everything ships in one crate, and Cargo features choose the parts:
 
 | Feature | Default | Module | What it adds |
 | --- | --- | --- | --- |
-| `models` | yes | `gannet::models` | ARIMA, Holt-Winters, Theta, STL forecasting, baselines, linear regression |
+| `models` | yes | `gannet::models` | ARIMA, Holt-Winters, Theta, STL forecasting, baselines, linear regression, clustering |
 | `catch22` | yes | `gannet::transforms::features::catch22` | The catch22 / catch24 feature set. Pulls in `realfft`. |
 | `spectral` | yes | `gannet::stats` | Periodogram, Welch PSD, and FFT helpers. Pulls in `realfft`. |
 | `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `models`. |
@@ -44,7 +45,7 @@ Everything ships in one crate, and Cargo features choose the parts:
 `gannet::transforms` (scalers, power transforms, differencing, LOESS,
 and the STL, MSTL, and classical decompositions), the rest of
 `gannet::stats` (moments, quantiles, rolling windows, `acf`, `pacf`,
-`ccf`), `gannet::metrics` (MAE, RMSE, MAPE, sMAPE, MASE, RMSSE,
+`ccf`, and the DTW, soft-DTW, and shape-based distances), `gannet::metrics` (MAE, RMSE, MAPE, sMAPE, MASE, RMSSE,
 pinball loss), `gannet::splitters` (time-series CV splits), and `gannet::diagnostics` (Ljung-Box; Jarque-Bera, Shapiro-Wilk, and
 Kolmogorov-Smirnov; ARCH-LM, Breusch-Pagan, and White; KPSS, ADF,
 Phillips-Perron, and Zivot-Andrews; QS, Friedman, Kruskal-Wallis,
@@ -123,6 +124,21 @@ For multi-series workloads, enable the `arrow` feature and use the
 batched variants (`stl_batch`, `loess_batch`, `seasonal_decompose_batch`)
 — see the [Apache Arrow interop](#apache-arrow-interop) section below.
 
+Cluster series by shape, with DTW so that shifted or stretched copies
+land together:
+
+```rust
+use gannet::stats::Metric;
+use gannet::{kmeans, KMeansOpts};
+
+let fit = kmeans(
+    &series, // a Vec<Vec<f64>>. Lengths may differ under DTW.
+    KMeansOpts::new(3).with_metric(Metric::Dtw { window: Some(10) }).with_n_init(5),
+)?;
+// fit.labels[i] is the cluster of series i. fit.centroids are DBA averages.
+let labels = fit.predict(&new_series)?;
+```
+
 ## Features
 
 - **LOESS** — single-pass tricube-weighted local polynomial smoother
@@ -174,6 +190,17 @@ batched variants (`stl_batch`, `loess_batch`, `seasonal_decompose_batch`)
   `lag_regression` regresses a series on its own lags, with optional
   rolling means, trend, seasonal dummies, Fourier terms, and outside
   regressors, and forecasts recursively with intervals.
+- **Clustering** — `kmeans` under Euclidean, DTW (with DTW barycenter
+  averaging), or soft-DTW. `kshape` for shapes that differ by shift and
+  scale, and `kmedoids` (PAM with FasterPAM swaps) under any distance.
+  Every fit has `predict` for new series. The barycenters (`dba`,
+  `soft_dtw_barycenter`, `shape_extraction`) are public, and
+  `silhouette_score` and `adjusted_rand_index` score the result. Seeded,
+  with results that don't depend on the thread count.
+- **Elastic distances** — `dtw` (with a Sakoe-Chiba window and the
+  alignment path), `soft_dtw` and its divergence, the shape-based
+  distance `sbd` (FFT, with the best shift), the `lb_keogh` lower
+  bound, and parallel `pairwise_distances` / `cross_distances`.
 - **Transforms** — `center`, `standardize`, `min_max_scale`,
   `robust_scale`, `quantile_transform`, `box_cox`, `yeo_johnson`,
   `difference`, and `seasonal_difference`, each with a fitted type
@@ -917,6 +944,37 @@ totalling about 250 MB on top of NumPy. `gannet_ts` covers them in
 15.9 MB (a 4.7 MB wheel), most of which is the Polars plugin runtime.
 A static Rust binary that runs ADF and KPSS is 0.49 MB; one that runs
 catch22 is 1.26 MB.
+
+### Clustering and distances vs tslearn, aeon, dtaidistance, kmedoids
+
+Milliseconds per call, median of warmed runs, one thread on both sides,
+Apple M2 Pro, rustc 1.100.1, tslearn 0.10.0, dtaidistance 2.5.1 (C),
+aeon 1.6.0, kmedoids 0.5.5, measured 2026-12-11 on an idle machine.
+Random-walk inputs unless noted. Rows where gannet loses are bolded.
+
+| Operation | size | gannet | reference | library | gannet is |
+| --- | ---: | ---: | ---: | --- | ---: |
+| dtw | n=1 000 | 1.11 | 3.93 | aeon | 3.5× faster |
+| dtw | n=1 000 | 1.11 | 5.50 | dtaidistance | 4.9× faster |
+| dtw (window 500) | n=5 000 | 5.32 | 18.7 | aeon | 3.5× faster |
+| pairwise dtw | 200 × 256 | 1 444 | 4 799 | aeon | 3.3× faster |
+| pairwise sbd | 1 000 × 256 | 744 | 17 268 | aeon | 23.2× faster |
+| dba (10 passes) | 100 × 256 | 75.4 | 460 | tslearn | 6.1× faster |
+| kmeans, DTW (TwoPatterns, 1 start) | 300 × 128, k=4 | 333 | 3 929 | tslearn | 11.8× faster |
+| kshape (1 start) | 1 000 × 256, k=5 | 324 | 4 416 | aeon | 13.6× faster |
+| kmedoids_precomputed (Euclidean, Gaussian blobs) | 2 000 × 2 000, k=10 | 52.8 | 27.8 | kmedoids (FasterPAM, random init) | **1.9× slower** |
+
+On 12 threads gannet's pairwise DTW takes 167 ms against
+dtaidistance's OpenMP 697 ms, and `kmedoids_precomputed` takes 25.1 ms.
+The k-means and k-Shape rows time whole fits, and the libraries ran
+different numbers of iterations (k-means: gannet 7, tslearn 6).
+
+Every distance matches tslearn, dtaidistance and aeon to within
+`1e-10` (largest difference 6.2e-11, on soft-DTW). DTW k-means
+reaches the same quality as tslearn's: over 50 single starts on ECG200,
+GunPoint and Trace the mean inertias are within 1% of each other
+(1029.4 vs 1035.7, 188.7 vs 188.2, 101.7 vs 100.7). Full parity, quality and timing tables are in
+[`benchmarks/clustering/RESULTS.md`](benchmarks/clustering/RESULTS.md).
 
 ## Roadmap
 

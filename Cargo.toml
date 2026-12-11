@@ -67,6 +67,14 @@ name = "bench_catch22"
 required-features = ["catch22"]
 
 [[example]]
+name = "bench_clustering"
+required-features = ["models"]
+
+[[example]]
+name = "clustering"
+required-features = ["models"]
+
+[[example]]
 name = "bench_stats"
 required-features = ["models", "spectral"]
 
