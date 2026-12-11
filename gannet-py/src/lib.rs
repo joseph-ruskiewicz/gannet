@@ -5,6 +5,7 @@
 //! - functions on NumPy arrays, wrapped by `gannet_ts/__init__.py`;
 //! - Polars expression plugins, wrapped by `gannet_ts/polars.py`.
 
+mod clustering;
 mod core;
 mod expressions;
 
@@ -717,6 +718,7 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(run_test, m)?)?;
     m.add_function(wrap_pyfunction!(catch_batch, m)?)?;
     m.add_function(wrap_pyfunction!(catch_names, m)?)?;
+    clustering::register(m)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

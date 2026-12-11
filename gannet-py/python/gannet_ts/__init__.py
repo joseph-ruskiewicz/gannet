@@ -2,7 +2,9 @@
 
 The functions here take any one-dimensional sequence of numbers (a
 list, a NumPy array, a pandas or Polars column) and return plain Python
-objects holding NumPy arrays.
+objects holding NumPy arrays. The clustering functions take a
+collection of series: a 2-D array with one series per row, or a list
+of 1-D arrays that may differ in length.
 
 For Polars expressions that run inside ``group_by`` and lazy queries,
 see :mod:`gannet_ts.polars`.
@@ -270,6 +272,31 @@ __all__ = [
     "winkler_score",
     "yeo_johnson",
     "zivot_andrews",
+    "KMeans",
+    "KMedoids",
+    "KMedoidsAssignment",
+    "KShape",
+    "adjusted_rand_index",
+    "cross_distances",
+    "dba",
+    "dtw",
+    "dtw_path",
+    "euclidean",
+    "euclidean_barycenter",
+    "kmeans",
+    "kmedoids",
+    "kmedoids_precomputed",
+    "kshape",
+    "lb_keogh",
+    "pairwise_distances",
+    "sbd",
+    "sbd_with_shift",
+    "shape_extraction",
+    "silhouette_samples",
+    "silhouette_score",
+    "soft_dtw",
+    "soft_dtw_barycenter",
+    "soft_dtw_divergence",
 ]
 
 
@@ -565,3 +592,408 @@ def ocsb(y: ArrayLike, period: int) -> OcsbResult:
     """OCSB test. The null hypothesis is a seasonal unit root, so
     ``seasonal_unit_root`` true means take a seasonal difference."""
     return OcsbResult(*_internal.ocsb(_series(y), period))
+
+
+# ---- Distances and clustering ---------------------------------------------
+
+
+def _collection(series):
+    """A 2-D array with one series per row, or a list of 1-D arrays."""
+    if isinstance(series, np.ndarray) and series.dtype != object:
+        if series.ndim != 2:
+            raise ValueError(
+                f"expected a 2-D array with one series per row, or a list of series; got shape {series.shape}"
+            )
+        return np.ascontiguousarray(series, dtype=np.float64)
+    return [_series(s) for s in series]
+
+
+def _labels(labels) -> np.ndarray:
+    """Labels of any kind, renumbered 0, 1, 2, … in sorted order."""
+    values = np.asarray(labels)
+    if values.ndim != 1:
+        raise ValueError(f"expected one label per series, got shape {values.shape}")
+    return np.unique(values, return_inverse=True)[1].reshape(-1).astype(np.int64)
+
+
+def _square(dist) -> np.ndarray:
+    values = np.ascontiguousarray(dist, dtype=np.float64)
+    if values.ndim != 2 or values.shape[0] != values.shape[1]:
+        raise ValueError(f"expected a square distance matrix, got shape {values.shape}")
+    return values
+
+
+def euclidean(x, y) -> float:
+    """Euclidean distance between two series of the same length."""
+    return _internal.euclidean(_series(x), _series(y))
+
+
+def dtw(x, y, *, window: int | None = None) -> float:
+    """Dynamic time warping distance.
+
+    DTW lines the two series up by stretching and squeezing time before
+    comparing them, so the same shape a few steps late is close. The
+    result is the square root of the summed squared differences along
+    the best alignment, as in tslearn. The series may differ in length.
+
+    ``window`` is the Sakoe-Chiba radius: point ``i`` of ``x`` may only
+    match points ``i - window`` to ``i + window`` of ``y``. It keeps the
+    alignment from pairing far-apart times and cuts the cost. ``None``
+    allows any warping. When the lengths differ the band is slanted to
+    run from corner to corner: for ``x`` longer than ``y`` by ``d``,
+    point ``i`` may match ``i - d - window`` to ``i + window``, as in
+    tslearn and dtaidistance.
+    """
+    return _internal.dtw(_series(x), _series(y), window)
+
+
+def dtw_path(x, y, *, window: int | None = None) -> tuple[float, np.ndarray]:
+    """DTW distance and the alignment behind it.
+
+    The path is an integer array with one ``(i, j)`` row per matched
+    pair, meaning ``x[i]`` is matched with ``y[j]``. It runs from
+    ``(0, 0)`` to ``(len(x) - 1, len(y) - 1)``.
+    """
+    return _internal.dtw_path(_series(x), _series(y), window)
+
+
+def soft_dtw(x, y, *, gamma: float = 1.0) -> float:
+    """Soft-DTW (Cuturi and Blondel, 2017), a smooth version of squared
+    DTW. Smaller ``gamma`` is closer to DTW squared. The value can be
+    negative and is not zero for a series against itself. Use
+    :func:`soft_dtw_divergence` when that matters."""
+    return _internal.soft_dtw(_series(x), _series(y), gamma)
+
+
+def soft_dtw_divergence(x, y, *, gamma: float = 1.0) -> float:
+    """Soft-DTW with its self-similarity removed. Zero for equal series
+    and positive otherwise."""
+    return _internal.soft_dtw_divergence(_series(x), _series(y), gamma)
+
+
+def sbd(x, y) -> float:
+    """Shape-based distance (Paparrizos and Gravano, 2015).
+
+    Slides one series along the other and keeps the best normalised
+    cross-correlation. The result is between 0 and 2: 0 for the same
+    shape at any shift and any positive scale. It does not remove a
+    level offset, so standardise the series first unless the level
+    matters. A series of all zeros is at distance 1 from anything.
+    """
+    return _internal.sbd_with_shift(_series(x), _series(y))[0]
+
+
+def sbd_with_shift(x, y) -> tuple[float, int]:
+    """:func:`sbd` and the shift that achieves it: move ``y`` right by
+    that many steps (left when negative) to line it up with ``x``."""
+    return _internal.sbd_with_shift(_series(x), _series(y))
+
+
+def lb_keogh(x, y, window: int) -> float:
+    """LB_Keogh, a cheap lower bound on :func:`dtw` with the same
+    ``window``. The series must be the same length. In a
+    nearest-neighbour search, skip any candidate whose bound already
+    exceeds the best distance found."""
+    return _internal.lb_keogh(_series(x), _series(y), window)
+
+
+def pairwise_distances(series, metric: str = "dtw", *, window: int | None = None, gamma: float = 1.0) -> np.ndarray:
+    """Distance between every pair of series, as an ``n × n`` array.
+
+    ``series`` is a 2-D array with one series per row, or a list of
+    1-D arrays that may differ in length. ``metric`` is ``"euclidean"``,
+    ``"dtw"``, ``"soft_dtw"``, or ``"sbd"``. ``window`` applies to DTW
+    and ``gamma`` to soft-DTW. Runs in parallel.
+
+    Under soft-DTW the diagonal holds each series against itself, which
+    is not zero.
+    """
+    return _internal.pairwise_distances(_collection(series), metric, window, gamma)
+
+
+def cross_distances(a, b, metric: str = "dtw", *, window: int | None = None, gamma: float = 1.0) -> np.ndarray:
+    """Distance from every series in ``a`` to every series in ``b``, as
+    a ``len(a) × len(b)`` array. Options as in :func:`pairwise_distances`."""
+    return _internal.cross_distances(_collection(a), _collection(b), metric, window, gamma)
+
+
+def euclidean_barycenter(series) -> np.ndarray:
+    """Pointwise mean of series of the same length."""
+    return _internal.euclidean_barycenter(_collection(series))
+
+
+def _start(init, weights):
+    if weights is not None and init is None:
+        raise ValueError("`weights` needs `init`, the series to start from")
+    return (
+        None if init is None else _series(init),
+        None if weights is None else _series(weights),
+    )
+
+
+def dba(
+    series,
+    *,
+    window: int | None = None,
+    max_iter: int = 30,
+    tol: float = 1e-5,
+    init=None,
+    weights=None,
+) -> np.ndarray:
+    """DTW barycenter averaging (Petitjean et al., 2011).
+
+    The average of series that are out of step with each other. A
+    pointwise mean smears their common shape flat. DBA aligns each
+    series to the average by DTW and averages the aligned points, so the
+    shape survives. The series may differ in length.
+
+    By default the start, and so the length of the result, is the input
+    closest to the rest. Pass ``init`` to choose it, and ``weights``
+    (one per series) to count some series more than others. Stops after
+    ``max_iter`` passes or once a pass improves the cost by less than
+    ``tol``.
+    """
+    init, weights = _start(init, weights)
+    return _internal.dba(_collection(series), window, max_iter, tol, init, weights)
+
+
+def soft_dtw_barycenter(
+    series,
+    *,
+    gamma: float = 1.0,
+    max_iter: int = 30,
+    tol: float = 1e-5,
+    init=None,
+    weights=None,
+) -> np.ndarray:
+    """The series with the smallest summed :func:`soft_dtw` to the
+    inputs, found by L-BFGS. Small ``gamma`` behaves like :func:`dba`,
+    larger values give a smoother average. ``init`` and ``weights`` work
+    as in :func:`dba`."""
+    init, weights = _start(init, weights)
+    return _internal.soft_dtw_barycenter(_collection(series), gamma, max_iter, tol, init, weights)
+
+
+def shape_extraction(series, *, reference=None) -> np.ndarray:
+    """The averaging step of k-Shape.
+
+    Standardises the series, shifts each to line up with ``reference``
+    by its best cross-correlation, and returns the standardised series
+    most correlated with all of them. Without ``reference`` the series
+    are taken as already aligned. All must be the same length.
+    """
+    reference = None if reference is None else _series(reference)
+    return _internal.shape_extraction(_collection(series), reference)
+
+
+class _Clustering:
+    """What every fitted clustering model holds."""
+
+    def __init__(self, model):
+        self._model = model
+        #: The cluster of each input series, in ``0 .. k - 1``.
+        self.labels: np.ndarray = model.labels()
+        #: Sum over the series of the cost to their cluster's centre.
+        #: Lower is tighter. Compare it between fits on the same data.
+        self.inertia: float = model.inertia()
+        #: Iterations run by the start that was kept.
+        self.n_iter: int = model.n_iter()
+        #: Whether that start settled before ``max_iter``.
+        self.converged: bool = model.converged()
+
+    @property
+    def k(self) -> int:
+        """Number of clusters."""
+        return len(self._model.centers())
+
+    def predict(self, series) -> np.ndarray:
+        """The cluster of each new series: the one whose centre is
+        nearest. Takes the same input as the fit."""
+        return self._model.predict(_collection(series))
+
+    def distances(self, series) -> np.ndarray:
+        """Distance from each new series to each cluster's centre, one
+        row per series and one column per cluster."""
+        return self._model.distances(_collection(series))
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(k={self.k}, inertia={self.inertia:.6g}, converged={self.converged})"
+
+
+class KMeans(_Clustering):
+    """A fitted k-means clustering, from :func:`kmeans`."""
+
+    def __init__(self, model):
+        super().__init__(model)
+        #: One centroid per cluster. Under DTW and soft-DTW their
+        #: lengths can differ when the inputs do. ``np.stack`` them when
+        #: they agree.
+        self.centroids: list[np.ndarray] = model.centers()
+
+
+class KShape(_Clustering):
+    """A fitted k-Shape clustering, from :func:`kshape`."""
+
+    def __init__(self, model):
+        super().__init__(model)
+        #: One centroid per cluster, standardised to zero mean and unit
+        #: variance.
+        self.centroids: list[np.ndarray] = model.centers()
+
+
+class KMedoids(_Clustering):
+    """A fitted k-medoids clustering, from :func:`kmedoids`."""
+
+    def __init__(self, model):
+        super().__init__(model)
+        #: A copy of each cluster's medoid series.
+        self.medoids: list[np.ndarray] = model.centers()
+        #: The position of each medoid in the input.
+        self.medoid_indices: np.ndarray = model.medoid_indices()
+
+
+@dataclass(frozen=True)
+class KMedoidsAssignment:
+    """k-medoids on a distance matrix, from :func:`kmedoids_precomputed`."""
+
+    #: The cluster of each row.
+    labels: np.ndarray
+    #: The row of each cluster's medoid.
+    medoids: np.ndarray
+    #: Sum over the rows of the distance to their medoid.
+    inertia: float
+    #: Swaps made by the start that was kept.
+    n_iter: int
+    #: Whether that start reached a point where no swap helps.
+    converged: bool
+
+
+def kmeans(
+    series,
+    k: int,
+    *,
+    metric: str = "euclidean",
+    window: int | None = None,
+    gamma: float = 1.0,
+    max_iter: int = 50,
+    n_init: int = 1,
+    tol: float = 1e-6,
+    seed: int = 0,
+    barycenter_iter: int = 10,
+) -> KMeans:
+    """k-means clustering of time series.
+
+    ``series`` is a 2-D array with one series per row, or a list of 1-D
+    arrays. Starts from ``k`` seeds chosen by greedy k-means++ (each
+    centre is the best of a few candidates), then alternates between
+    assigning each series to its nearest centroid and averaging each
+    cluster. It stops once an iteration lowers the inertia by less than
+    ``tol``, relatively. Under ``"euclidean"`` it also stops when the
+    labels repeat. Under ``"dtw"`` and ``"soft_dtw"`` it doesn't, since
+    the centroids keep improving after the labels settle.
+
+    - ``metric="euclidean"`` compares point by point and averages with
+      the mean. Fast, and right when the series are aligned in time.
+      They must all be the same length.
+    - ``metric="dtw"`` compares by :func:`dtw` and averages with
+      :func:`dba`. Use it for series that share a shape but are shifted
+      or stretched. The series may differ in length. A ``window`` cuts
+      the cost and often gives better clusters.
+    - ``metric="soft_dtw"`` compares by :func:`soft_dtw` with smoothing
+      ``gamma`` and averages with :func:`soft_dtw_barycenter`.
+
+    ``n_init`` starts are run from seeds ``seed``, ``seed + 1``, … and
+    the one with the lowest inertia is kept. The same seed gives the
+    same result. ``barycenter_iter`` caps the averaging passes per
+    iteration. For shapes that differ only by shift and scale,
+    :func:`kshape` is faster.
+
+    Raises ``ValueError`` when fewer than ``k`` of the series differ
+    under the metric.
+    """
+    return KMeans(
+        _internal.kmeans(
+            _collection(series), k, metric, window, gamma, max_iter, n_init, tol, seed, barycenter_iter
+        )
+    )
+
+
+def kshape(series, k: int, *, max_iter: int = 100, n_init: int = 1, seed: int = 0) -> KShape:
+    """k-Shape clustering (Paparrizos and Gravano, 2015).
+
+    Clusters by :func:`sbd`, which ignores shift and scale. Every series
+    is standardised first. All must be the same length. Each comparison
+    is an FFT, so it scales to long series. It does not handle
+    stretching: for that use :func:`kmeans` with ``metric="dtw"``.
+    ``n_init`` and ``seed`` work as in :func:`kmeans`, and so does the
+    ``ValueError`` when fewer than ``k`` series differ in shape.
+    """
+    return KShape(_internal.kshape(_collection(series), k, max_iter, n_init, seed))
+
+
+def kmedoids(
+    series,
+    k: int,
+    *,
+    metric: str = "dtw",
+    window: int | None = None,
+    gamma: float = 1.0,
+    max_iter: int = 100,
+    n_init: int = 1,
+    seed: int = 0,
+    init: str = "build",
+) -> KMedoids:
+    """k-medoids clustering by PAM.
+
+    Each cluster's centre is one of the input series: the member with
+    the smallest total distance to the rest. Any ``metric`` works
+    (``"euclidean"``, ``"dtw"``, ``"soft_dtw"``, ``"sbd"``), the centres
+    are real series, and outliers pull them less than they pull a mean.
+    The cost is the full pairwise distance matrix, so memory grows with
+    the square of the number of series.
+
+    With ``init="build"`` the first start is PAM's deterministic BUILD
+    step and further starts (``n_init > 1``) use greedy k-means++ seeds
+    from ``seed``. With ``init="random"`` every start is ``k`` series
+    drawn uniformly at random: faster on a large collection, but the
+    result depends on ``seed`` and one start can end worse than BUILD
+    would. Swaps are made eagerly, as in FasterPAM.
+    """
+    return KMedoids(
+        _internal.kmedoids(_collection(series), k, metric, window, gamma, max_iter, n_init, seed, init)
+    )
+
+
+def kmedoids_precomputed(
+    dist, k: int, *, max_iter: int = 100, n_init: int = 1, seed: int = 0, init: str = "build"
+) -> KMedoidsAssignment:
+    """k-medoids on a distance matrix you already have, such as one from
+    :func:`pairwise_distances`. It must be square and symmetric, with
+    finite, non-negative entries and zeros on the diagonal. ``init`` is
+    ``"build"`` or ``"random"``, as in :func:`kmedoids`."""
+    return KMedoidsAssignment(*_internal.kmedoids_precomputed(_square(dist), k, max_iter, n_init, seed, init))
+
+
+def silhouette_samples(dist, labels) -> np.ndarray:
+    """Silhouette of each series, from a square distance matrix and a
+    label per row.
+
+    Near 1 when a series sits well inside its cluster, near 0 on a
+    boundary, negative when another cluster is closer. A series alone in
+    its cluster scores 0. Needs at least two clusters. The matrix must
+    have non-negative entries, so a raw soft-DTW matrix does not work.
+    """
+    return _internal.silhouette_samples(_square(dist), _labels(labels))
+
+
+def silhouette_score(dist, labels) -> float:
+    """Mean of :func:`silhouette_samples`. Higher is better. Fit several
+    values of ``k`` and keep the one that scores highest."""
+    return _internal.silhouette_score(_square(dist), _labels(labels))
+
+
+def adjusted_rand_index(a, b) -> float:
+    """Agreement between two labelings of the same series, corrected for
+    chance. 1 means they agree up to renaming the clusters, and random
+    labels score near 0. Labels can be any values that sort."""
+    return _internal.adjusted_rand_index(_labels(a), _labels(b))

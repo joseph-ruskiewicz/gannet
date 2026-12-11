@@ -303,6 +303,55 @@ fc = model.forecast(exog_future=next_promo)
 fc = gt.lag_regression_forecast(y, 12, lags=[1, 2, 12])
 ```
 
+`detect_period` reads the period off peaks in the autocorrelation. It
+is a heuristic, so check its answer before relying on it.
+
+### Clustering
+
+Group series by shape, with no labels. A collection of series is a
+2-D array with one series per row, or a list of 1-D arrays that may
+differ in length.
+
+```python
+fit = gt.kshape(X, 3)                      # shape-based, ignores shift and scale
+fit = gt.kmeans(X, 3, metric="dtw", window=10, n_init=4)   # DTW with DBA averaging
+fit = gt.kmedoids(series, 3, metric="dtw") # centres are actual series
+
+fit.labels                  # cluster of each series
+fit.centroids               # fit.medoids for k-medoids
+fit.inertia, fit.converged
+fit.predict(new_series)     # nearest centre for unseen series
+fit.distances(new_series)   # one row per series, one column per cluster
+```
+
+`kmeans` takes `metric="euclidean"` (the default, equal lengths only),
+`"dtw"`, or `"soft_dtw"`. `kshape` needs equal lengths. `kmedoids`
+works with any metric, including `"sbd"`. The same `seed` gives the
+same clusters.
+
+The distances and averages are there on their own too:
+
+```python
+gt.dtw(x, y, window=5)
+d, path = gt.dtw_path(x, y)
+gt.soft_dtw(x, y, gamma=0.1)
+gt.sbd(x, y)                               # 0 for the same shape at any shift
+
+D = gt.pairwise_distances(series, "dtw")   # n x n, in parallel
+gt.kmedoids_precomputed(D, 3)
+
+gt.dba(series)                             # DTW barycenter
+gt.soft_dtw_barycenter(series, gamma=0.1)
+gt.shape_extraction(X)                     # k-Shape's centroid
+```
+
+Pick `k` with the silhouette, or score against known classes:
+
+```python
+gt.silhouette_score(D, fit.labels)         # higher is better
+gt.adjusted_rand_index(fit.labels, classes)
+```
+
 ## In Polars
 
 The same functions as expressions, under the same names. They run
@@ -507,6 +556,23 @@ Fit a lag regression per group and read its coefficients:
 )
 # store | intercept | terms | coefficients | r_squared | sigma2 | df_residual, one row per term
 ```
+
+Cluster a column that holds one series per row, as a `List` or `Array`
+of numbers. Each row gets a `UInt32` label:
+
+```python
+df.with_columns(cluster=gp.kshape("series", k=3))
+df.with_columns(cluster=gp.kmeans("series", k=3, metric="dtw").over("store"))
+```
+
+`gp.kmedoids` works the same way. Compare two such columns row by row:
+
+```python
+df.with_columns(d=gp.dtw("a", "b", window=5))   # also gp.soft_dtw, gp.sbd
+```
+
+A null inside a series is an error. In the pair distances a null row
+gives null.
 
 ### `by` and `every`
 
