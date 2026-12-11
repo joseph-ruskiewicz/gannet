@@ -1076,3 +1076,113 @@ fn css_standard_errors_match_r() {
         assert!((got - want).abs() < tol, "{name}: {got}, R gives {want}");
     }
 }
+
+/// A trend, a yearly cycle, and noise: 240 months.
+fn seasonal_test_series() -> Vec<f64> {
+    let mut state = 42u64;
+    (0..240)
+        .map(|t| {
+            let t = t as f64;
+            50.0 + 0.3 * t
+                + 6.0 * (2.0 * std::f64::consts::PI * t / 12.0).sin()
+                + css_test_noise(&mut state)
+        })
+        .collect()
+}
+
+/// An ARMA(2, 1) around 10: 600 values.
+fn arma_test_series() -> Vec<f64> {
+    let mut state = 7u64;
+    let n = 600;
+    let e: Vec<f64> = (0..n).map(|_| css_test_noise(&mut state)).collect();
+    let mut y = vec![0.0f64; n];
+    for t in 2..n {
+        y[t] = 0.6 * y[t - 1] - 0.2 * y[t - 2] + e[t] + 0.4 * e[t - 1];
+    }
+    y.iter().map(|v| v + 10.0).collect()
+}
+
+fn assert_near(name: &str, got: f64, want: f64, tol: f64) {
+    assert!((got - want).abs() < tol, "{name}: {got}, R gives {want}");
+}
+
+#[test]
+fn css_fit_of_the_airline_model_matches_r() {
+    // R: arima(ts(y, frequency = 12), order = c(0, 1, 1),
+    //          seasonal = c(0, 1, 1), method = "CSS").
+    // The MA terms reach back 13 steps. Conditioning on those, as
+    // gannet once did, drops 13 of the 227 differences and lands on
+    // other coefficients.
+    let opts = ArimaOpts::new(0, 1, 1)
+        .with_seasonal_d(1)
+        .with_seasonal_q(1)
+        .with_seasonal_period(12)
+        .with_include_constant(false)
+        .with_method(ArimaMethod::Css);
+    let fit = arima(&seasonal_test_series(), opts).unwrap();
+    assert_eq!(fit.n_obs, 227);
+    assert_near("theta", fit.theta[0], -0.8080229622, 1e-4);
+    assert_near("seasonal theta", fit.seasonal_theta[0], -0.687613675, 1e-4);
+    assert_near("theta se", fit.theta_se[0], 0.03253155788, 1e-4);
+    assert_near(
+        "seasonal theta se",
+        fit.seasonal_theta_se[0],
+        0.05387669597,
+        1e-4,
+    );
+    assert_near("sigma2", fit.sigma2, 1.490315606, 1e-5);
+    assert_near("log-likelihood", fit.log_likelihood, -367.3841752, 1e-4);
+    assert_near("aic", fit.aic, 740.7683504, 2e-4);
+    assert_near("aicc", fit.aicc, 740.8759737, 2e-4);
+    assert_near("bic", fit.bic, 751.0432005, 2e-4);
+}
+
+#[test]
+fn log_likelihood_and_criteria_match_r() {
+    // R: arima(y, order = c(2, 0, 1), method = m), with
+    // k = length(coef) + 1, n = nobs, aic = -2 loglik + 2 k,
+    // aicc = aic + 2 k (k + 1) / (n - k - 1), bic = aic + k (log(n) - 2).
+    let y = arma_test_series();
+    for (method, sigma2, log_lik, aic, aicc, bic) in [
+        (
+            ArimaMethod::Css,
+            1.027532435,
+            -859.5111902,
+            1729.02238,
+            1729.12339,
+            1751.007029,
+        ),
+        (
+            ArimaMethod::Mle,
+            1.024091102,
+            -859.0027158,
+            1728.005432,
+            1728.106442,
+            1749.99008,
+        ),
+    ] {
+        let fit = arima(&y, ArimaOpts::new(2, 0, 1).with_method(method)).unwrap();
+        assert_eq!(fit.n_obs, 600);
+        assert_near("sigma2", fit.sigma2, sigma2, 1e-4);
+        assert_near("log-likelihood", fit.log_likelihood, log_lik, 2e-3);
+        assert_near("aic", fit.aic, aic, 4e-3);
+        assert_near("aicc", fit.aicc, aicc, 4e-3);
+        assert_near("bic", fit.bic, bic, 4e-3);
+    }
+    // The exact likelihood of a seasonal model, where the start-up
+    // variances matter most.
+    let opts = ArimaOpts::new(0, 1, 1)
+        .with_seasonal_d(1)
+        .with_seasonal_q(1)
+        .with_seasonal_period(12)
+        .with_include_constant(false)
+        .with_method(ArimaMethod::Mle);
+    let fit = arima(&seasonal_test_series(), opts).unwrap();
+    assert_near(
+        "airline log-likelihood",
+        fit.log_likelihood,
+        -346.6021945,
+        5e-3,
+    );
+    assert_near("airline aicc", fit.aicc, 699.3120124, 1e-2);
+}
