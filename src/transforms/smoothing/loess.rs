@@ -42,7 +42,7 @@ pub fn loess_at(y: &[f64], xq: f64, span: f64, degree: u8) -> Result<f64, LoessE
     Ok(local_poly_fit_at_xf64(y, xq, window, degree_us))
 }
 
-// Internal helpers below are `pub(crate)` so `models::seasonal::stl` (Task 4)
+// Internal helpers below are `pub(crate)` so `transforms::decomposition::stl` (Task 4)
 // can reuse the LOESS primitives without re-exporting them publicly.
 
 /// Window of size `k` (clipped to `n`) centred around the integer floor of

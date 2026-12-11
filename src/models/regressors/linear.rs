@@ -101,7 +101,7 @@ impl RegressionFit {
     /// all of the same length. Returns one prediction per row.
     ///
     /// ```
-    /// use gannet::models::regression::{linear_regression, RegressionOpts};
+    /// use gannet::models::regressors::{linear_regression, RegressionOpts};
     ///
     /// let x = [1.0, 2.0, 3.0, 4.0];
     /// let y = [3.1, 4.9, 7.2, 8.8];
@@ -179,7 +179,7 @@ impl RegressionFit {
 /// scikit-learn's `LinearRegression`.
 ///
 /// ```
-/// use gannet::models::regression::{linear_regression, RegressionOpts};
+/// use gannet::models::regressors::{linear_regression, RegressionOpts};
 ///
 /// // y = 1 + 2·a − b, with a little noise.
 /// let a = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
@@ -258,7 +258,7 @@ pub fn linear_regression(
 /// would, which overstates the terms a ridge fit uses.
 ///
 /// ```
-/// use gannet::models::regression::{ridge, RegressionOpts};
+/// use gannet::models::regressors::{ridge, RegressionOpts};
 ///
 /// // Two copies of the same regressor: least squares can't split them.
 /// let a = [1.0, 2.0, 3.0, 4.0, 5.0];
@@ -365,7 +365,7 @@ const LASSO_MAX_SWEEPS: usize = 100_000;
 /// `sigma2` and `df_residual` count terms as least squares would.
 ///
 /// ```
-/// use gannet::models::regression::{lasso, RegressionOpts};
+/// use gannet::models::regressors::{lasso, RegressionOpts};
 ///
 /// // y depends on a, not on b.
 /// let a = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];

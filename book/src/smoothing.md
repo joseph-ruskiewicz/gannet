@@ -88,3 +88,20 @@ enabled, `arrow_compat::loess_batch` routes through a hand-rolled
 - `NonFinite` — `y` contains a `NaN` or `±Inf`. Clean the input first
   (see [transforms](./transforms.md)) or use the [Polars adapter](./polars.md)
   with `Missing::Interpolate`.
+
+## Simple moving average
+
+`sma(y, window)` is a centred moving average the same length as `y`,
+with `NaN` at the first and last `window / 2` positions. An even
+`window` uses the 2×m form, which weights the two end points by half so
+the average stays centred. It matches R
+`forecast::ma(y, order = window, centre = TRUE)` and is the trend
+estimate inside [`seasonal_decompose`](./seasonal_decompose.md).
+
+```rust,no_run
+use gannet::sma;
+
+let trend = sma(&y, 12);
+```
+
+For a trailing window, use `gannet::stats::rolling_mean`.

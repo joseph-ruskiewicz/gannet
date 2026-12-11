@@ -23,6 +23,7 @@
 
 mod correlation;
 mod descriptive;
+pub(crate) mod distributions;
 #[cfg(feature = "spectral")]
 mod spectral;
 

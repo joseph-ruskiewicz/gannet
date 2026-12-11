@@ -25,13 +25,11 @@
 //! needs seasonal differencing.
 //!
 //! `seasonal_strength` is a measure, not a test: Hyndman's
-//! strength of seasonality, from 0 (none) to 1 (strong). It decomposes
-//! the series, so it needs the `models` Cargo feature.
+//! strength of seasonality, from 0 (none) to 1 (strong).
 
 use super::dist::chi2_sf;
 use super::stationarity::LagSelection;
-#[cfg(feature = "models")]
-use crate::models::seasonal;
+use crate::transforms::decomposition;
 use crate::validation::has_non_finite;
 
 /// Result of a test for the presence of seasonality ([`qs_test`],
@@ -762,7 +760,6 @@ fn invert_spd(a: &[f64], p: usize) -> Option<Vec<f64>> {
     Some(inv)
 }
 
-#[cfg(feature = "models")]
 /// Hyndman's strength-of-seasonality measure (Forecasting: Principles
 /// and Practice, §6.7). Decomposes `y` into trend + seasonal + remainder
 /// via classical additive decomposition, then returns
@@ -780,8 +777,8 @@ pub fn seasonal_strength(y: &[f64], period: u32) -> f64 {
     if period < 2 {
         return 0.0;
     }
-    let opts = seasonal::SeasonalDecomposeOpts::new(period);
-    let dec = match seasonal::seasonal_decompose(y, opts) {
+    let opts = decomposition::SeasonalDecomposeOpts::new(period);
+    let dec = match decomposition::seasonal_decompose(y, opts) {
         Ok(d) => d,
         Err(_) => return 0.0,
     };
@@ -1157,7 +1154,6 @@ mod tests {
         2.0547333970524218,
     ];
 
-    #[cfg(feature = "models")]
     #[test]
     fn seasonal_strength_high_for_seasonal_series() {
         let period = 12;
@@ -1174,7 +1170,6 @@ mod tests {
         assert!(s > 0.6, "expected strong seasonality (>0.6), got {s}");
     }
 
-    #[cfg(feature = "models")]
     #[test]
     fn seasonal_strength_low_for_noise() {
         let mut s_rng = 1u64;

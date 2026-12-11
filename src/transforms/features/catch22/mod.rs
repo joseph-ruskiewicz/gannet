@@ -8,7 +8,7 @@
 //! to ~`1e-6` relative tolerance on multiple seeded inputs.
 //!
 //! ```ignore
-//! use gannet::features::catch22::catch22_named;
+//! use gannet::transforms::features::catch22::catch22_named;
 //!
 //! let y: Vec<f64> = (0..200).map(|i| (i as f64).sin()).collect();
 //! for (name, v) in catch22_named(&y) {
@@ -37,7 +37,7 @@
 //! arrays: `panel[Feature::Trev.index()]`.
 //!
 //! ```
-//! use gannet::features::catch22::{catch22_batch, Catch22, Feature};
+//! use gannet::transforms::features::catch22::{catch22_batch, Catch22, Feature};
 //!
 //! let series: Vec<Vec<f64>> = (1..=40)
 //!     .map(|k| (0..256).map(|i| (i as f64 * 0.03 * k as f64).sin()).collect())

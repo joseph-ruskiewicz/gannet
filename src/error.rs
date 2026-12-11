@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-/// Errors returned by [`loess`](crate::smoothing::loess()) and related smoothers.
+/// Errors returned by [`loess`](crate::transforms::smoothing::loess()) and related smoothers.
 #[derive(Debug, Error, PartialEq)]
 pub enum LoessError {
     /// The smoothing span fell outside the valid `(0, 1]` range.
@@ -60,6 +60,52 @@ pub enum StlError {
     /// A LOESS error surfaced during STL smoothing.
     #[error(transparent)]
     Loess(#[from] LoessError),
+}
+
+/// Errors returned by MSTL, the multi-seasonal STL decomposition.
+#[derive(Debug, Error, PartialEq)]
+pub enum MstlError {
+    /// No seasonal period was supplied.
+    #[error("MSTL needs at least one seasonal period")]
+    NoPeriods,
+    /// The same seasonal period was supplied twice.
+    #[error("MSTL periods must be distinct; got {0} more than once")]
+    DuplicatePeriod(u32),
+    /// The number of seasonal windows differed from the number of periods.
+    #[error(
+        "MSTL needs one seasonal window per period; got {windows} windows for {periods} periods"
+    )]
+    WindowCountMismatch {
+        /// Number of seasonal periods supplied.
+        periods: usize,
+        /// Number of seasonal windows supplied.
+        windows: usize,
+    },
+    /// The number of refinement iterations was zero.
+    #[error("MSTL iterations must be >= 1; got 0")]
+    InvalidIterations,
+    /// One of the underlying STL fits failed.
+    #[error(transparent)]
+    Stl(#[from] StlError),
+}
+
+/// Errors returned by polynomial detrending.
+#[derive(Debug, Error, PartialEq)]
+pub enum DetrendError {
+    /// Too few finite observations to fit a polynomial of this degree.
+    #[error("detrending needs at least {min} finite observations; got {n}")]
+    TooFewObservations {
+        /// Number of finite observations supplied.
+        n: usize,
+        /// Minimum number required (`degree + 1`).
+        min: usize,
+    },
+    /// The polynomial fit could not be solved in double precision.
+    #[error("polynomial trend of degree {degree} is too ill-conditioned to fit")]
+    IllConditioned {
+        /// The requested polynomial degree.
+        degree: usize,
+    },
 }
 
 /// Errors returned by classical (moving-average) seasonal decomposition.
@@ -253,6 +299,42 @@ pub enum BaselineError {
     NonFinite,
 }
 
+/// Errors returned by `stl_forecast`: either half of the pairing can fail.
+///
+/// `E` is the error type of the model fitted to the seasonally
+/// adjusted series.
+#[derive(Debug, Error, PartialEq)]
+pub enum StlForecastError<E: std::error::Error> {
+    /// The STL decomposition failed.
+    #[error("STL decomposition failed: {0}")]
+    Stl(StlError),
+    /// Fitting the model to the seasonally adjusted series failed.
+    #[error("fitting the seasonally adjusted series failed: {0}")]
+    Model(E),
+}
+
+/// Errors returned by the Theta models.
+#[derive(Debug, Error, PartialEq)]
+pub enum ThetaError {
+    /// The series had too few samples.
+    #[error("series too short: needs >= {min} samples, got {n}")]
+    SeriesTooShort {
+        /// Number of observations supplied.
+        n: usize,
+        /// Minimum number of observations required.
+        min: usize,
+    },
+    /// The input contained NaN or infinite values.
+    #[error("input contains non-finite values")]
+    NonFinite,
+    /// θ was below 1 or not finite.
+    #[error("theta must be finite and >= 1; got {0}")]
+    InvalidTheta(f64),
+    /// The fixed smoothing weight fell outside `(0, 1]`.
+    #[error("alpha must be in (0, 1]; got {0}")]
+    InvalidAlpha(f64),
+}
+
 /// Errors returned by checked forecast accuracy metrics.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum MetricError {
@@ -308,7 +390,7 @@ pub enum DescriptiveError {
     NonFiniteResult,
 }
 
-/// Errors returned by the regressions in [`crate::models::regression`].
+/// Errors returned by the regressions in [`crate::models::regressors`].
 #[derive(Debug, Error, PartialEq)]
 pub enum RegressionError {
     /// A regressor column's length differed from the others.

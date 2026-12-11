@@ -1,10 +1,8 @@
-//! Unit tests for `gannet::models::seasonal::seasonal_decompose`.
-
-#![cfg(feature = "models")]
+//! Unit tests for `gannet::transforms::decomposition::seasonal_decompose`.
 
 use approx::assert_relative_eq;
 use gannet::error::SeasonalDecomposeError;
-use gannet::models::{seasonal_decompose, DecomposeMode, Missing, SeasonalDecomposeOpts};
+use gannet::transforms::{seasonal_decompose, DecomposeMode, Missing, SeasonalDecomposeOpts};
 
 #[test]
 fn linear_trend_recovered_in_inner_band() {

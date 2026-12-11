@@ -6,9 +6,9 @@
 //! the forecast columns with `start = n`, and the two line up.
 //!
 //! Use them as regressors in
-//! [`linear_regression`](crate::models::regression::linear_regression)
+//! [`linear_regression`](crate::models::regressors::linear_regression)
 //! or as `exog` in `arima_with_exog`.
-//! [`lag_regression`](crate::models::lag_regression::lag_regression)
+//! [`lag_regression`](crate::models::regressors::lag_regression)
 //! builds them itself when asked.
 
 use std::f64::consts::PI;
@@ -16,7 +16,7 @@ use std::f64::consts::PI;
 /// A straight-line trend: `start + 1, start + 2, …` for `n` rows.
 ///
 /// ```
-/// use gannet::features::linear_trend;
+/// use gannet::transforms::features::linear_trend;
 ///
 /// assert_eq!(linear_trend(3, 0), [1.0, 2.0, 3.0]);
 /// // The next two rows, for forecasting.
@@ -36,7 +36,7 @@ pub fn linear_trend(n: usize, start: usize) -> Vec<f64> {
 /// season's difference from it.
 ///
 /// ```
-/// use gannet::features::seasonal_dummies;
+/// use gannet::transforms::features::seasonal_dummies;
 ///
 /// let d = seasonal_dummies(5, 3, 0);
 /// assert_eq!(d.len(), 2);
@@ -72,7 +72,7 @@ pub fn seasonal_dummies(n: usize, period: usize, start: usize) -> Vec<Vec<f64>> 
 /// sine is zero at every row, so that column is left out.
 ///
 /// ```
-/// use gannet::features::fourier_terms;
+/// use gannet::transforms::features::fourier_terms;
 ///
 /// let f = fourier_terms(24, 12.0, 2, 0);
 /// assert_eq!(f.len(), 4); // sin, cos, sin, cos

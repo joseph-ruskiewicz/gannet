@@ -17,6 +17,8 @@
 - [ARIMA / SARIMA / ARIMAX](./arima.md)
 - [auto_arima](./auto_arima.md)
 - [Holt-Winters](./holt_winters.md)
+- [Theta and Dynamic Theta](./theta.md)
+- [STL forecasting](./stl_forecast.md)
 - [Baselines: naive, seasonal naive, drift, mean](./baselines.md)
 - [Linear regression: OLS, ridge, lasso, and lags](./regression.md)
 
@@ -26,7 +28,7 @@
 
 # Transforms
 
-- [Scalers and Box-Cox](./transforms.md)
+- [Scalers, power transforms, differencing](./transforms.md)
 
 # Statistics
 

@@ -1,5 +1,6 @@
 //! Transforms over `&[f64]`: scaling, centring, the Box-Cox and
-//! Yeo-Johnson power transforms, and differencing.
+//! Yeo-Johnson power transforms, differencing, smoothing,
+//! decomposition, and feature extraction.
 //!
 //! Each transform comes in two forms:
 //!
@@ -16,6 +17,12 @@
 //! Differencing ([`difference`], [`seasonal_difference`], [`Differencer`],
 //! [`SeasonalDifferencer`]) follows the same two-form split, but its
 //! output is shorter than its input.
+//!
+//! [`smoothing`] holds [`loess()`] and the [`sma`] moving average.
+//! [`decomposition`] holds [`stl()`], [`mstl`], [`seasonal_decompose`],
+//! and the [`Deseasonalizer`] and [`Detrender`] built on them.
+//! [`features`] holds the catch22 feature set and the builders for
+//! trend, seasonal-dummy, and Fourier regressor columns.
 //!
 //! All aggregates (mean, std, min, max)
 //! are computed over the finite entries; `NaN` inputs propagate to the
@@ -37,16 +44,25 @@
 //!   [`BoxCoxError::NonPositive`](crate::error::BoxCoxError::NonPositive)
 //!   otherwise. `yeo_johnson` accepts any real value.
 
+pub mod decomposition;
 mod difference;
+pub mod features;
 mod power;
-mod scalar;
+mod scaler;
+pub mod smoothing;
 
+pub use decomposition::{
+    deseasonalize, detrend, mstl, seasonal_decompose, stl, DecomposeMode, Decomposition,
+    Deseasonalizer, Detrender, Missing, MstlDecomposition, MstlOpts, SeasonalDecomposeOpts,
+    SeasonalWindow, StlOpts,
+};
 pub use difference::{difference, seasonal_difference, Differencer, SeasonalDifferencer};
 pub use power::{
     box_cox, inv_box_cox, inv_yeo_johnson, yeo_johnson, BoxCox, BoxCoxOutput, Lambda, YeoJohnson,
     YeoJohnsonOutput,
 };
-pub use scalar::{min_max_scale, standardize, MinMaxScaler, StandardScaler};
+pub use scaler::{min_max_scale, standardize, MinMaxScaler, StandardScaler};
+pub use smoothing::{loess, loess_at, sma};
 
 /// Subtract the (finite-entry) mean from every value.
 ///
@@ -54,57 +70,6 @@ pub use scalar::{min_max_scale, standardize, MinMaxScaler, StandardScaler};
 /// all-NaN input is treated as having a mean of zero.
 pub fn center(y: &[f64]) -> Vec<f64> {
     simd_impl::center(y)
-}
-
-/// Inverse standard-normal CDF via Acklam's algorithm (~1.15e-9
-/// accuracy). Also used by `stats::acf_confint`. The same rational
-/// approximation lives in `models::arima` for prediction intervals.
-pub(crate) fn inv_phi(p: f64) -> f64 {
-    const A: [f64; 6] = [
-        -3.969683028665376e+01,
-        2.209460984245205e+02,
-        -2.759285104469687e+02,
-        1.383577518672690e+02,
-        -3.066479806614716e+01,
-        2.506628277459239e+00,
-    ];
-    const B: [f64; 5] = [
-        -5.447609879822406e+01,
-        1.615858368580409e+02,
-        -1.556989798598866e+02,
-        6.680131188771972e+01,
-        -1.328068155288572e+01,
-    ];
-    const C: [f64; 6] = [
-        -7.784894002430293e-03,
-        -3.223964580411365e-01,
-        -2.400758277161838e+00,
-        -2.549732539343734e+00,
-        4.374664141464968e+00,
-        2.938163982698783e+00,
-    ];
-    const D: [f64; 4] = [
-        7.784695709041462e-03,
-        3.224671290700398e-01,
-        2.445134137142996e+00,
-        3.754408661907416e+00,
-    ];
-    let p_low = 0.02425;
-    let p_high = 1.0 - p_low;
-    if p < p_low {
-        let q = (-2.0 * p.ln()).sqrt();
-        (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
-            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
-    } else if p <= p_high {
-        let q = p - 0.5;
-        let r = q * q;
-        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
-            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
-    } else {
-        let q = (-2.0 * (1.0 - p).ln()).sqrt();
-        -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
-            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
-    }
 }
 
 // ============================================================================
@@ -117,7 +82,7 @@ pub(crate) fn inv_phi(p: f64) -> f64 {
 // ============================================================================
 
 #[cfg(test)]
-mod scalar_ref {
+mod scalar {
     fn finite_mean(y: &[f64]) -> f64 {
         let mut sum = 0.0;
         let mut count = 0usize;
@@ -829,14 +794,14 @@ mod tests {
     #[test]
     fn simd_center_matches_scalar() {
         let y = make_fixture();
-        parity_check(&super::scalar_ref::center(&y), &center(&y), "center");
+        parity_check(&super::scalar::center(&y), &center(&y), "center");
     }
 
     #[test]
     fn simd_standardize_matches_scalar() {
         let y = make_fixture();
         parity_check(
-            &super::scalar_ref::standardize(&y),
+            &super::scalar::standardize(&y),
             &standardize(&y),
             "standardize",
         );
@@ -844,7 +809,7 @@ mod tests {
         // Constant path: SIMD must also collapse to zeros.
         let constant = vec![4.2; 9];
         parity_check(
-            &super::scalar_ref::standardize(&constant),
+            &super::scalar::standardize(&constant),
             &standardize(&constant),
             "standardize constant",
         );
@@ -854,7 +819,7 @@ mod tests {
     fn simd_min_max_matches_scalar() {
         let y = make_fixture();
         parity_check(
-            &super::scalar_ref::min_max_scale(&y),
+            &super::scalar::min_max_scale(&y),
             &min_max_scale(&y),
             "min_max",
         );
@@ -867,14 +832,14 @@ mod tests {
         assert!(min_max_scale(&[]).is_empty());
 
         let y = vec![1.0, 2.0, 3.0];
-        parity_check(&super::scalar_ref::center(&y), &center(&y), "short center");
+        parity_check(&super::scalar::center(&y), &center(&y), "short center");
         parity_check(
-            &super::scalar_ref::standardize(&y),
+            &super::scalar::standardize(&y),
             &standardize(&y),
             "short standardize",
         );
         parity_check(
-            &super::scalar_ref::min_max_scale(&y),
+            &super::scalar::min_max_scale(&y),
             &min_max_scale(&y),
             "short min_max",
         );

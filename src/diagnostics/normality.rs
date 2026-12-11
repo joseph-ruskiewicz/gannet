@@ -466,7 +466,7 @@ fn norm_cdf(z: f64) -> f64 {
 /// Standard normal quantile. Acklam's approximation, polished with one
 /// Halley step against [`norm_cdf`].
 pub(super) fn norm_ppf(p: f64) -> f64 {
-    let x = crate::transforms::inv_phi(p);
+    let x = crate::stats::distributions::inv_phi(p);
     if !x.is_finite() {
         return x;
     }

@@ -6,17 +6,14 @@
 //!
 //! - [`ndiffs`] picks the ordinary differencing order `d` by differencing
 //!   until [`kpss`] stops rejecting stationarity.
-//! - `nsdiffs` picks the seasonal differencing order `D` by seasonally
-//!   differencing while `seasonal_strength` stays above 0.64. It
-//!   decomposes the series, so it needs the `models` Cargo feature.
-//!
+//! - [`nsdiffs`] picks the seasonal differencing order `D` by seasonally
+//!   differencing while `seasonal_strength` stays above 0.64.
 //! - [`nsdiffs_with`] does the same with a seasonal unit-root test in
 //!   place of the strength measure: [`ocsb`] or [`canova_hansen`].
 //!
 //! `auto_arima` uses `ndiffs` and `nsdiffs` to fix `d` and `D` before it
 //! searches over the other orders.
 
-#[cfg(feature = "models")]
 use super::seasonality::seasonal_strength;
 use super::seasonality::{canova_hansen, ocsb, OcsbOpts};
 use super::stationarity::{kpss, KpssRegression};
@@ -41,7 +38,6 @@ pub fn ndiffs(y: &[f64], max_d: u32) -> u32 {
     d
 }
 
-#[cfg(feature = "models")]
 /// Choose seasonal differencing order `D` from the seasonal-strength
 /// heuristic, capped at `max_big_d`. Matches
 /// `forecast::nsdiffs(test="seas")`.
@@ -71,8 +67,6 @@ pub fn nsdiffs(y: &[f64], period: u32, max_big_d: u32) -> u32 {
 pub enum SeasonalDiffTest {
     /// Difference while `seasonal_strength` is above 0.64. This is what
     /// `nsdiffs` does, and R's `nsdiffs(test = "seas")`.
-    #[cfg(feature = "models")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "models")))]
     Strength,
     /// Difference while [`ocsb`] does not reject a seasonal unit root,
     /// with up to 3 lags chosen by AIC. R's `nsdiffs(test = "ocsb")`.
@@ -119,7 +113,6 @@ pub fn nsdiffs_with(y: &[f64], period: u32, max_big_d: u32, test: SeasonalDiffTe
         return 0;
     }
     let needs_diff = |v: &[f64]| match test {
-        #[cfg(feature = "models")]
         SeasonalDiffTest::Strength => seasonal_strength(v, period) > 0.64,
         SeasonalDiffTest::Ocsb => ocsb(v, m, OcsbOpts::new()).seasonal_unit_root,
         SeasonalDiffTest::CanovaHansen => canova_hansen(v, m).reject_stable_seasonality,
@@ -186,7 +179,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "models")]
     #[test]
     fn nsdiffs_with_strength_agrees_with_nsdiffs() {
         let walk = seasonal_walk(12, 240, 5);

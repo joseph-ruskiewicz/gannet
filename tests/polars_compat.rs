@@ -44,7 +44,7 @@ fn loess_matches_slice_api() {
     let s = Series::new("y".into(), y.clone());
 
     let out = loess(&s, 0.5, 1, Missing::Error).unwrap();
-    let scalar = gannet::smoothing::loess(&y, 0.5, 1).unwrap();
+    let scalar = gannet::transforms::smoothing::loess(&y, 0.5, 1).unwrap();
 
     assert_eq!(out.name().as_str(), "y");
     let ca = out.f64().unwrap();
@@ -149,7 +149,7 @@ fn loess_batch_matches_scalar_column_by_column() {
     let out_df = loess_batch(&df, 0.3, 1, Missing::Error).unwrap();
     assert_eq!(out_df.height(), n);
     for (j, name) in names.iter().enumerate() {
-        let scalar = gannet::smoothing::loess(&series[j], 0.3, 1).unwrap();
+        let scalar = gannet::transforms::smoothing::loess(&series[j], 0.3, 1).unwrap();
         let ca = float_col(&out_df, name);
         for (i, v) in ca.into_no_null_iter().enumerate() {
             assert!(
@@ -173,7 +173,7 @@ fn stl_batch_matches_scalar_column_by_column() {
 
     let res = stl_batch(&df, StlOpts::new(period)).unwrap();
     for (j, name) in names.iter().enumerate() {
-        let d = gannet::models::stl(&series[j], StlOpts::new(period)).unwrap();
+        let d = gannet::transforms::stl(&series[j], StlOpts::new(period)).unwrap();
         let t = float_col(&res.trend, name);
         let s = float_col(&res.seasonal, name);
         let r = float_col(&res.residual, name);

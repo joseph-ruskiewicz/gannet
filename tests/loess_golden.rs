@@ -1,4 +1,4 @@
-//! Parity tests for `gannet::smoothing::loess` (degree=1) against
+//! Parity tests for `gannet::transforms::smoothing::loess` (degree=1) against
 //! `statsmodels.nonparametric.smoothers_lowess.lowess(it=0)`.
 //!
 //! statsmodels' LOWESS supports degree=1 only; degree 0 and degree 2 are
@@ -8,7 +8,7 @@
 //! single-point relative threshold makes sense because the smoothed series
 //! crosses zero). RMSE is ~1e-2.
 
-use gannet::smoothing::loess;
+use gannet::transforms::smoothing::loess;
 use serde::Deserialize;
 use std::path::PathBuf;
 

@@ -1,11 +1,25 @@
-//! Seasonal-trend decomposition: Cleveland 1990 STL and the classical
-//! moving-average `seasonal_decompose`. Both produce identically-shaped
-//! `Decomposition` output.
+//! Decomposition: splitting a series into trend, seasonal, and
+//! residual parts, and removing one of them.
+//!
+//! - [`stl()`] (Cleveland 1990) and the classical moving-average
+//!   [`seasonal_decompose`] handle one seasonal period and return a
+//!   [`Decomposition`].
+//! - [`mstl`] handles several seasonal periods and returns an
+//!   [`MstlDecomposition`].
+//! - [`Deseasonalizer`] / [`deseasonalize`] remove a fixed seasonal
+//!   pattern, and [`Detrender`] / [`detrend`] remove a polynomial
+//!   trend. Both can put what they removed back onto a forecast.
 
 pub mod decompose;
+mod deseasonalize;
+mod detrend;
+mod mstl;
 pub mod stl;
 
 pub use decompose::seasonal_decompose;
+pub use deseasonalize::{deseasonalize, Deseasonalizer};
+pub use detrend::{detrend, Detrender};
+pub use mstl::{mstl, MstlDecomposition, MstlOpts};
 pub use stl::stl;
 
 /// Output of a seasonal-trend decomposition. The components reconstruct
