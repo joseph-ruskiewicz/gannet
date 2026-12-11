@@ -199,6 +199,13 @@ the same series, so comparisons on one platform are consistent. Values
 from different platforms may differ on these tied series, and they also
 differ from pycatch22 there. Noisy series are not affected.
 
+Across platforms, 20 of the 22 features come out bit for bit the same.
+CI compares aarch64 macOS with x86-64 Linux and Windows on seven fixed
+series. `CO_f1ecac` and `SP_Summaries_welch_rect_area_5_1` can differ
+in the last bit between aarch64 and x86-64, because both run through
+the FFT, which uses different SIMD code on each. The two x86-64
+platforms agree with each other everywhere.
+
 Three conventions of the reference look odd and are kept on purpose:
 
 - `PD_PeriodicityWang_th0_01` reports the peak's lag minus one. A sine

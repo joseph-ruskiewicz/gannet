@@ -22,13 +22,16 @@
 //! Results from different platforms may differ on these tied series. The
 //! window sums use the lane order fixed in [`simd`](super::simd), which is
 //! the same on every backend, but the logarithms come from the platform's
-//! math library and the AVX2 kernels have not run on x86-64 hardware yet.
-//! Noisy series have a clear winner and are not affected.
+//! math library. Noisy series have a clear winner and are not affected.
 //!
-//! TODO: look into these ties. Measure how often they occur, check that
-//! aarch64 and x86-64 agree on them, and decide whether a tied split
-//! should resolve by a fixed rule (say, the earliest split within a
-//! tolerance) instead of by rounding.
+//! CI prints these features as raw bits on aarch64 macOS and on x86-64
+//! Linux and Windows (the `catch22_fingerprint` example). On its seven
+//! series, three of them exactly regular, both features agree bit for bit
+//! on all three platforms.
+//!
+//! TODO: look into these ties. Measure how often they occur, and decide
+//! whether a tied split should resolve by a fixed rule (say, the earliest
+//! split within a tolerance) instead of by rounding.
 
 use super::simd;
 use rayon::prelude::*;

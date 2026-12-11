@@ -65,17 +65,25 @@ jobs:
         run: cargo doc --no-deps --all-features
 
   msrv:
+    # The `polars` feature and the bindings pull in dependencies that
+    # need a newer Rust than the crate itself, so the crate is checked
+    # without that feature and the bindings declare their own version.
     name: msrv (${{ matrix.crate }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        crate: [".", "gannet-py"]
+        include:
+          - crate: "."
+            flags: --features arrow
+          - crate: gannet-py
+            flags: --all-features
     steps:
       - uses: actions/checkout@v6
       - name: Read the declared version
         id: msrv
         shell: bash
+        working-directory: ${{ matrix.crate }}
         run: echo "version=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
       - name: Toolchain
         run: rustup toolchain install ${{ steps.msrv.outputs.version }} --profile minimal && rustup default ${{ steps.msrv.outputs.version }}
@@ -85,7 +93,7 @@ jobs:
           python-version: "3.12"
       - name: Check
         working-directory: ${{ matrix.crate }}
-        run: cargo check --all-features
+        run: cargo check ${{ matrix.flags }}
 
   fingerprint:
     name: fingerprint (${{ matrix.os }})
