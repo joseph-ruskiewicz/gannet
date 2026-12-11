@@ -7,7 +7,9 @@
 //!
 //! Null policy: any null in an input array returns `ArrowError::HasNulls`.
 //! Use `arrow::compute::filter` or Polars' `drop_nulls` upstream if you
-//! want statsmodels-style `missing='drop'` semantics.
+//! want statsmodels-style `missing='drop'` semantics. The gap fills
+//! ([`forward_fill`], [`backward_fill`], [`linear_interpolate`]) are the
+//! exception: nulls are what they fill.
 
 use std::sync::Arc;
 
@@ -15,10 +17,13 @@ use arrow::array::{Array, ArrayRef, Float64Array, RecordBatch};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use rayon::prelude::*;
 
-use crate::error::{LoessError, SeasonalDecomposeError, StlError};
+use crate::error::{
+    BoxCoxError, DetrendError, LoessError, SeasonalDecomposeError, StlError, YeoJohnsonError,
+};
 use crate::transforms::smoothing::loess as loess_core;
 use crate::transforms::{
-    seasonal_decompose as sd_core, stl as stl_core, Decomposition, SeasonalDecomposeOpts, StlOpts,
+    self as core, seasonal_decompose as sd_core, stl as stl_core, DecomposeMode, Decomposition,
+    Lambda, OutputDistribution, SeasonalDecomposeOpts, StlOpts,
 };
 
 /// Errors from the Arrow compatibility adapters.
@@ -49,6 +54,15 @@ pub enum ArrowError {
     /// An error propagated from classical seasonal decomposition.
     #[error(transparent)]
     SeasonalDecompose(#[from] SeasonalDecomposeError),
+    /// An error propagated from the Box-Cox transform.
+    #[error(transparent)]
+    BoxCox(#[from] BoxCoxError),
+    /// An error propagated from the Yeo-Johnson transform.
+    #[error(transparent)]
+    YeoJohnson(#[from] YeoJohnsonError),
+    /// An error propagated from detrending.
+    #[error(transparent)]
+    Detrend(#[from] DetrendError),
 }
 
 fn as_slice<'a>(arr: &'a Float64Array, name: &str) -> Result<&'a [f64], ArrowError> {
@@ -241,4 +255,149 @@ pub fn seasonal_decompose_batch(
         seasonal: batch_from_columns(batch.schema(), seasonal),
         residual: batch_from_columns(batch.schema(), residual),
     })
+}
+
+// ── Same-length transforms ──────────────────────────────────────────────
+//
+// Each takes a `Float64Array` and returns one of the same length. The
+// input's buffer is read in place. `NaN` values are handled as the core
+// functions handle them.
+
+/// Subtract the mean. See [`center`](crate::transforms::center).
+pub fn center(y: &Float64Array) -> Result<Float64Array, ArrowError> {
+    Ok(core::center(as_slice(y, "y")?).into())
+}
+
+/// Subtract the mean and divide by the sample standard deviation. See
+/// [`standardize`](crate::transforms::standardize).
+pub fn standardize(y: &Float64Array) -> Result<Float64Array, ArrowError> {
+    Ok(core::standardize(as_slice(y, "y")?).into())
+}
+
+/// Rescale into `[0, 1]`. See
+/// [`min_max_scale`](crate::transforms::min_max_scale).
+pub fn min_max_scale(y: &Float64Array) -> Result<Float64Array, ArrowError> {
+    Ok(core::min_max_scale(as_slice(y, "y")?).into())
+}
+
+/// Subtract the median and divide by the interquartile range. See
+/// [`robust_scale`](crate::transforms::robust_scale).
+pub fn robust_scale(y: &Float64Array) -> Result<Float64Array, ArrowError> {
+    Ok(core::robust_scale(as_slice(y, "y")?).into())
+}
+
+/// Map an array onto a uniform or normal distribution by its own
+/// quantiles. See
+/// [`quantile_transform`](crate::transforms::quantile_transform).
+pub fn quantile_transform(
+    y: &Float64Array,
+    output: OutputDistribution,
+) -> Result<Float64Array, ArrowError> {
+    Ok(core::quantile_transform(as_slice(y, "y")?, output).into())
+}
+
+/// Output of a power transform on an Arrow array: the transformed
+/// values and the λ that was used.
+#[derive(Debug, Clone)]
+pub struct PowerTransform {
+    /// The transformed array, the same length as the input.
+    pub transformed: Float64Array,
+    /// The λ applied: the caller's, or the estimate.
+    pub lambda: f64,
+}
+
+/// Box-Cox transform of a strictly positive array. `lambda` is a number
+/// or a [`Lambda`] estimator. See [`box_cox`](crate::transforms::box_cox).
+pub fn box_cox(y: &Float64Array, lambda: impl Into<Lambda>) -> Result<PowerTransform, ArrowError> {
+    let out = core::box_cox(as_slice(y, "y")?, lambda)?;
+    Ok(PowerTransform {
+        transformed: out.transformed.into(),
+        lambda: out.lambda,
+    })
+}
+
+/// Undo [`box_cox`] for a given λ.
+pub fn inv_box_cox(y: &Float64Array, lambda: f64) -> Result<Float64Array, ArrowError> {
+    Ok(core::inv_box_cox(as_slice(y, "y")?, lambda)?.into())
+}
+
+/// Yeo-Johnson transform of an array. `lambda` is a number or a
+/// [`Lambda`] estimator. See
+/// [`yeo_johnson`](crate::transforms::yeo_johnson).
+pub fn yeo_johnson(
+    y: &Float64Array,
+    lambda: impl Into<Lambda>,
+) -> Result<PowerTransform, ArrowError> {
+    let out = core::yeo_johnson(as_slice(y, "y")?, lambda)?;
+    Ok(PowerTransform {
+        transformed: out.transformed.into(),
+        lambda: out.lambda,
+    })
+}
+
+/// Undo [`yeo_johnson`] for a given λ.
+pub fn inv_yeo_johnson(y: &Float64Array, lambda: f64) -> Result<Float64Array, ArrowError> {
+    Ok(core::inv_yeo_johnson(as_slice(y, "y")?, lambda)?.into())
+}
+
+/// Centred moving average. The first and last `window / 2` values are
+/// `NaN`, not nulls. See [`sma`](crate::transforms::sma).
+pub fn sma(y: &Float64Array, window: usize) -> Result<Float64Array, ArrowError> {
+    Ok(core::sma(as_slice(y, "y")?, window).into())
+}
+
+/// Exponentially weighted moving average with smoothing factor `alpha`
+/// in `(0, 1]`. See [`ewma`](crate::transforms::ewma).
+pub fn ewma(y: &Float64Array, alpha: f64) -> Result<Float64Array, ArrowError> {
+    Ok(core::ewma(as_slice(y, "y")?, alpha).into())
+}
+
+/// Subtract a least-squares polynomial trend of the given `degree`.
+/// See [`detrend`](crate::transforms::detrend).
+pub fn detrend(y: &Float64Array, degree: usize) -> Result<Float64Array, ArrowError> {
+    Ok(core::detrend(as_slice(y, "y")?, degree)?.into())
+}
+
+/// Remove the seasonal pattern of the given `period`. See
+/// [`deseasonalize`](crate::transforms::deseasonalize).
+pub fn deseasonalize(
+    y: &Float64Array,
+    period: u32,
+    mode: DecomposeMode,
+) -> Result<Float64Array, ArrowError> {
+    Ok(core::deseasonalize(as_slice(y, "y")?, period, mode)?.into())
+}
+
+/// Run a gap fill. Nulls and non-finite values both count as missing.
+/// A slot the fill can't reach keeps what it had: a null stays null and
+/// a `NaN` stays `NaN`.
+fn fill(y: &Float64Array, fill: fn(&[f64]) -> Vec<f64>) -> Float64Array {
+    if y.null_count() == 0 {
+        return fill(y.values()).into();
+    }
+    let input: Vec<f64> = y.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
+    fill(&input)
+        .into_iter()
+        .zip(y.iter())
+        .map(|(filled, was)| (filled.is_finite() || was.is_some()).then_some(filled))
+        .collect()
+}
+
+/// Replace each missing value (null or non-finite) with the last value
+/// before it. See [`forward_fill`](crate::transforms::forward_fill).
+pub fn forward_fill(y: &Float64Array) -> Float64Array {
+    fill(y, core::forward_fill)
+}
+
+/// Replace each missing value (null or non-finite) with the next value
+/// after it. See [`backward_fill`](crate::transforms::backward_fill).
+pub fn backward_fill(y: &Float64Array) -> Float64Array {
+    fill(y, core::backward_fill)
+}
+
+/// Fill each gap (nulls or non-finite values) with a straight line
+/// between its neighbours. See
+/// [`linear_interpolate`](crate::transforms::linear_interpolate).
+pub fn linear_interpolate(y: &Float64Array) -> Float64Array {
+    fill(y, core::linear_interpolate)
 }

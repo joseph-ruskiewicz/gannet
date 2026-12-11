@@ -17,7 +17,15 @@ use gannet::diagnostics::*;
 use gannet::metrics::*;
 use gannet::splitters::*;
 use gannet::stats::*;
-use gannet::{auto_arima, auto_holt_winters, AutoArimaOpts, AutoHoltWintersOpts};
+use gannet::transforms::{
+    backward_fill, box_cox, detrend, difference, ewma, forward_fill, linear_interpolate,
+    min_max_scale, mstl, quantile_transform, robust_scale, sma, standardize, yeo_johnson, Lambda,
+    MstlOpts, OutputDistribution,
+};
+use gannet::{
+    auto_arima, auto_holt_winters, croston, dynamic_theta, theta, AutoArimaOpts,
+    AutoHoltWintersOpts, CrostonOpts, CrostonVariant, ThetaOpts,
+};
 
 /// Uniform noise in [-0.5, 0.5). The Python script repeats this exactly.
 fn noise(n: usize, seed: u64) -> Vec<f64> {
@@ -308,6 +316,111 @@ fn main() {
         );
     }
 
+    {
+        let n = 1_000_000;
+        let actual = ar1(n, 1);
+        let forecast: Vec<f64> = actual.iter().zip(noise(n, 2)).map(|(a, e)| a + e).collect();
+        let lower: Vec<f64> = forecast.iter().map(|f| f - 0.4).collect();
+        let upper: Vec<f64> = forecast.iter().map(|f| f + 0.4).collect();
+        report(
+            "evaluation",
+            "r2_score",
+            n,
+            time(|| r2_score(&actual, &forecast)),
+        );
+        report(
+            "evaluation",
+            "coverage",
+            n,
+            time(|| coverage(&actual, &lower, &upper)),
+        );
+        report(
+            "evaluation",
+            "winkler_score (alpha 0.1)",
+            n,
+            time(|| winkler_score(&actual, &lower, &upper, 0.1)),
+        );
+    }
+
+    // ---- transforms ----------------------------------------------------
+    {
+        let n = 1_000_000;
+        let y = ar1(n, 1);
+        report("transforms", "standardize", n, time(|| standardize(&y)));
+        report("transforms", "min_max_scale", n, time(|| min_max_scale(&y)));
+        report("transforms", "robust_scale", n, time(|| robust_scale(&y)));
+        report("transforms", "difference", n, time(|| difference(&y, 1)));
+        report("transforms", "ewma (alpha 0.3)", n, time(|| ewma(&y, 0.3)));
+        report("transforms", "sma (window 51)", n, time(|| sma(&y, 51)));
+        report(
+            "transforms",
+            "detrend (linear)",
+            n,
+            time(|| detrend(&y, 1).unwrap()),
+        );
+        let gappy: Vec<f64> = y
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| if i % 10 == 3 { f64::NAN } else { v })
+            .collect();
+        report(
+            "transforms",
+            "forward_fill",
+            n,
+            time(|| forward_fill(&gappy)),
+        );
+        report(
+            "transforms",
+            "backward_fill",
+            n,
+            time(|| backward_fill(&gappy)),
+        );
+        report(
+            "transforms",
+            "linear_interpolate",
+            n,
+            time(|| linear_interpolate(&gappy)),
+        );
+    }
+    for n in [10_000, 100_000] {
+        let y = ar1(n, 1);
+        report(
+            "transforms",
+            "quantile_transform (normal)",
+            n,
+            time(|| quantile_transform(&y, OutputDistribution::Normal)),
+        );
+        let positive: Vec<f64> = y.iter().map(|v| (v * 0.5).exp()).collect();
+        report(
+            "transforms",
+            "box_cox (lambda by MLE)",
+            n,
+            time(|| box_cox(&positive, Lambda::Mle).unwrap()),
+        );
+        report(
+            "transforms",
+            "yeo_johnson (lambda by MLE)",
+            n,
+            time(|| yeo_johnson(&y, Lambda::Mle).unwrap()),
+        );
+    }
+    for n in [2_016, 8_064] {
+        let u = noise(n, 5);
+        let y: Vec<f64> = (0..n)
+            .map(|t| {
+                let day = std::f64::consts::TAU * (t % 24) as f64 / 24.0;
+                let week = std::f64::consts::TAU * (t % 168) as f64 / 168.0;
+                10.0 + 0.002 * t as f64 + 3.0 * day.sin() + 2.0 * week.cos() + u[t]
+            })
+            .collect();
+        report(
+            "transforms",
+            "mstl (periods 24, 168)",
+            n,
+            time(|| mstl(&y, MstlOpts::new(&[24, 168])).unwrap()),
+        );
+    }
+
     // ---- models --------------------------------------------------------
     for n in [240, 2_400, 24_000] {
         let y = seasonal(n, 8, 12);
@@ -317,6 +430,36 @@ fn main() {
             n,
             time(|| auto_holt_winters(&y, AutoHoltWintersOpts::seasonal(12)).unwrap()),
         );
+    }
+    for n in [240, 2_400, 24_000] {
+        let y = seasonal(n, 8, 12);
+        let opts = ThetaOpts::new().with_seasonal_periods(12);
+        report(
+            "models",
+            "theta (period 12)",
+            n,
+            time(|| theta(&y, opts).unwrap()),
+        );
+        report(
+            "models",
+            "dynamic_theta (period 12)",
+            n,
+            time(|| dynamic_theta(&y, opts).unwrap()),
+        );
+    }
+    for n in [1_000, 100_000] {
+        let demand: Vec<f64> = noise(n, 9)
+            .iter()
+            .map(|&u| if u > 0.3 { (u * 20.0).ceil() } else { 0.0 })
+            .collect();
+        for (name, variant) in [
+            ("croston (classic)", CrostonVariant::Classic),
+            ("croston (sba)", CrostonVariant::Sba),
+            ("croston (tsb)", CrostonVariant::Tsb),
+        ] {
+            let opts = CrostonOpts::new().with_variant(variant);
+            report("models", name, n, time(|| croston(&demand, opts).unwrap()));
+        }
     }
     for n in [720, 2_880] {
         let y = walk(n, 3);

@@ -11,9 +11,13 @@
 //! (power per unit frequency, so the PSD integrates to the variance),
 //! and periodic windows.
 
-use realfft::RealFftPlanner;
+use std::sync::{Arc, Mutex};
+
+use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 
 pub use realfft::num_complex::Complex;
+
+type C = Complex<f64>;
 
 /// Forward FFT of a real series.
 ///
@@ -23,7 +27,14 @@ pub use realfft::num_complex::Complex;
 /// Same as NumPy's `rfft`. [`rfftfreq`] gives the frequency of each bin
 /// and [`irfft`] inverts it.
 ///
-/// Any length works. Lengths with small prime factors are fastest.
+/// Any length works. Even lengths whose prime factors are 2, 3, and 5
+/// are fastest, and a power of two has no edge over them: a million
+/// points is as quick as 2²⁰. An odd length costs two to three times as
+/// much, and a length with a large prime factor several times more
+/// again.
+///
+/// The setup for a length (its tables of sines and cosines) is kept for
+/// the next call, for the last few lengths used.
 ///
 /// ```
 /// use gannet::stats::rfft;
@@ -33,16 +44,7 @@ pub use realfft::num_complex::Complex;
 /// assert!((spec[1].re - 2.0).abs() < 1e-12); // one cycle over 4 points
 /// ```
 pub fn rfft(y: &[f64]) -> Vec<Complex<f64>> {
-    let n = y.len();
-    if n == 0 {
-        return Vec::new();
-    }
-    let plan = RealFftPlanner::<f64>::new().plan_fft_forward(n);
-    let mut input = y.to_vec();
-    let mut out = plan.make_output_vec();
-    plan.process(&mut input, &mut out)
-        .expect("buffers are sized by the plan");
-    out
+    rfft_on(Engine::best(), y)
 }
 
 /// Inverse of [`rfft`]: rebuilds the real series of length `n` from its
@@ -64,6 +66,157 @@ pub fn rfft(y: &[f64]) -> Vec<Complex<f64>> {
 /// assert!(y.iter().zip(&back).all(|(a, b)| (a - b).abs() < 1e-12));
 /// ```
 pub fn irfft(spectrum: &[Complex<f64>], n: usize) -> Vec<f64> {
+    irfft_on(Engine::best(), spectrum, n)
+}
+
+/// Which FFT runs a transform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Engine {
+    /// The kernel in [`fft`], with the given butterflies.
+    Native(fft::Isa),
+    /// The `realfft` crate.
+    RealFft,
+}
+
+impl Engine {
+    /// The engine [`rfft`] and the spectral estimates use.
+    ///
+    /// The kernel in this file has NEON butterflies and scalar ones, but
+    /// no AVX ones yet. `realfft` has AVX and SSE kernels, so x86_64
+    /// stays on it. Everything else uses the kernel here.
+    fn best() -> Engine {
+        if cfg!(target_arch = "x86_64") {
+            Engine::RealFft
+        } else {
+            Engine::Native(fft::Isa::best())
+        }
+    }
+}
+
+/// Plans longer than this many points are not kept.
+const MAX_CACHED_LEN: usize = 1 << 22;
+/// Number of plans a cache keeps.
+const CACHE_SLOTS: usize = 8;
+
+/// The plans for the last few lengths used, shared by all threads.
+///
+/// Building a plan costs between half a transform and a whole one, so a
+/// repeat call at the same length skips a good part of the work.
+struct PlanCache<P> {
+    /// `(length, plan)`, most recently used last.
+    slots: Mutex<Vec<(usize, P)>>,
+}
+
+impl<P: Clone> PlanCache<P> {
+    const fn new() -> Self {
+        PlanCache {
+            slots: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The plan for length `n`, built with `build` if it isn't held.
+    fn get(&self, n: usize, build: impl FnOnce() -> P) -> P {
+        if n > MAX_CACHED_LEN {
+            return build();
+        }
+        // A panic while the lock is held leaves the list intact.
+        let lock = || self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let mut slots = lock();
+            if let Some(i) = slots.iter().position(|(len, _)| *len == n) {
+                let hit = slots.remove(i);
+                let plan = hit.1.clone();
+                slots.push(hit);
+                return plan;
+            }
+        }
+        // Built outside the lock: a long plan takes a while.
+        let plan = build();
+        let mut slots = lock();
+        if slots.iter().all(|(len, _)| *len != n) {
+            if slots.len() == CACHE_SLOTS {
+                slots.remove(0);
+            }
+            slots.push((n, plan.clone()));
+        }
+        plan
+    }
+}
+
+fn native_plan(n: usize) -> Arc<fft::RealPlan> {
+    static PLANS: PlanCache<Arc<fft::RealPlan>> = PlanCache::new();
+    PLANS.get(n, || Arc::new(fft::RealPlan::new(n)))
+}
+
+fn realfft_forward(n: usize) -> Arc<dyn RealToComplex<f64>> {
+    static PLANS: PlanCache<Arc<dyn RealToComplex<f64>>> = PlanCache::new();
+    PLANS.get(n, || RealFftPlanner::<f64>::new().plan_fft_forward(n))
+}
+
+fn realfft_inverse(n: usize) -> Arc<dyn ComplexToReal<f64>> {
+    static PLANS: PlanCache<Arc<dyn ComplexToReal<f64>>> = PlanCache::new();
+    PLANS.get(n, || RealFftPlanner::<f64>::new().plan_fft_inverse(n))
+}
+
+/// A forward real FFT of one length, set up once and run many times.
+enum Forward {
+    Native {
+        plan: Arc<fft::RealPlan>,
+        isa: fft::Isa,
+        work: fft::Workspace,
+    },
+    RealFft {
+        plan: Arc<dyn RealToComplex<f64>>,
+        scratch: Vec<C>,
+    },
+}
+
+impl Forward {
+    /// Sets up transforms of `n >= 1` points.
+    fn new(n: usize, engine: Engine) -> Self {
+        match engine {
+            Engine::Native(isa) => Forward::Native {
+                plan: native_plan(n),
+                isa,
+                work: fft::Workspace::default(),
+            },
+            Engine::RealFft => {
+                let plan = realfft_forward(n);
+                let scratch = plan.make_scratch_vec();
+                Forward::RealFft { plan, scratch }
+            }
+        }
+    }
+
+    /// Writes the `n / 2 + 1` bins of the transform of `buf` to `out`.
+    /// May overwrite `buf`.
+    fn run(&mut self, buf: &mut [f64], out: &mut [C]) {
+        match self {
+            Forward::Native { plan, isa, work } => plan.forward(buf, out, work, *isa),
+            Forward::RealFft { plan, scratch } => plan
+                .process_with_scratch(buf, out, scratch)
+                .expect("buffers are sized by the plan"),
+        }
+    }
+}
+
+fn rfft_on(engine: Engine, y: &[f64]) -> Vec<C> {
+    let n = y.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut out = vec![C::new(0.0, 0.0); n / 2 + 1];
+    match engine {
+        // This kernel reads its input in place.
+        Engine::Native(isa) => {
+            native_plan(n).forward(y, &mut out, &mut fft::Workspace::default(), isa)
+        }
+        Engine::RealFft => Forward::new(n, engine).run(&mut y.to_vec(), &mut out),
+    }
+    out
+}
+
+fn irfft_on(engine: Engine, spectrum: &[C], n: usize) -> Vec<f64> {
     if n == 0 {
         assert!(
             spectrum.is_empty(),
@@ -76,20 +229,27 @@ pub fn irfft(spectrum: &[Complex<f64>], n: usize) -> Vec<f64> {
         n / 2 + 1,
         "irfft: spectrum must hold n / 2 + 1 bins"
     );
-    let plan = RealFftPlanner::<f64>::new().plan_fft_inverse(n);
-    let mut spec = spectrum.to_vec();
-    // A real series has a real mean and, for even n, a real Nyquist bin.
-    // Drop any imaginary part there, as NumPy does.
-    spec[0].im = 0.0;
-    if n % 2 == 0 {
-        spec[n / 2].im = 0.0;
-    }
-    let mut out = plan.make_output_vec();
-    plan.process(&mut spec, &mut out)
-        .expect("buffers are sized by the plan");
-    let scale = 1.0 / n as f64;
-    for v in &mut out {
-        *v *= scale;
+    let mut out = vec![0.0; n];
+    match engine {
+        Engine::Native(isa) => {
+            native_plan(n).inverse(spectrum, &mut out, &mut fft::Workspace::default(), isa)
+        }
+        Engine::RealFft => {
+            let plan = realfft_inverse(n);
+            let mut spec = spectrum.to_vec();
+            // A real series has a real mean and, for even n, a real
+            // Nyquist bin. Drop any imaginary part there, as NumPy does.
+            spec[0].im = 0.0;
+            if n % 2 == 0 {
+                spec[n / 2].im = 0.0;
+            }
+            plan.process(&mut spec, &mut out)
+                .expect("buffers are sized by the plan");
+            let scale = 1.0 / n as f64;
+            for v in &mut out {
+                *v *= scale;
+            }
+        }
     }
     out
 }
@@ -395,19 +555,21 @@ fn segment_average(
     let step = nperseg - noverlap;
     let nseg = (y.len() - noverlap) / step;
 
-    let plan = RealFftPlanner::<f64>::new().plan_fft_forward(nperseg);
+    // One plan and one set of buffers serve every segment.
+    let mut fft = Forward::new(nperseg, Engine::best());
     let mut buf = vec![0.0; nperseg];
-    let mut spec = plan.make_output_vec();
+    let mut spec = vec![C::new(0.0, 0.0); nperseg / 2 + 1];
     let mut power = vec![0.0; nperseg / 2 + 1];
 
     for s in 0..nseg {
         buf.copy_from_slice(&y[s * step..s * step + nperseg]);
         remove_trend(&mut buf, detrend);
-        for (v, w) in buf.iter_mut().zip(&weights) {
-            *v *= w;
+        if window != Window::Boxcar {
+            for (v, w) in buf.iter_mut().zip(&weights) {
+                *v *= w;
+            }
         }
-        plan.process(&mut buf, &mut spec)
-            .expect("buffers are sized by the plan");
+        fft.run(&mut buf, &mut spec);
         for (p, c) in power.iter_mut().zip(&spec) {
             *p += c.norm_sqr();
         }
@@ -436,7 +598,7 @@ fn remove_trend(buf: &mut [f64], detrend: Detrend) {
     match detrend {
         Detrend::None => {}
         Detrend::Constant => {
-            let mean = buf.iter().sum::<f64>() / n;
+            let mean = crate::linalg::sum_map(buf, |v| v) / n;
             for v in buf.iter_mut() {
                 *v -= mean;
             }
@@ -455,6 +617,1270 @@ fn remove_trend(buf: &mut [f64], detrend: Detrend) {
             for (t, v) in buf.iter_mut().enumerate() {
                 *v -= mean + slope * (t as f64 - mid);
             }
+        }
+    }
+}
+
+/// The FFT under [`rfft`](super::rfft), [`irfft`](super::irfft), and the
+/// spectral estimates.
+///
+/// A real transform of even length `n` runs as one complex transform of
+/// length `n / 2`, so it does half the work of a complex transform of
+/// the data. An odd length runs as a complex transform of length `n`.
+///
+/// The complex transform is mixed-radix: butterflies of radix 4, 3, 5,
+/// and any other odd prime, over small transforms at the bottom (2, 4,
+/// 8, or 16 points, or one odd prime). It reads its input once, in the
+/// digit-reversed order the bottom level needs, and works in place
+/// from there. When a prime
+/// factor is large it switches to Bluestein's algorithm, which turns
+/// the transform into a convolution of a longer, smoother length.
+///
+/// A plan holds the tables for one length. The butterflies are written
+/// once, generic over [`Isa`](fft::Isa), and compiled for scalar code
+/// and for NEON.
+mod fft {
+    use super::C;
+    use std::sync::OnceLock;
+
+    /// Sub-transforms up to this many complex points run one level at a
+    /// time (the data fits in the L1 cache). Longer ones recurse, so each
+    /// part is finished while it is still in cache.
+    const BLOCK: usize = 1024;
+
+    // ── Roots of unity ──────────────────────────────────────────────────
+
+    /// `exp(-2πi·k / n)` for any `k < n`, from two tables of about `√n`
+    /// entries each. Every root costs one complex multiplication and is
+    /// accurate to a few units in the last place. The scheme is
+    /// pocketfft's.
+    struct Roots {
+        n: usize,
+        shift: u32,
+        mask: usize,
+        lo: Vec<C>,
+        hi: Vec<C>,
+    }
+
+    impl Roots {
+        fn new(n: usize) -> Self {
+            let half = (n + 2) / 2;
+            let mut shift = 1u32;
+            while (1usize << shift) * (1usize << shift) < half {
+                shift += 1;
+            }
+            let mask = (1usize << shift) - 1;
+            let lo = (0..=mask).map(|k| exact_root(k, n)).collect();
+            let hi = (0..(half + mask) / (mask + 1))
+                .map(|k| exact_root(k * (mask + 1), n))
+                .collect();
+            Roots {
+                n,
+                shift,
+                mask,
+                lo,
+                hi,
+            }
+        }
+
+        #[inline]
+        fn get(&self, k: usize) -> C {
+            debug_assert!(k < self.n);
+            let (k, flip) = if 2 * k <= self.n {
+                (k, false)
+            } else {
+                (self.n - k, true)
+            };
+            let a = self.lo[k & self.mask];
+            let b = self.hi[k >> self.shift];
+            let re = a.re * b.re - a.im * b.im;
+            let im = a.re * b.im + a.im * b.re;
+            // The tables hold exp(+2πi·k / n).
+            if flip {
+                C::new(re, im)
+            } else {
+                C::new(re, -im)
+            }
+        }
+    }
+
+    /// `exp(+2πi·k / n)` for `k <= n`, with the angle folded into the
+    /// first octant so the sine and cosine keep full precision.
+    fn exact_root(k: usize, n: usize) -> C {
+        let ang = 0.25 * std::f64::consts::PI / n as f64;
+        let cs = |x: usize| {
+            let (s, c) = (x as f64 * ang).sin_cos();
+            (c, s)
+        };
+        let mut x = k << 3;
+        let (re, im);
+        if x < 4 * n {
+            // First half of the circle.
+            if x < 2 * n {
+                if x < n {
+                    let (c, s) = cs(x);
+                    (re, im) = (c, s);
+                } else {
+                    let (c, s) = cs(2 * n - x);
+                    (re, im) = (s, c);
+                }
+            } else {
+                x -= 2 * n;
+                if x < n {
+                    let (c, s) = cs(x);
+                    (re, im) = (-s, c);
+                } else {
+                    let (c, s) = cs(2 * n - x);
+                    (re, im) = (-c, s);
+                }
+            }
+        } else {
+            x = 8 * n - x;
+            if x < 2 * n {
+                if x < n {
+                    let (c, s) = cs(x);
+                    (re, im) = (c, -s);
+                } else {
+                    let (c, s) = cs(2 * n - x);
+                    (re, im) = (s, -c);
+                }
+            } else {
+                x -= 2 * n;
+                if x < n {
+                    let (c, s) = cs(x);
+                    (re, im) = (-s, -c);
+                } else {
+                    let (c, s) = cs(2 * n - x);
+                    (re, im) = (-c, -s);
+                }
+            }
+        }
+        C::new(re, im)
+    }
+
+    // ── Butterflies ─────────────────────────────────────────────────────
+
+    /// One complex number in a register. The butterflies are written
+    /// once against this trait and compiled for each instruction set.
+    trait Cv: Copy {
+        /// # Safety
+        /// `p` must be valid for a read of one `C`.
+        unsafe fn load(p: *const C) -> Self;
+        /// # Safety
+        /// `p` must be valid for a write of one `C`.
+        unsafe fn store(self, p: *mut C);
+        fn add(self, o: Self) -> Self;
+        fn sub(self, o: Self) -> Self;
+        /// Complex product.
+        fn mul(self, w: Self) -> Self;
+        /// Product with `-i`.
+        fn mul_neg_i(self) -> Self;
+        /// Complex conjugate.
+        fn conj(self) -> Self;
+        /// Product with a real number.
+        fn scale(self, s: f64) -> Self;
+        /// `self + s · o` for a real `s`.
+        fn add_scaled(self, o: Self, s: f64) -> Self;
+    }
+
+    impl Cv for C {
+        #[inline(always)]
+        unsafe fn load(p: *const C) -> Self {
+            *p
+        }
+        #[inline(always)]
+        unsafe fn store(self, p: *mut C) {
+            *p = self;
+        }
+        #[inline(always)]
+        fn add(self, o: Self) -> Self {
+            C::new(self.re + o.re, self.im + o.im)
+        }
+        #[inline(always)]
+        fn sub(self, o: Self) -> Self {
+            C::new(self.re - o.re, self.im - o.im)
+        }
+        #[inline(always)]
+        fn mul(self, w: Self) -> Self {
+            C::new(
+                self.re * w.re - self.im * w.im,
+                self.re * w.im + self.im * w.re,
+            )
+        }
+        #[inline(always)]
+        fn mul_neg_i(self) -> Self {
+            C::new(self.im, -self.re)
+        }
+        #[inline(always)]
+        fn conj(self) -> Self {
+            C::new(self.re, -self.im)
+        }
+        #[inline(always)]
+        fn scale(self, s: f64) -> Self {
+            C::new(self.re * s, self.im * s)
+        }
+        #[inline(always)]
+        fn add_scaled(self, o: Self, s: f64) -> Self {
+            C::new(self.re + s * o.re, self.im + s * o.im)
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    mod arm {
+        use super::{Cv, C};
+        use core::arch::aarch64::*;
+
+        /// A complex number as `[re, im]` in one NEON register.
+        #[derive(Clone, Copy)]
+        pub(super) struct Neon(float64x2_t);
+
+        // SAFETY (all methods): NEON is baseline on aarch64, so the
+        // intrinsics are always available. Only `load` and `store` touch
+        // memory, and their callers vouch for the pointers.
+        impl Cv for Neon {
+            #[inline(always)]
+            unsafe fn load(p: *const C) -> Self {
+                Neon(vld1q_f64(p.cast()))
+            }
+            #[inline(always)]
+            unsafe fn store(self, p: *mut C) {
+                vst1q_f64(p.cast(), self.0)
+            }
+            #[inline(always)]
+            fn add(self, o: Self) -> Self {
+                unsafe { Neon(vaddq_f64(self.0, o.0)) }
+            }
+            #[inline(always)]
+            fn sub(self, o: Self) -> Self {
+                unsafe { Neon(vsubq_f64(self.0, o.0)) }
+            }
+            #[inline(always)]
+            fn mul(self, w: Self) -> Self {
+                unsafe {
+                    let wr = vdupq_laneq_f64::<0>(w.0);
+                    let wi = vdupq_laneq_f64::<1>(w.0);
+                    // [im, re] · wi = [im·wi, re·wi], then flip the sign
+                    // of the first lane and add [re·wr, im·wr].
+                    let cross = vmulq_f64(vextq_f64::<1>(self.0, self.0), wi);
+                    let cross = flip_lane0(cross);
+                    Neon(vfmaq_f64(cross, self.0, wr))
+                }
+            }
+            #[inline(always)]
+            fn mul_neg_i(self) -> Self {
+                unsafe { Neon(flip_lane1(vextq_f64::<1>(self.0, self.0))) }
+            }
+            #[inline(always)]
+            fn conj(self) -> Self {
+                unsafe { Neon(flip_lane1(self.0)) }
+            }
+            #[inline(always)]
+            fn scale(self, s: f64) -> Self {
+                unsafe { Neon(vmulq_n_f64(self.0, s)) }
+            }
+            #[inline(always)]
+            fn add_scaled(self, o: Self, s: f64) -> Self {
+                unsafe { Neon(vfmaq_n_f64(self.0, o.0, s)) }
+            }
+        }
+
+        #[inline(always)]
+        unsafe fn flip_lane0(v: float64x2_t) -> float64x2_t {
+            let sign = vcombine_u64(vcreate_u64(1 << 63), vcreate_u64(0));
+            vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(v), sign))
+        }
+
+        #[inline(always)]
+        unsafe fn flip_lane1(v: float64x2_t) -> float64x2_t {
+            let sign = vcombine_u64(vcreate_u64(0), vcreate_u64(1 << 63));
+            vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(v), sign))
+        }
+    }
+
+    const SQRT3_2: f64 = 0.866_025_403_784_438_6;
+    // cos and sin of 2π/5 and 4π/5.
+    const C5_1: f64 = 0.309_016_994_374_947_45;
+    const C5_2: f64 = -0.809_016_994_374_947_5;
+    const S5_1: f64 = 0.951_056_516_295_153_5;
+    const S5_2: f64 = 0.587_785_252_292_473_1;
+
+    #[inline(always)]
+    fn dft2<V: Cv>(a: V, b: V) -> [V; 2] {
+        [a.add(b), a.sub(b)]
+    }
+
+    #[inline(always)]
+    fn dft3<V: Cv>(t0: V, t1: V, t2: V) -> [V; 3] {
+        let s = t1.add(t2);
+        let d = t1.sub(t2).mul_neg_i().scale(SQRT3_2);
+        let mid = t0.add_scaled(s, -0.5);
+        [t0.add(s), mid.add(d), mid.sub(d)]
+    }
+
+    #[inline(always)]
+    fn dft4<V: Cv>(t0: V, t1: V, t2: V, t3: V) -> [V; 4] {
+        let a = t0.add(t2);
+        let b = t0.sub(t2);
+        let c = t1.add(t3);
+        let d = t1.sub(t3).mul_neg_i();
+        [a.add(c), b.add(d), a.sub(c), b.sub(d)]
+    }
+
+    #[inline(always)]
+    fn dft5<V: Cv>(t0: V, t1: V, t2: V, t3: V, t4: V) -> [V; 5] {
+        let a1 = t1.add(t4);
+        let b1 = t1.sub(t4);
+        let a2 = t2.add(t3);
+        let b2 = t2.sub(t3);
+        let r1 = t0.add_scaled(a1, C5_1).add_scaled(a2, C5_2);
+        let r2 = t0.add_scaled(a1, C5_2).add_scaled(a2, C5_1);
+        let i1 = b1.scale(S5_1).add_scaled(b2, S5_2).mul_neg_i();
+        let i2 = b1.scale(S5_2).add_scaled(b2, -S5_1).mul_neg_i();
+        [
+            t0.add(a1).add(a2),
+            r1.add(i1),
+            r2.add(i2),
+            r2.sub(i2),
+            r1.sub(i1),
+        ]
+    }
+
+    /// `exp(-2πi·j / 16)` for `j` = 1, 3, and 9.
+    static W16: [C; 3] = [
+        C::new(0.923_879_532_511_286_7, -0.382_683_432_365_089_8),
+        C::new(0.382_683_432_365_089_8, -0.923_879_532_511_286_7),
+        C::new(-0.923_879_532_511_286_7, 0.382_683_432_365_089_8),
+    ];
+
+    /// Product with `exp(-2πi / 8)`, which is `(1 - i) / √2`.
+    #[inline(always)]
+    fn mul_w8<V: Cv>(v: V) -> V {
+        v.add(v.mul_neg_i()).scale(std::f64::consts::FRAC_1_SQRT_2)
+    }
+
+    #[inline(always)]
+    fn dft8<V: Cv>(x: [V; 8]) -> [V; 8] {
+        let e = dft4(x[0], x[2], x[4], x[6]);
+        let o = dft4(x[1], x[3], x[5], x[7]);
+        let o1 = mul_w8(o[1]);
+        let o2 = o[2].mul_neg_i();
+        let o3 = mul_w8(o[3]).mul_neg_i();
+        [
+            e[0].add(o[0]),
+            e[1].add(o1),
+            e[2].add(o2),
+            e[3].add(o3),
+            e[0].sub(o[0]),
+            e[1].sub(o1),
+            e[2].sub(o2),
+            e[3].sub(o3),
+        ]
+    }
+
+    #[inline(always)]
+    fn dft16<V: Cv>(x: [V; 16]) -> [V; 16] {
+        // SAFETY: the pointers are to elements of a static array.
+        let (w1, w3, w9) = unsafe { (V::load(&W16[0]), V::load(&W16[1]), V::load(&W16[2])) };
+        let y0 = dft4(x[0], x[4], x[8], x[12]);
+        let y1 = dft4(x[1], x[5], x[9], x[13]);
+        let y2 = dft4(x[2], x[6], x[10], x[14]);
+        let y3 = dft4(x[3], x[7], x[11], x[15]);
+        // Row k is scaled by w^k, w^2k, and w^3k, with w = exp(-2πi / 16).
+        let r0 = dft4(y0[0], y1[0], y2[0], y3[0]);
+        let r1 = dft4(y0[1], y1[1].mul(w1), mul_w8(y2[1]), y3[1].mul(w3));
+        let r2 = dft4(
+            y0[2],
+            mul_w8(y1[2]),
+            y2[2].mul_neg_i(),
+            mul_w8(y3[2]).mul_neg_i(),
+        );
+        let r3 = dft4(
+            y0[3],
+            y1[3].mul(w3),
+            mul_w8(y2[3]).mul_neg_i(),
+            y3[3].mul(w9),
+        );
+        [
+            r0[0], r1[0], r2[0], r3[0], r0[1], r1[1], r2[1], r3[1], r0[2], r1[2], r2[2], r3[2],
+            r0[3], r1[3], r2[3], r3[3],
+        ]
+    }
+
+    /// Size-`p` DFT of `t` in place, for an odd `p`. `roots[j]` is
+    /// `exp(-2πi·j / p)` and `tmp` holds `p` values.
+    fn dft_odd(t: &mut [C], roots: &[C], tmp: &mut [C]) {
+        let p = t.len();
+        let h = p / 2;
+        let t0 = t[0];
+        let mut sum = t0;
+        // tmp[q] = t[q] + t[p - q], tmp[p - q] = t[q] - t[p - q].
+        for q in 1..=h {
+            tmp[q] = t[q] + t[p - q];
+            tmp[p - q] = t[q] - t[p - q];
+            sum += tmp[q];
+        }
+        t[0] = sum;
+        for r in 1..=h {
+            let mut even = t0;
+            let mut odd = C::new(0.0, 0.0);
+            let mut idx = 0;
+            for q in 1..=h {
+                idx += r;
+                if idx >= p {
+                    idx -= p;
+                }
+                let w = roots[idx];
+                even += tmp[q] * w.re;
+                // w.im is -sin, and the term is -i·sin·(difference).
+                odd += tmp[p - q] * w.im;
+            }
+            let odd = C::new(-odd.im, odd.re);
+            t[r] = even + odd;
+            t[p - r] = even - odd;
+        }
+    }
+
+    /// One level of radix-3 butterflies over every `len`-point chunk of
+    /// `data`. `tw` holds 2 twiddles per offset.
+    ///
+    /// # Safety
+    /// `data.len()` must be a multiple of `len`, `len` a multiple of 3,
+    /// and `tw` must hold `2 · len / 3` values.
+    #[inline(always)]
+    unsafe fn pass3<V: Cv>(data: &mut [C], len: usize, tw: &[C]) {
+        let m = len / 3;
+        debug_assert!(data.len().is_multiple_of(len) && tw.len() >= 2 * m);
+        let w = tw.as_ptr();
+        for chunk in data.chunks_exact_mut(len) {
+            let p = chunk.as_mut_ptr();
+            for k in 0..m {
+                let t1 = V::load(p.add(k + m)).mul(V::load(w.add(2 * k)));
+                let t2 = V::load(p.add(k + 2 * m)).mul(V::load(w.add(2 * k + 1)));
+                let [x0, x1, x2] = dft3(V::load(p.add(k)), t1, t2);
+                x0.store(p.add(k));
+                x1.store(p.add(k + m));
+                x2.store(p.add(k + 2 * m));
+            }
+        }
+    }
+
+    /// Radix-4 level. `tw` holds 3 twiddles per offset.
+    ///
+    /// # Safety
+    /// As [`pass3`], with `len` a multiple of 4 and `3 · len / 4` twiddles.
+    #[inline(always)]
+    unsafe fn pass4<V: Cv>(data: &mut [C], len: usize, tw: &[C]) {
+        let m = len / 4;
+        debug_assert!(data.len().is_multiple_of(len) && tw.len() >= 3 * m);
+        let w = tw.as_ptr();
+        for chunk in data.chunks_exact_mut(len) {
+            let p = chunk.as_mut_ptr();
+            for k in 0..m {
+                let t1 = V::load(p.add(k + m)).mul(V::load(w.add(3 * k)));
+                let t2 = V::load(p.add(k + 2 * m)).mul(V::load(w.add(3 * k + 1)));
+                let t3 = V::load(p.add(k + 3 * m)).mul(V::load(w.add(3 * k + 2)));
+                let [x0, x1, x2, x3] = dft4(V::load(p.add(k)), t1, t2, t3);
+                x0.store(p.add(k));
+                x1.store(p.add(k + m));
+                x2.store(p.add(k + 2 * m));
+                x3.store(p.add(k + 3 * m));
+            }
+        }
+    }
+
+    /// Radix-5 level. `tw` holds 4 twiddles per offset.
+    ///
+    /// # Safety
+    /// As [`pass3`], with `len` a multiple of 5 and `4 · len / 5` twiddles.
+    #[inline(always)]
+    unsafe fn pass5<V: Cv>(data: &mut [C], len: usize, tw: &[C]) {
+        let m = len / 5;
+        debug_assert!(data.len().is_multiple_of(len) && tw.len() >= 4 * m);
+        let w = tw.as_ptr();
+        for chunk in data.chunks_exact_mut(len) {
+            let p = chunk.as_mut_ptr();
+            for k in 0..m {
+                let t1 = V::load(p.add(k + m)).mul(V::load(w.add(4 * k)));
+                let t2 = V::load(p.add(k + 2 * m)).mul(V::load(w.add(4 * k + 1)));
+                let t3 = V::load(p.add(k + 3 * m)).mul(V::load(w.add(4 * k + 2)));
+                let t4 = V::load(p.add(k + 4 * m)).mul(V::load(w.add(4 * k + 3)));
+                let x = dft5(V::load(p.add(k)), t1, t2, t3, t4);
+                for (q, v) in x.into_iter().enumerate() {
+                    v.store(p.add(k + q * m));
+                }
+            }
+        }
+    }
+
+    /// A level of any odd radix `p`. `tw` holds `p - 1` twiddles per
+    /// offset, `roots[j]` is `exp(-2πi·j / p)`, and `tmp` holds `2p`
+    /// values.
+    fn pass_odd(data: &mut [C], len: usize, p: usize, tw: &[C], roots: &[C], tmp: &mut [C]) {
+        let m = len / p;
+        let (t, tmp) = tmp.split_at_mut(p);
+        for chunk in data.chunks_exact_mut(len) {
+            for k in 0..m {
+                t[0] = chunk[k];
+                for q in 1..p {
+                    t[q] = chunk[k + q * m] * tw[(p - 1) * k + q - 1];
+                }
+                dft_odd(t, roots, tmp);
+                for q in 0..p {
+                    chunk[k + q * m] = t[q];
+                }
+            }
+        }
+    }
+
+    /// The bottom level: a plain size-`p` DFT per `p`-point chunk of
+    /// `out`, each reading its inputs from `input` at `first + offs[i]·stride`
+    /// in steps of `step`.
+    ///
+    /// # Safety
+    /// `p` must be 2, 3, 4, 5, 8, or 16, `out.len()` must be `p · offs.len()`,
+    /// and every index read must be inside `input`.
+    #[inline(always)]
+    unsafe fn leaves<V: Cv>(
+        p: usize,
+        out: &mut [C],
+        input: &[C],
+        first: usize,
+        stride: usize,
+        step: usize,
+        offs: &[u32],
+    ) {
+        debug_assert!(out.len() == p * offs.len());
+        debug_assert!(offs
+            .iter()
+            .all(|&o| first + o as usize * stride + (p - 1) * step < input.len()));
+        let src = input.as_ptr().add(first);
+        let dst = out.as_mut_ptr();
+        macro_rules! each_leaf {
+            ($n:literal, $dft:expr) => {
+                for (i, &o) in offs.iter().enumerate() {
+                    let s = src.add(o as usize * stride);
+                    let x: [V; $n] = core::array::from_fn(|j| V::load(s.add(j * step)));
+                    for (q, v) in $dft(x).into_iter().enumerate() {
+                        v.store(dst.add($n * i + q));
+                    }
+                }
+            };
+        }
+        match p {
+            2 => each_leaf!(2, |x: [V; 2]| dft2(x[0], x[1])),
+            3 => each_leaf!(3, |x: [V; 3]| dft3(x[0], x[1], x[2])),
+            4 => each_leaf!(4, |x: [V; 4]| dft4(x[0], x[1], x[2], x[3])),
+            5 => each_leaf!(5, |x: [V; 5]| dft5(x[0], x[1], x[2], x[3], x[4])),
+            8 => each_leaf!(8, dft8),
+            _ => each_leaf!(16, dft16),
+        }
+    }
+
+    /// Turns the length-`m` complex transform `z` of a real series packed
+    /// as `(even, odd)` pairs into the first `m + 1` bins of the series'
+    /// own transform, in place. `z` holds `m + 1` values, the last one
+    /// unused on entry. `post[k]` is `(i/2)·exp(-2πi·k / 2m)`.
+    ///
+    /// # Safety
+    /// `z.len()` must be `m + 1` with `m >= 1`, and `post` must hold
+    /// `m / 2 + 1` values.
+    #[inline(always)]
+    unsafe fn unpack_real<V: Cv>(z: &mut [C], post: &[C]) {
+        let m = z.len() - 1;
+        debug_assert!(post.len() > m / 2);
+        let z0 = z[0];
+        z[0] = C::new(z0.re + z0.im, 0.0);
+        z[m] = C::new(z0.re - z0.im, 0.0);
+        let p = z.as_mut_ptr();
+        let w = post.as_ptr();
+        let mut k = 1;
+        while 2 * k < m {
+            let a = V::load(p.add(k));
+            let b = V::load(p.add(m - k)).conj();
+            let s = a.add(b).scale(0.5);
+            let t = a.sub(b).mul(V::load(w.add(k)));
+            s.sub(t).store(p.add(k));
+            s.add(t).conj().store(p.add(m - k));
+            k += 1;
+        }
+        if 2 * k == m {
+            let a = z[k];
+            let s = Cv::scale(a.add(Cv::conj(a)), 0.5);
+            let t = Cv::mul(a.sub(Cv::conj(a)), post[k]);
+            z[k] = s.sub(t);
+        }
+    }
+
+    /// The reverse of [`unpack_real`]: from bins `x[0..=m]` of a real
+    /// series of length `2m`, writes the conjugate of the packed complex
+    /// transform into `z[0..m]`.
+    ///
+    /// # Safety
+    /// `x.len()` must be `m + 1`, `z.len()` must be `m >= 1`, and `post`
+    /// must hold `m / 2 + 1` values.
+    #[inline(always)]
+    unsafe fn pack_real<V: Cv>(x: &[C], z: &mut [C], post: &[C]) {
+        let m = z.len();
+        debug_assert!(x.len() == m + 1 && post.len() > m / 2);
+        // A real series has a real mean and a real Nyquist bin.
+        let (x0, xm) = (x[0].re, x[m].re);
+        z[0] = C::new(0.5 * (x0 + xm), -0.5 * (x0 - xm));
+        let src = x.as_ptr();
+        let dst = z.as_mut_ptr();
+        let w = post.as_ptr();
+        let mut k = 1;
+        while 2 * k < m {
+            let a = V::load(src.add(k));
+            let b = V::load(src.add(m - k)).conj();
+            let s = a.add(b).scale(0.5);
+            // (i/2)·conj(w^k) is minus the conjugate of post[k].
+            let t = a.sub(b).mul(V::load(w.add(k)).conj());
+            s.sub(t).conj().store(dst.add(k));
+            s.add(t).store(dst.add(m - k));
+            k += 1;
+        }
+        if 2 * k == m {
+            let a = x[k];
+            let s = Cv::scale(a.add(Cv::conj(a)), 0.5);
+            let t = Cv::mul(a.sub(Cv::conj(a)), Cv::conj(post[k]));
+            z[k] = Cv::conj(s.sub(t));
+        }
+    }
+
+    /// Which instruction set the butterflies use.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Isa {
+        /// Plain Rust, one complex number at a time.
+        Scalar,
+        /// NEON on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        Neon,
+    }
+
+    impl Isa {
+        /// The fastest set this machine has.
+        pub(super) fn best() -> Isa {
+            #[cfg(target_arch = "aarch64")]
+            // NEON is baseline on aarch64.
+            return Isa::Neon;
+            #[allow(unreachable_code)]
+            Isa::Scalar
+        }
+    }
+
+    /// Runs `$f::<V>($args)` with `V` picked by `$isa`.
+    macro_rules! dispatch {
+        ($isa:expr, $f:ident($($arg:expr),*)) => {
+            match $isa {
+                Isa::Scalar => $f::<C>($($arg),*),
+                #[cfg(target_arch = "aarch64")]
+                Isa::Neon => $f::<arm::Neon>($($arg),*),
+            }
+        };
+    }
+
+    // ── Complex plans ───────────────────────────────────────────────────
+
+    /// One butterfly level: chunks of `len` points, each `radix` runs of
+    /// `len / radix` points that are already transformed.
+    struct Level {
+        radix: usize,
+        len: usize,
+        /// `radix - 1` twiddles per offset: `exp(-2πi·q·k / len)` for
+        /// `q = 1..radix`, offset `k` first.
+        tw: Vec<C>,
+    }
+
+    /// Mixed-radix complex FFT of one length.
+    struct Mixed {
+        n: usize,
+        /// Top level first. The bottom level is `leaf`.
+        levels: Vec<Level>,
+        /// Points per transform at the bottom level, which reads the
+        /// input: 2, 3, 4, 5, 8, 16, or an odd prime. 1 if `n` is 1.
+        leaf: usize,
+        /// Index of the first level that runs breadth-first.
+        block: usize,
+        block_len: usize,
+        /// Where each leaf of a block starts in the input, in units of
+        /// the block's stride.
+        offsets: Vec<u32>,
+        /// `exp(-2πi·j / p)` for each odd radix `p` above 5.
+        odd_roots: Vec<(usize, Vec<C>)>,
+        /// Largest such `p`, or 0.
+        max_odd: usize,
+    }
+
+    /// Prime factors of `n`, as radices: 4s, then at most one 2, then
+    /// odd primes in rising order.
+    fn radices(mut n: usize) -> Vec<usize> {
+        let mut f = Vec::new();
+        while n.is_multiple_of(4) {
+            f.push(4);
+            n /= 4;
+        }
+        if n.is_multiple_of(2) {
+            f.push(2);
+            n /= 2;
+        }
+        let mut p = 3;
+        while p * p <= n {
+            while n.is_multiple_of(p) {
+                f.push(p);
+                n /= p;
+            }
+            p += 2;
+        }
+        if n > 1 {
+            f.push(n);
+        }
+        f
+    }
+
+    /// The radix of each butterfly level, top first, and the size of the
+    /// bottom level. Factors of two go to the bottom, where the 8- and
+    /// 16-point leaves take three or four of them at once.
+    fn level_plan(n: usize) -> (Vec<usize>, usize) {
+        let mut fours = 0;
+        let mut two = false;
+        let mut order = Vec::new();
+        for p in radices(n) {
+            match p {
+                4 => fours += 1,
+                2 => two = true,
+                _ => order.push(p),
+            }
+        }
+        let leaf = if fours >= 1 && two {
+            fours -= 1;
+            8
+        } else if fours >= 2 {
+            fours -= 2;
+            16
+        } else if fours == 1 {
+            fours = 0;
+            4
+        } else if two {
+            2
+        } else {
+            order.pop().unwrap_or(1)
+        };
+        order.extend(std::iter::repeat_n(4, fours));
+        (order, leaf)
+    }
+
+    /// Rough operation count of a mixed-radix transform, after pocketfft.
+    fn mixed_cost(n: usize) -> f64 {
+        let sum: f64 = radices(n)
+            .into_iter()
+            .map(|p| if p <= 5 { p as f64 } else { 1.1 * p as f64 })
+            .sum();
+        n as f64 * sum
+    }
+
+    /// Smallest length of the form `2^a · 3^b · 5^c` that is at least `n`.
+    fn good_size(n: usize) -> usize {
+        let mut best = n.next_power_of_two();
+        let mut f5 = 1;
+        while f5 < best {
+            let mut f35 = f5;
+            while f35 < best {
+                let mut x = f35;
+                while x < n {
+                    x *= 2;
+                }
+                best = best.min(x);
+                f35 *= 3;
+            }
+            f5 *= 5;
+        }
+        best
+    }
+
+    fn leaf_offsets(radices: &[usize], base: usize, stride: usize, out: &mut Vec<u32>) {
+        match radices.split_first() {
+            None => out.push(base as u32),
+            Some((&p, rest)) => {
+                for q in 0..p {
+                    leaf_offsets(rest, base + q * stride, stride * p, out);
+                }
+            }
+        }
+    }
+
+    impl Mixed {
+        fn new(n: usize) -> Self {
+            let (order, leaf) = level_plan(n);
+            let roots = Roots::new(n);
+
+            let mut levels = Vec::with_capacity(order.len());
+            let mut len = n;
+            for &radix in &order {
+                let m = len / radix;
+                let step = n / len;
+                let mut tw = Vec::with_capacity((radix - 1) * m);
+                for k in 0..m {
+                    for q in 1..radix {
+                        tw.push(roots.get(q * k * step));
+                    }
+                }
+                levels.push(Level { radix, len, tw });
+                len = m;
+            }
+
+            let block = levels
+                .iter()
+                .position(|l| l.len <= BLOCK)
+                .unwrap_or(levels.len());
+            let block_len = levels.get(block).map_or(leaf, |l| l.len);
+            let mut offsets = Vec::with_capacity(block_len / leaf);
+            leaf_offsets(&order[block..], 0, 1, &mut offsets);
+
+            let mut odd_roots: Vec<(usize, Vec<C>)> = Vec::new();
+            for &p in order.iter().chain(std::iter::once(&leaf)) {
+                if p > 5 && odd_roots.iter().all(|(q, _)| *q != p) {
+                    let r = Roots::new(p);
+                    odd_roots.push((p, (0..p).map(|j| r.get(j)).collect()));
+                }
+            }
+            let max_odd = odd_roots.iter().map(|(p, _)| *p).max().unwrap_or(0);
+
+            Mixed {
+                n,
+                levels,
+                leaf,
+                block,
+                block_len,
+                offsets,
+                odd_roots,
+                max_odd,
+            }
+        }
+
+        fn roots_for(&self, p: usize) -> &[C] {
+            let (_, r) = self
+                .odd_roots
+                .iter()
+                .find(|(q, _)| *q == p)
+                .expect("roots exist for every odd radix");
+            r
+        }
+
+        /// `out = FFT(input)`. `tmp` is scratch for the odd radices.
+        fn process(&self, input: &[C], out: &mut [C], tmp: &mut Vec<C>, isa: Isa) {
+            assert!(input.len() == self.n && out.len() == self.n);
+            if tmp.len() < 2 * self.max_odd {
+                tmp.resize(2 * self.max_odd, C::new(0.0, 0.0));
+            }
+            self.recurse(0, out, input, 0, 1, tmp, isa);
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn recurse(
+            &self,
+            level: usize,
+            out: &mut [C],
+            input: &[C],
+            first: usize,
+            stride: usize,
+            tmp: &mut [C],
+            isa: Isa,
+        ) {
+            if level == self.block {
+                self.run_block(out, input, first, stride, tmp, isa);
+                return;
+            }
+            let radix = self.levels[level].radix;
+            let m = out.len() / radix;
+            for (q, part) in out.chunks_exact_mut(m).enumerate() {
+                self.recurse(
+                    level + 1,
+                    part,
+                    input,
+                    first + q * stride,
+                    stride * radix,
+                    tmp,
+                    isa,
+                );
+            }
+            self.pass(level, out, tmp, isa);
+        }
+
+        /// A whole sub-transform of `block_len` points, level by level.
+        fn run_block(
+            &self,
+            out: &mut [C],
+            input: &[C],
+            first: usize,
+            stride: usize,
+            tmp: &mut [C],
+            isa: Isa,
+        ) {
+            let p = self.leaf;
+            let step = stride * (self.block_len / p);
+            match p {
+                1 => out[0] = input[first],
+                2..=5 | 8 | 16 => {
+                    // The furthest read is the last point of this block's
+                    // slice of the input.
+                    assert!(first + (self.block_len - 1) * stride < input.len());
+                    assert!(out.len() == self.block_len);
+                    // SAFETY: `offsets` lists `block_len / p` leaf starts
+                    // below `block_len / p`, so every read is at most
+                    // `first + (block_len - 1) · stride`, checked above.
+                    unsafe {
+                        dispatch!(
+                            isa,
+                            leaves(p, out, input, first, stride, step, &self.offsets)
+                        )
+                    }
+                }
+                _ => {
+                    let roots = self.roots_for(p);
+                    let (t, tmp) = tmp.split_at_mut(p);
+                    for (chunk, &o) in out.chunks_exact_mut(p).zip(&self.offsets) {
+                        let at = first + o as usize * stride;
+                        for (q, v) in t.iter_mut().enumerate() {
+                            *v = input[at + q * step];
+                        }
+                        dft_odd(t, roots, tmp);
+                        chunk.copy_from_slice(t);
+                    }
+                }
+            }
+            for level in (self.block..self.levels.len()).rev() {
+                self.pass(level, out, tmp, isa);
+            }
+        }
+
+        fn pass(&self, level: usize, data: &mut [C], tmp: &mut [C], isa: Isa) {
+            let l = &self.levels[level];
+            assert!(
+                data.len().is_multiple_of(l.len) && l.tw.len() == (l.radix - 1) * (l.len / l.radix)
+            );
+            // SAFETY: the chunk and twiddle lengths are checked above.
+            match l.radix {
+                3 => unsafe { dispatch!(isa, pass3(data, l.len, &l.tw)) },
+                4 => unsafe { dispatch!(isa, pass4(data, l.len, &l.tw)) },
+                5 => unsafe { dispatch!(isa, pass5(data, l.len, &l.tw)) },
+                p => pass_odd(data, l.len, p, &l.tw, self.roots_for(p), tmp),
+            }
+        }
+    }
+
+    /// Bluestein's algorithm: the first `n_out` bins of a transform of
+    /// any length `n`, as a convolution of length `m >= n + n_out - 1`,
+    /// where `m` has small factors.
+    struct Bluestein {
+        n: usize,
+        n_out: usize,
+        inner: Mixed,
+        /// `exp(-πi·j² / n)`.
+        chirp: Vec<C>,
+        /// Conjugate of the transform of the wrapped, conjugated chirp,
+        /// divided by `m`.
+        kernel: Vec<C>,
+    }
+
+    impl Bluestein {
+        /// Padded length for `n_out` bins of a length-`n` transform.
+        fn padded_len(n: usize, n_out: usize) -> usize {
+            good_size(n + n_out - 1)
+        }
+
+        fn new(n: usize, n_out: usize) -> Self {
+            assert!(n_out >= 1 && n_out <= n);
+            let m = Self::padded_len(n, n_out);
+            let inner = Mixed::new(m);
+            let roots = Roots::new(2 * n);
+            let mut chirp = Vec::with_capacity(n);
+            // j² mod 2n, stepped by the odd numbers.
+            let mut sq = 0;
+            for j in 0..n {
+                chirp.push(roots.get(sq));
+                sq += 2 * j + 1;
+                if sq >= 2 * n {
+                    sq -= 2 * n;
+                }
+            }
+            let mut wrapped = vec![C::new(0.0, 0.0); m];
+            // Bin k reads the kernel at k - j for every input j, so it
+            // needs offsets -(n - 1) up to n_out - 1.
+            for j in 0..n_out {
+                wrapped[j] = chirp[j].conj();
+            }
+            for j in 1..n {
+                wrapped[m - j] = chirp[j].conj();
+            }
+            let mut kernel = vec![C::new(0.0, 0.0); m];
+            inner.process(&wrapped, &mut kernel, &mut Vec::new(), Isa::best());
+            let scale = 1.0 / m as f64;
+            for v in &mut kernel {
+                *v = v.conj() * scale;
+            }
+            Bluestein {
+                n,
+                n_out,
+                inner,
+                chirp,
+                kernel,
+            }
+        }
+
+        fn process(&self, input: &[C], out: &mut [C], ws: &mut Workspace, isa: Isa) {
+            assert!(input.len() == self.n && out.len() == self.n_out);
+            let m = self.inner.n;
+            let zero = C::new(0.0, 0.0);
+            ws.conv_a.clear();
+            ws.conv_a
+                .extend(input.iter().zip(&self.chirp).map(|(x, c)| x * c));
+            ws.conv_a.resize(m, zero);
+            ws.conv_b.resize(m, zero);
+            self.inner
+                .process(&ws.conv_a, &mut ws.conv_b, &mut ws.odd, isa);
+            // The inverse transform, as the conjugate of a forward one.
+            for ((a, b), k) in ws.conv_a.iter_mut().zip(&ws.conv_b).zip(&self.kernel) {
+                *a = b.conj() * k;
+            }
+            self.inner
+                .process(&ws.conv_a, &mut ws.conv_b, &mut ws.odd, isa);
+            for ((o, b), c) in out.iter_mut().zip(&ws.conv_b).zip(&self.chirp) {
+                *o = b.conj() * c;
+            }
+        }
+    }
+
+    /// Complex FFT of one length that returns the first `n_out` bins.
+    enum ComplexFft {
+        Mixed(Mixed),
+        Bluestein(Box<Bluestein>),
+    }
+
+    impl ComplexFft {
+        fn new(n: usize, n_out: usize) -> Self {
+            // Bluestein runs two transforms of the padded length. The 1.5
+            // covers its extra passes over the data.
+            let direct = mixed_cost(n);
+            let padded = 2.0 * 1.5 * mixed_cost(Bluestein::padded_len(n, n_out));
+            if padded < direct {
+                ComplexFft::Bluestein(Box::new(Bluestein::new(n, n_out)))
+            } else {
+                ComplexFft::Mixed(Mixed::new(n))
+            }
+        }
+
+        /// Writes the first `out.len()` bins of the transform of `input`.
+        fn process(&self, input: &[C], out: &mut [C], ws: &mut Workspace, isa: Isa) {
+            match self {
+                ComplexFft::Mixed(p) if out.len() == p.n => {
+                    p.process(input, out, &mut ws.odd, isa);
+                }
+                ComplexFft::Mixed(p) => {
+                    let mut full = std::mem::take(&mut ws.full_out);
+                    full.resize(p.n, C::new(0.0, 0.0));
+                    p.process(input, &mut full, &mut ws.odd, isa);
+                    out.copy_from_slice(&full[..out.len()]);
+                    ws.full_out = full;
+                }
+                ComplexFft::Bluestein(p) => p.process(input, out, ws, isa),
+            }
+        }
+    }
+
+    /// Whether the first `n_out` bins of a length-`n` complex transform
+    /// go through Bluestein's algorithm.
+    #[cfg(test)]
+    pub(super) fn uses_bluestein(n: usize, n_out: usize) -> bool {
+        matches!(ComplexFft::new(n, n_out), ComplexFft::Bluestein(_))
+    }
+
+    // ── Real plans ──────────────────────────────────────────────────────
+
+    /// Buffers a transform needs beyond its input and output. Reuse one
+    /// across calls to skip the allocations.
+    #[derive(Default)]
+    pub(super) struct Workspace {
+        odd: Vec<C>,
+        conv_a: Vec<C>,
+        conv_b: Vec<C>,
+        full_in: Vec<C>,
+        full_out: Vec<C>,
+    }
+
+    /// FFT of real series of one length, forward and inverse.
+    pub(super) struct RealPlan {
+        n: usize,
+        /// For even `n`, the complex transform of length `n / 2`. For odd
+        /// `n`, the first `n / 2 + 1` bins of one of length `n`.
+        complex: ComplexFft,
+        /// Every bin of a length-`n` transform, for the inverse of an odd
+        /// `n` when `complex` is a Bluestein plan that stops early. Built
+        /// on first use.
+        full: OnceLock<ComplexFft>,
+        /// `(i/2)·exp(-2πi·k / n)` for `k` up to `n / 4`. Even `n` only.
+        post: Vec<C>,
+    }
+
+    /// `&[f64]` as complex `(re, im)` pairs.
+    fn as_pairs(y: &[f64]) -> &[C] {
+        assert!(y.len().is_multiple_of(2));
+        // SAFETY: `Complex<f64>` is `repr(C)` with two `f64` fields, so it
+        // has the layout and alignment of `[f64; 2]`.
+        unsafe { std::slice::from_raw_parts(y.as_ptr().cast(), y.len() / 2) }
+    }
+
+    fn as_pairs_mut(y: &mut [f64]) -> &mut [C] {
+        assert!(y.len().is_multiple_of(2));
+        // SAFETY: as in `as_pairs`.
+        unsafe { std::slice::from_raw_parts_mut(y.as_mut_ptr().cast(), y.len() / 2) }
+    }
+
+    impl RealPlan {
+        /// Builds the plan for series of `n >= 1` points.
+        pub(super) fn new(n: usize) -> Self {
+            assert!(n >= 1);
+            if n % 2 == 1 {
+                return RealPlan {
+                    n,
+                    complex: ComplexFft::new(n, n / 2 + 1),
+                    full: OnceLock::new(),
+                    post: Vec::new(),
+                };
+            }
+            let m = n / 2;
+            let roots = Roots::new(n);
+            let post = (0..=m / 2)
+                .map(|k| {
+                    let w = roots.get(k);
+                    C::new(-0.5 * w.im, 0.5 * w.re)
+                })
+                .collect();
+            RealPlan {
+                n,
+                complex: ComplexFft::new(m, m),
+                full: OnceLock::new(),
+                post,
+            }
+        }
+
+        /// Writes the `n / 2 + 1` bins of the transform of `y` to `out`.
+        pub(super) fn forward(&self, y: &[f64], out: &mut [C], ws: &mut Workspace, isa: Isa) {
+            let n = self.n;
+            assert!(y.len() == n && out.len() == n / 2 + 1);
+            if n.is_multiple_of(2) {
+                let m = n / 2;
+                self.complex.process(as_pairs(y), &mut out[..m], ws, isa);
+                // SAFETY: `out` holds `m + 1` values and `post` `m / 2 + 1`.
+                unsafe { dispatch!(isa, unpack_real(out, &self.post)) }
+            } else {
+                let mut full_in = std::mem::take(&mut ws.full_in);
+                full_in.clear();
+                full_in.extend(y.iter().map(|&v| C::new(v, 0.0)));
+                self.complex.process(&full_in, out, ws, isa);
+                ws.full_in = full_in;
+            }
+        }
+
+        /// Writes the real series whose transform has bins `spectrum` to
+        /// `out`, scaled so it inverts [`RealPlan::forward`]. The
+        /// imaginary parts of the mean and Nyquist bins are ignored.
+        pub(super) fn inverse(
+            &self,
+            spectrum: &[C],
+            out: &mut [f64],
+            ws: &mut Workspace,
+            isa: Isa,
+        ) {
+            let n = self.n;
+            assert!(spectrum.len() == n / 2 + 1 && out.len() == n);
+            let mut full_in = std::mem::take(&mut ws.full_in);
+            if n.is_multiple_of(2) {
+                let m = n / 2;
+                full_in.resize(m, C::new(0.0, 0.0));
+                // SAFETY: `spectrum` holds `m + 1` values, `full_in` holds
+                // `m`, and `post` `m / 2 + 1`.
+                unsafe { dispatch!(isa, pack_real(spectrum, &mut full_in, &self.post)) }
+                self.complex.process(&full_in, as_pairs_mut(out), ws, isa);
+                // Undo the conjugation and scale by 1 / m.
+                let scale = 1.0 / m as f64;
+                for z in as_pairs_mut(out) {
+                    z.re *= scale;
+                    z.im *= -scale;
+                }
+            } else {
+                let mut full_out = std::mem::take(&mut ws.full_out);
+                full_in.clear();
+                full_in.resize(n, C::new(0.0, 0.0));
+                full_in[0] = C::new(spectrum[0].re, 0.0);
+                for k in 1..=n / 2 {
+                    full_in[k] = spectrum[k].conj();
+                    full_in[n - k] = spectrum[k];
+                }
+                full_out.resize(n, C::new(0.0, 0.0));
+                let fft = match &self.complex {
+                    ComplexFft::Mixed(_) => &self.complex,
+                    ComplexFft::Bluestein(_) => self.full.get_or_init(|| ComplexFft::new(n, n)),
+                };
+                fft.process(&full_in, &mut full_out, ws, isa);
+                let scale = 1.0 / n as f64;
+                for (o, v) in out.iter_mut().zip(&full_out) {
+                    *o = v.re * scale;
+                }
+                ws.full_out = full_out;
+            }
+            ws.full_in = full_in;
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn roots_are_accurate() {
+            for n in [1, 2, 3, 4, 7, 8, 100, 1000, 4096, 99_991, 1_000_000] {
+                let roots = Roots::new(n);
+                let step = (n / 997).max(1);
+                for k in (0..n).step_by(step).chain([n - 1, n / 2, n / 4]) {
+                    let got = roots.get(k);
+                    let want = exact_root(k, n).conj();
+                    assert!((got - want).norm() < 1e-15, "n {n} k {k}: {got} vs {want}");
+                }
+            }
+            // The octant folding agrees with the plain formula.
+            for (k, n) in [(1, 8), (3, 16), (5, 12), (7, 9), (11, 12), (0, 5)] {
+                let a = std::f64::consts::TAU * k as f64 / n as f64;
+                let got = exact_root(k, n);
+                assert!((got - C::new(a.cos(), a.sin())).norm() < 1e-15);
+            }
+        }
+
+        #[test]
+        fn radices_multiply_back() {
+            for n in 1..=2000usize {
+                let r = radices(n);
+                assert_eq!(r.iter().product::<usize>(), n);
+                assert!(r.iter().filter(|&&p| p == 2).count() <= 1);
+                let (order, leaf) = level_plan(n);
+                assert_eq!(order.iter().product::<usize>() * leaf, n);
+            }
+        }
+
+        #[test]
+        fn good_sizes_are_smooth_and_tight() {
+            for n in 1..=3000usize {
+                let g = good_size(n);
+                assert!(g >= n && g <= n.next_power_of_two());
+                let mut rest = g;
+                for p in [2, 3, 5] {
+                    while rest.is_multiple_of(p) {
+                        rest /= p;
+                    }
+                }
+                assert_eq!(rest, 1, "good_size({n}) = {g}");
+            }
+            assert_eq!(good_size(1999), 2000);
+            assert_eq!(good_size(2001), 2025);
         }
     }
 }
@@ -771,5 +2197,311 @@ mod tests {
     #[should_panic(expected = "nperseg must be at least 1")]
     fn welch_rejects_zero_nperseg() {
         welch(&series(64), WelchOpts::new(0));
+    }
+
+    // ── The FFT kernel ──────────────────────────────────────────────────
+
+    /// Uniform noise in [-0.5, 0.5) from a linear congruential generator
+    /// that integer arithmetic reproduces exactly in Python.
+    fn noise(n: usize, seed: u64) -> Vec<f64> {
+        let mut x = seed;
+        (0..n)
+            .map(|_| {
+                x = (x * 1103515245 + 12345) % 2147483648;
+                x as f64 / 2147483648.0 - 0.5
+            })
+            .collect()
+    }
+
+    /// The transform by its definition, in O(n²).
+    fn direct_dft(y: &[f64]) -> Vec<C> {
+        let n = y.len();
+        let roots: Vec<C> = (0..n)
+            .map(|j| {
+                let a = -std::f64::consts::TAU * j as f64 / n as f64;
+                C::new(a.cos(), a.sin())
+            })
+            .collect();
+        (0..=n / 2)
+            .map(|k| {
+                let mut sum = C::new(0.0, 0.0);
+                for (t, &v) in y.iter().enumerate() {
+                    sum += roots[k * t % n] * v;
+                }
+                sum
+            })
+            .collect()
+    }
+
+    /// Scalar butterflies, the SIMD ones (the same again where there
+    /// are none), and `realfft`.
+    fn engines() -> [Engine; 3] {
+        [
+            Engine::Native(fft::Isa::Scalar),
+            Engine::Native(fft::Isa::best()),
+            Engine::RealFft,
+        ]
+    }
+
+    /// Largest distance between matching bins.
+    fn max_gap(a: &[C], b: &[C]) -> f64 {
+        assert_eq!(a.len(), b.len());
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).norm())
+            .fold(0.0, f64::max)
+    }
+
+    /// Rounding error of a transform of noise grows like √n.
+    fn fft_tol(n: usize) -> f64 {
+        5e-14 * (n as f64).sqrt()
+    }
+
+    /// Lengths that reach every path: 1 to 5, small primes, prime
+    /// powers, a single 2 with odd factors, odd radices above 5, primes
+    /// and near-primes that go through Bluestein, highly composite
+    /// lengths, and powers of two past the cache block.
+    fn awkward_lengths() -> Vec<usize> {
+        let mut v: Vec<usize> = (1..=130).collect();
+        v.extend([
+            143, 169, 210, 243, 256, 289, 343, 360, 500, 509, 512, 625, 729, 1000, 1001, 1009,
+            1024, 1331, 2018, 2048, 2187, 2310, 2401, 3125, 4096,
+        ]);
+        v
+    }
+
+    #[test]
+    fn rfft_matches_the_definition_at_awkward_lengths() {
+        for n in awkward_lengths() {
+            let y = noise(n, 7);
+            let want = direct_dft(&y);
+            for engine in engines() {
+                let gap = max_gap(&rfft_on(engine, &y), &want);
+                assert!(gap < fft_tol(n), "n {n} {engine:?}: off by {gap:e}");
+            }
+        }
+    }
+
+    #[test]
+    fn irfft_inverts_rfft_at_awkward_lengths() {
+        for n in awkward_lengths() {
+            let y = noise(n, 11);
+            for engine in engines() {
+                let back = irfft_on(engine, &rfft_on(engine, &y), n);
+                assert_eq!(back.len(), n);
+                for (t, (b, v)) in back.iter().zip(&y).enumerate() {
+                    assert!((b - v).abs() < 1e-13, "n {n} {engine:?} t {t}: {b} vs {v}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn simd_butterflies_match_scalar_ones() {
+        // Long enough to recurse above the cache block, with every
+        // radix at the top and at the bottom.
+        let lengths = [
+            8192,
+            16384,
+            2 * 6561,
+            2 * 15625,
+            30030,
+            65536,
+            2 * 3 * 16384,
+            100_000,
+            2 * 16807,
+            59049,
+            40_014,
+        ];
+        for n in lengths {
+            let y = noise(n, 3);
+            let scalar = rfft_on(Engine::Native(fft::Isa::Scalar), &y);
+            let simd = rfft_on(Engine::Native(fft::Isa::best()), &y);
+            let gap = max_gap(&simd, &scalar);
+            assert!(gap < fft_tol(n), "n {n}: off by {gap:e}");
+
+            let a = irfft_on(Engine::Native(fft::Isa::Scalar), &scalar, n);
+            let b = irfft_on(Engine::Native(fft::Isa::best()), &scalar, n);
+            for (t, ((a, b), v)) in a.iter().zip(&b).zip(&y).enumerate() {
+                assert!((a - b).abs() < 1e-13, "n {n} t {t}: {a} vs {b}");
+                assert!((a - v).abs() < 1e-13, "n {n} t {t}: {a} vs {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn native_kernel_matches_realfft_at_long_lengths() {
+        // 10007 and 65537 are prime, 20014 is twice a prime.
+        for n in [10_007, 20_014, 32_768, 65_537, 3 * 5 * 7 * 11 * 13, 99_999] {
+            let y = noise(n, 5);
+            let want = rfft_on(Engine::RealFft, &y);
+            let got = rfft_on(Engine::Native(fft::Isa::best()), &y);
+            let gap = max_gap(&got, &want);
+            assert!(gap < fft_tol(n), "n {n}: off by {gap:e}");
+            let back = irfft_on(Engine::Native(fft::Isa::best()), &got, n);
+            for (t, (b, v)) in back.iter().zip(&y).enumerate() {
+                assert!((b - v).abs() < 1e-13, "n {n} t {t}: {b} vs {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn rfft_matches_numpy_at_long_lengths() {
+        // `np.fft.rfft(noise(n, 1))`: five bins, and the sums of the real
+        // and imaginary parts over all bins. 2²⁰, 10⁶, an odd composite,
+        // and a prime.
+        type Row = (usize, [(usize, f64, f64); 5], (f64, f64));
+        let rows: [Row; 4] = [
+            (
+                1048576,
+                [
+                    (1, 276.3498256348151, 110.11444454459811),
+                    (149796, -50.963510985564284, 256.45616508451326),
+                    (349525, 72.42213302691064, -124.8772649794411),
+                    (524287, -172.25378096066066, 110.48426787990135),
+                    (524288, 122.106201171875, 0.0),
+                ],
+                (7549.376220703067, 74810.46305832278),
+            ),
+            (
+                1000000,
+                [
+                    (1, 290.7057609107691, 77.41842761614598),
+                    (142857, 108.87802724296738, 21.762086213652367),
+                    (333333, 144.45401314918965, -167.51693664412977),
+                    (499999, -262.78847675071756, 59.25121557525736),
+                    (500000, 56.00379864871502, 0.0),
+                ],
+                (7164.873958781391, -27411.293466614326),
+            ),
+            (
+                999999,
+                [
+                    (1, 291.0455912971148, 77.41773100589434),
+                    (142857, 55.466757942167405, -51.870914032173545),
+                    (333333, -127.5014842345845, -209.6724741930391),
+                    (499998, 107.42397329534805, -284.6513346290979),
+                    (499999, 132.75409469526238, 129.39854338611303),
+                ],
+                (7137.0346111936415, 286556.8809352619),
+            ),
+            (
+                100003,
+                [
+                    (1, -21.156734140719, 27.140225442120585),
+                    (14286, 10.769090717015738, -42.009309737918116),
+                    (33334, 14.417116507954566, -77.16559067430137),
+                    (50000, 62.463917198334116, -21.0088660219913),
+                    (50001, 32.01200150894824, -12.337862164665696),
+                ],
+                (771.0936526290698, 5712.780968881005),
+            ),
+        ];
+        for (n, bins, (sum_re, sum_im)) in rows {
+            let got = rfft(&noise(n, 1));
+            assert_eq!(got.len(), n / 2 + 1);
+            for (k, re, im) in bins {
+                let gap = (got[k] - C::new(re, im)).norm();
+                assert!(gap < fft_tol(n), "n {n} bin {k}: {} off by {gap:e}", got[k]);
+            }
+            let sum: C = got.iter().sum();
+            assert!((sum.re - sum_re).abs() < 1e-7, "n {n}: {}", sum.re);
+            assert!((sum.im - sum_im).abs() < 1e-7, "n {n}: {}", sum.im);
+        }
+    }
+
+    #[test]
+    fn large_prime_factors_go_through_bluestein() {
+        // Small and smooth lengths stay mixed-radix.
+        for n in [1, 2, 3, 5, 7, 31, 64, 1000, 3 * 5 * 7 * 11 * 13] {
+            assert!(!fft::uses_bluestein(n, n), "n {n}");
+        }
+        for n in [1009, 10_007, 3 * 1009] {
+            assert!(fft::uses_bluestein(n, n), "n {n}");
+            assert!(fft::uses_bluestein(n, n / 2 + 1), "n {n}");
+        }
+    }
+
+    #[test]
+    fn irfft_ignores_imaginary_mean_and_nyquist() {
+        for n in [8, 9, 20, 22] {
+            let clean = rfft(&series(n));
+            let mut dirty = clean.clone();
+            dirty[0].im = 3.0;
+            if n % 2 == 0 {
+                dirty[n / 2].im = -2.0;
+            }
+            for engine in engines() {
+                let want = irfft_on(engine, &clean, n);
+                let got = irfft_on(engine, &dirty, n);
+                assert_close(&got, &want, 1e-13);
+            }
+        }
+    }
+
+    #[test]
+    fn repeat_calls_reuse_the_plan_and_agree() {
+        // More lengths than the cache holds, so the first is dropped and
+        // rebuilt.
+        let first = rfft(&noise(96, 1));
+        for n in 97..97 + 2 * CACHE_SLOTS {
+            assert_eq!(rfft(&noise(n, 1)).len(), n / 2 + 1);
+        }
+        assert_eq!(rfft(&noise(96, 1)), first);
+        assert_eq!(rfft(&noise(96, 1)), first);
+    }
+
+    #[test]
+    fn plan_cache_keeps_the_most_recent_lengths() {
+        let cache: PlanCache<usize> = PlanCache::new();
+        let mut built = 0;
+        let mut get = |n: usize| {
+            cache.get(n, || {
+                built += 1;
+                n * 10
+            })
+        };
+        for n in 1..=CACHE_SLOTS {
+            assert_eq!(get(n), n * 10);
+        }
+        // Touch 1 so that 2 is now the oldest, then push it out.
+        assert_eq!(get(1), 10);
+        assert_eq!(get(CACHE_SLOTS + 1), (CACHE_SLOTS + 1) * 10);
+        assert_eq!(get(1), 10);
+        assert_eq!(get(2), 20);
+        // Lengths past the limit are built every time.
+        get(MAX_CACHED_LEN + 1);
+        get(MAX_CACHED_LEN + 1);
+        assert_eq!(built, CACHE_SLOTS + 4);
+    }
+
+    #[test]
+    fn welch_matches_a_direct_computation() {
+        // Segment lengths that are a power of two, odd, and prime.
+        let y = noise(5000, 9);
+        for nperseg in [256, 255, 250, 127] {
+            let p = welch(&y, WelchOpts::new(nperseg));
+            let mut want = vec![0.0; nperseg / 2 + 1];
+            let w = Window::Hann.weights(nperseg);
+            let step = nperseg - nperseg / 2;
+            let nseg = (y.len() - nperseg / 2) / step;
+            for s in 0..nseg {
+                let mut seg = y[s * step..s * step + nperseg].to_vec();
+                remove_trend(&mut seg, Detrend::Constant);
+                for (v, w) in seg.iter_mut().zip(&w) {
+                    *v *= w;
+                }
+                for (acc, c) in want.iter_mut().zip(direct_dft(&seg)) {
+                    *acc += c.norm_sqr();
+                }
+            }
+            let scale = 1.0 / (w.iter().map(|w| w * w).sum::<f64>() * nseg as f64);
+            let last = want.len() - 1;
+            for (k, v) in want.iter_mut().enumerate() {
+                let paired = k >= 1 && (k < last || nperseg % 2 == 1);
+                *v *= if paired { 2.0 * scale } else { scale };
+            }
+            assert_close(&p.power, &want, 1e-11);
+        }
     }
 }

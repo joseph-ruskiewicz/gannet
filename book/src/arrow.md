@@ -64,21 +64,63 @@ stable Rust.
 Same SIMD kernel powers `polars_compat::loess_batch` when both
 `polars` and `arrow` are enabled.
 
+## Transforms
+
+The same-length transforms take a `Float64Array` and return one of the
+same length:
+
+| Kind | Functions |
+|------|-----------|
+| Scaling | `center`, `standardize`, `min_max_scale`, `robust_scale`, `quantile_transform` |
+| Power | `box_cox`, `inv_box_cox`, `yeo_johnson`, `inv_yeo_johnson` |
+| Smoothing | `sma`, `ewma` |
+| Trend and season | `detrend`, `deseasonalize` |
+| Gap filling | `forward_fill`, `backward_fill`, `linear_interpolate` |
+
+```rust,no_run
+# #[cfg(feature = "arrow")]
+# {
+use gannet::arrow_compat;
+use gannet::{DecomposeMode, Lambda};
+
+let z = arrow_compat::standardize(&series)?;
+let smooth = arrow_compat::ewma(&series, 0.3)?;
+let adjusted = arrow_compat::deseasonalize(&series, 12, DecomposeMode::Additive)?;
+
+// Power transforms return the values and the lambda they used.
+let bc = arrow_compat::box_cox(&series, Lambda::Mle)?;
+let back = arrow_compat::inv_box_cox(&bc.transformed, bc.lambda)?;
+
+// The fills take nulls, so they can't fail.
+let filled = arrow_compat::linear_interpolate(&with_gaps);
+# }
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The input buffer is read in place. The three fills treat nulls and
+`NaN` alike as gaps. A slot a fill can't reach keeps what it had, so a
+leading null stays null after `forward_fill`.
+
+`sma` marks the ends it can't average with `NaN`, as the core function
+does. Differencing isn't here because it returns a shorter array. Call
+`gannet::difference` on the values.
+
 ## Nulls and validation
 
 Inputs must be `Float64`; any null returns `ArrowError::HasNulls`
 rather than silently substituting. Use
 `arrow::compute::filter` upstream for `missing = 'drop'` semantics.
+The gap fills are the exception: nulls are what they fill.
 
 Validation runs up front for the whole batch — any column with the
 wrong type or any null fails before compute starts.
 
 ## What's not in the adapter
 
-The Arrow / Polars adapters cover the routines where multi-series
-workloads are common: LOESS, STL, and `seasonal_decompose`.
+The Arrow and Polars adapters cover LOESS, STL, `seasonal_decompose`,
+and the same-length transforms.
 
-ARIMA, Holt-Winters, catch22, and the transforms are *not* exposed
-through the adapter — call the core APIs directly with a `Vec<f64>`
-you've extracted from your `Float64Array`. Open an issue if you want
-them wrapped.
+Models, tests, and catch22 are *not* exposed through the adapter. Call
+the core APIs directly with a slice you've taken from your
+`Float64Array` (`array.values()`). Open an issue if you want them
+wrapped.

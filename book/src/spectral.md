@@ -88,3 +88,36 @@ an even and an odd length share a bin count.
 
 `Window::weights(n)` returns the taper weights if you want to build
 your own estimate.
+
+### Lengths and speed
+
+`rfft` takes any length. How long it runs depends on the factors of
+the length:
+
+- An even length whose prime factors are 2, 3, and 5 is fastest. A
+  power of two has no edge here: a million points takes as long as
+  2²⁰.
+- An odd length costs two to three times as much as an even one of
+  about the same size, because it can't use the half-length shortcut
+  below.
+- A length with a large prime factor is slowest. A prime near a
+  million takes about eight times as long as a million.
+
+If you can choose the length, drop or pad a few points to reach an
+even one with small factors.
+
+A real series of even length `n` is transformed as `n / 2` complex
+numbers, which halves the work. The transform is mixed-radix, with
+butterflies for factors of 4, 3, and 5 and a general one for other
+odd primes. When a prime factor is large it switches to Bluestein's
+algorithm, which rewrites the transform as a convolution of a longer
+length with small factors.
+
+The first call at a length builds its tables of sines and cosines.
+That costs about half as much as the transform itself. The tables for
+the last eight lengths are kept and shared between threads, so repeat
+calls skip that step. Lengths above 2²² points aren't kept. `welch`
+looks up its tables once and reuses them for every segment.
+
+On aarch64 the butterflies use NEON. On x86_64 the transforms run on
+`realfft`, which has AVX kernels. Other targets use plain Rust.

@@ -2,10 +2,19 @@
 //! expressions. Errors are plain strings so each side can wrap them in
 //! its own exception type.
 
-use gannet::diagnostics::{self, AdfOpts, OcsbOpts, OcsbResult, UnitRootResult};
+use gannet::diagnostics::{
+    self, AdfOpts, BreakRegression, EngleGrangerOpts, KpssRegression, LagSelection, OcsbOpts,
+    OcsbResult, PhillipsPerronOpts, SeasonalDiffTest, UnitRootRegression, UnitRootResult,
+    ZivotAndrewsOpts,
+};
+use gannet::splitters::{ExpandingWindowSplit, SlidingWindowSplit, Split};
+use gannet::transforms::features::catch22;
+use gannet::transforms::smoothing::{alpha_from_half_life, alpha_from_span};
 use gannet::{
-    AutoArimaOpts, Decomposition, ForecastResult, LagRegressionFit, LagRegressionOpts,
-    RegressionFit, RegressionOpts, StlOpts,
+    ArimaMethod, ArimaOpts, AutoArimaOpts, AutoHoltWintersOpts, Backtest, CrostonFit, CrostonOpts,
+    CrostonVariant, DecomposeMode, Decomposition, ForecastResult, Forecaster, LagRegressionFit,
+    LagRegressionOpts, Lambda, MstlDecomposition, MstlOpts, OutputDistribution, RegressionFit,
+    RegressionOpts, SeasonalDecomposeOpts, StlOpts, ThetaOpts,
 };
 use serde::Deserialize;
 
@@ -85,7 +94,7 @@ pub fn regression(
 }
 
 /// What a lag regression is built from. Zero switches a term off.
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone, Debug)]
 pub struct LagSpec {
     pub lags: Vec<usize>,
     pub rolling_means: Vec<usize>,
@@ -169,4 +178,1338 @@ pub fn lag_forecast(
         fit.forecast_intervals_exog(exog_future, alpha)
     }
     .map_err(|e| e.to_string())
+}
+
+// ---- shared helpers ------------------------------------------------------
+
+fn text(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn all_finite(y: &[f64], what: &str) -> Result<(), String> {
+    if y.iter().all(|v| v.is_finite()) {
+        Ok(())
+    } else {
+        Err(format!("{what} has a non-finite value"))
+    }
+}
+
+fn same_length(a: &[f64], b: &[f64], what: &str) -> Result<(), String> {
+    if a.len() == b.len() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{what} differ in length: {} and {}",
+            a.len(),
+            b.len()
+        ))
+    }
+}
+
+/// "additive" or "multiplicative".
+pub fn decompose_mode(name: &str) -> Result<DecomposeMode, String> {
+    match name {
+        "additive" => Ok(DecomposeMode::Additive),
+        "multiplicative" => Ok(DecomposeMode::Multiplicative),
+        other => Err(format!(
+            "mode must be \"additive\" or \"multiplicative\", got {other:?}"
+        )),
+    }
+}
+
+/// "uniform" or "normal".
+pub fn output_distribution(name: &str) -> Result<OutputDistribution, String> {
+    match name {
+        "uniform" => Ok(OutputDistribution::Uniform),
+        "normal" => Ok(OutputDistribution::Normal),
+        other => Err(format!(
+            "output must be \"uniform\" or \"normal\", got {other:?}"
+        )),
+    }
+}
+
+/// How to choose a power transform's lambda: a fixed value, or an
+/// estimator by name ("mle", "pearsonr", "guerrero").
+pub fn lambda(fixed: Option<f64>, method: &str, period: usize) -> Result<Lambda, String> {
+    if let Some(value) = fixed {
+        return Ok(Lambda::Fixed(value));
+    }
+    match method {
+        "mle" => Ok(Lambda::Mle),
+        "pearsonr" => Ok(Lambda::Pearsonr),
+        "guerrero" if period >= 2 => Ok(Lambda::Guerrero { period }),
+        "guerrero" => Err("the guerrero method needs `period`, at least 2".into()),
+        other => Err(format!(
+            "lmbda must be a number, \"mle\", \"pearsonr\", or \"guerrero\", got {other:?}"
+        )),
+    }
+}
+
+// ---- models --------------------------------------------------------------
+
+/// A model chosen at run time: its name and its settings. Both surfaces
+/// build one of these and call [`ModelSpec::fit`]. Fields a model does
+/// not use are ignored.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelSpec {
+    /// "arima", "auto_arima", "holt_winters", "theta", "naive",
+    /// "seasonal_naive", "drift", "historic_average", "croston",
+    /// "lag_regression", or "stl".
+    pub model: String,
+    /// Seasonal period. Zero or one means no seasonal part.
+    pub period: u32,
+    /// ARIMA `(p, d, q)`.
+    pub order: [u32; 3],
+    /// ARIMA `(P, D, Q)`. The seasonal period is `period`.
+    pub seasonal_order: [u32; 3],
+    pub include_constant: bool,
+    /// ARIMA estimation: "css", "mle", or "css-mle".
+    pub method: String,
+    /// Holt-Winters: include a trend.
+    pub trend: bool,
+    /// Holt-Winters: damp the trend.
+    pub damped: bool,
+    /// "additive" or "multiplicative". `None` is the model's default.
+    pub seasonal: Option<String>,
+    /// Smoothing weights. `None` estimates them (Croston: 0.1).
+    pub alpha: Option<f64>,
+    pub beta: Option<f64>,
+    pub gamma: Option<f64>,
+    pub phi: Option<f64>,
+    pub theta: f64,
+    /// Theta: refit the trend line at every step.
+    pub dynamic: bool,
+    /// Croston: "classic", "sba", or "tsb".
+    pub variant: String,
+    /// Croston: weight for the intervals. `None` uses `alpha`.
+    pub interval_alpha: Option<f64>,
+    /// STL: use the robust fit.
+    pub robust: bool,
+    /// STL: the model for the seasonally adjusted series.
+    pub inner: Option<Box<ModelSpec>>,
+    /// The lag regression's terms.
+    pub lag: Option<LagSpec>,
+}
+
+impl Default for ModelSpec {
+    fn default() -> Self {
+        ModelSpec {
+            model: String::new(),
+            period: 0,
+            order: [0; 3],
+            seasonal_order: [0; 3],
+            include_constant: true,
+            method: "css".into(),
+            trend: true,
+            damped: false,
+            seasonal: None,
+            alpha: None,
+            beta: None,
+            gamma: None,
+            phi: None,
+            theta: 2.0,
+            dynamic: false,
+            variant: "classic".into(),
+            interval_alpha: None,
+            robust: false,
+            inner: None,
+            lag: None,
+        }
+    }
+}
+
+/// The error of an inner model, for `gannet::stl_forecast`.
+#[derive(Debug)]
+struct SpecError(String);
+
+impl std::fmt::Display for SpecError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SpecError {}
+
+/// Point forecasts with no error model behind them. The interval
+/// bounds are NaN; callers check [`ModelSpec::point_only`] first.
+fn point_only(mean: Vec<f64>) -> ForecastResult {
+    let nan = vec![f64::NAN; mean.len()];
+    ForecastResult {
+        mean,
+        variance: nan.clone(),
+        lower: nan.clone(),
+        upper: nan,
+    }
+}
+
+struct Croston(CrostonFit);
+
+impl Forecaster for Croston {
+    fn forecast(&self, steps: usize) -> Vec<f64> {
+        self.0.forecast(steps)
+    }
+    fn forecast_with_intervals(&self, steps: usize, _alpha: f64) -> ForecastResult {
+        point_only(self.0.forecast(steps))
+    }
+}
+
+/// A lag regression with no outside regressors.
+struct Lagged(LagRegressionFit);
+
+impl Forecaster for Lagged {
+    fn forecast(&self, steps: usize) -> Vec<f64> {
+        self.0
+            .forecast(steps)
+            .unwrap_or_else(|_| vec![f64::NAN; steps])
+    }
+    fn forecast_with_intervals(&self, steps: usize, alpha: f64) -> ForecastResult {
+        self.0
+            .forecast_with_intervals(steps, alpha)
+            .unwrap_or_else(|_| point_only(vec![f64::NAN; steps]))
+    }
+}
+
+impl ModelSpec {
+    /// True for a model with no prediction intervals.
+    pub fn point_only(&self) -> bool {
+        self.model == "croston"
+    }
+
+    fn mode(&self, default: DecomposeMode) -> Result<DecomposeMode, String> {
+        self.seasonal.as_deref().map_or(Ok(default), decompose_mode)
+    }
+
+    fn arima_opts(&self) -> Result<ArimaOpts, String> {
+        let method = match self.method.as_str() {
+            "css" => ArimaMethod::Css,
+            "mle" => ArimaMethod::Mle,
+            "css-mle" => ArimaMethod::CssMle,
+            other => {
+                return Err(format!(
+                    "method must be \"css\", \"mle\", or \"css-mle\", got {other:?}"
+                ))
+            }
+        };
+        let [p, d, q] = self.order;
+        let [sp, sd, sq] = self.seasonal_order;
+        if (sp, sd, sq) != (0, 0, 0) && self.period < 2 {
+            return Err("a seasonal order needs a period of at least 2".into());
+        }
+        let period = if self.period >= 2 { self.period } else { 0 };
+        Ok(ArimaOpts::seasonal(p, d, q, sp, sd, sq, period)
+            .with_include_constant(self.include_constant)
+            .with_method(method))
+    }
+
+    fn holt_winters_opts(&self) -> Result<AutoHoltWintersOpts, String> {
+        let base = if self.period >= 2 {
+            AutoHoltWintersOpts::seasonal(self.period)
+        } else {
+            AutoHoltWintersOpts::holt()
+        };
+        Ok(base
+            .with_trend(self.trend)
+            .with_damped(self.damped)
+            .with_mode(self.mode(DecomposeMode::Additive)?)
+            .with_alpha(self.alpha)
+            .with_beta(self.beta)
+            .with_gamma(self.gamma)
+            .with_phi(self.phi))
+    }
+
+    fn theta_opts(&self) -> Result<ThetaOpts, String> {
+        Ok(ThetaOpts::new()
+            .with_theta(self.theta)
+            .with_alpha(self.alpha)
+            .with_seasonal_periods(if self.period >= 2 { self.period } else { 0 })
+            .with_mode(self.mode(DecomposeMode::Multiplicative)?))
+    }
+
+    fn croston_opts(&self) -> Result<CrostonOpts, String> {
+        let variant = match self.variant.as_str() {
+            "classic" => CrostonVariant::Classic,
+            "sba" => CrostonVariant::Sba,
+            "tsb" => CrostonVariant::Tsb,
+            other => {
+                return Err(format!(
+                    "variant must be \"classic\", \"sba\", or \"tsb\", got {other:?}"
+                ))
+            }
+        };
+        let alpha = self.alpha.unwrap_or(0.1);
+        Ok(CrostonOpts::new()
+            .with_variant(variant)
+            .with_alphas(alpha, self.interval_alpha.unwrap_or(alpha)))
+    }
+
+    fn stl_opts(&self) -> Result<StlOpts, String> {
+        if self.period < 2 {
+            return Err(format!(
+                "stl needs a period of at least 2, got {}",
+                self.period
+            ));
+        }
+        Ok(StlOpts::new(self.period)
+            .with_outer_iters(if self.robust { 15 } else { 0 })
+            .with_mode(self.mode(DecomposeMode::Additive)?))
+    }
+
+    /// Fit the model to `y`.
+    pub fn fit(&self, y: &[f64]) -> Result<Box<dyn Forecaster>, String> {
+        Ok(match self.model.as_str() {
+            "arima" => Box::new(gannet::arima(y, self.arima_opts()?).map_err(text)?),
+            "auto_arima" => {
+                let opts = if self.period >= 2 {
+                    AutoArimaOpts::seasonal(self.period)
+                } else {
+                    AutoArimaOpts::new()
+                };
+                Box::new(gannet::auto_arima(y, opts).map_err(text)?)
+            }
+            "holt_winters" => {
+                Box::new(gannet::auto_holt_winters(y, self.holt_winters_opts()?).map_err(text)?)
+            }
+            "theta" if self.dynamic => {
+                Box::new(gannet::dynamic_theta(y, self.theta_opts()?).map_err(text)?)
+            }
+            "theta" => Box::new(gannet::theta(y, self.theta_opts()?).map_err(text)?),
+            "naive" => Box::new(gannet::naive(y).map_err(text)?),
+            "seasonal_naive" => Box::new(gannet::seasonal_naive(y, self.period).map_err(text)?),
+            "drift" => Box::new(gannet::drift(y).map_err(text)?),
+            "historic_average" => Box::new(gannet::historic_average(y).map_err(text)?),
+            "croston" => Box::new(Croston(
+                gannet::croston(y, self.croston_opts()?).map_err(text)?,
+            )),
+            "lag_regression" => {
+                let lag = self
+                    .lag
+                    .as_ref()
+                    .ok_or("the lag regression model needs `lags`")?;
+                Box::new(Lagged(lag_regression(y, &[], lag)?))
+            }
+            "stl" => {
+                let inner = self
+                    .inner
+                    .as_deref()
+                    .ok_or("the stl model needs an inner model")?;
+                if inner.point_only() {
+                    return Err(format!(
+                        "{} has no prediction intervals, so it can't be the inner model of stl",
+                        inner.model
+                    ));
+                }
+                let fit = gannet::stl_forecast(y, self.stl_opts()?, |adjusted| {
+                    inner.fit(adjusted).map_err(SpecError)
+                })
+                .map_err(text)?;
+                Box::new(fit)
+            }
+            other => return Err(format!("unknown model {other:?}")),
+        })
+    }
+
+    /// Fit and forecast `steps` ahead. `level` is ignored by a
+    /// point-only model, whose bounds are NaN.
+    pub fn forecast(&self, y: &[f64], steps: usize, level: f64) -> Result<ForecastResult, String> {
+        let alpha = alpha(level)?;
+        let fit = self.fit(y)?;
+        Ok(if self.point_only() {
+            point_only(fit.forecast(steps))
+        } else {
+            fit.forecast_with_intervals(steps, alpha)
+        })
+    }
+}
+
+// ---- splitters and backtesting -------------------------------------------
+
+/// Cross-validation folds for a series of `n` points. `window` is
+/// "expanding" or "sliding". `step` defaults to `horizon`.
+pub fn splits(
+    n: usize,
+    train: usize,
+    horizon: usize,
+    step: Option<usize>,
+    gap: usize,
+    window: &str,
+) -> Result<Vec<Split>, String> {
+    let step = step.unwrap_or(horizon);
+    match window {
+        "expanding" => ExpandingWindowSplit::new(train, horizon)
+            .with_step(step)
+            .with_gap(gap)
+            .try_split(n),
+        "sliding" => SlidingWindowSplit::new(train, horizon)
+            .with_step(step)
+            .with_gap(gap)
+            .try_split(n),
+        other => {
+            return Err(format!(
+                "window must be \"expanding\" or \"sliding\", got {other:?}"
+            ))
+        }
+    }
+    .map_err(text)
+}
+
+/// Refit `model` on each fold and forecast its test range. With
+/// `level`, the folds carry interval bounds too.
+pub fn backtest(
+    y: &[f64],
+    model: &ModelSpec,
+    folds: Vec<Split>,
+    level: Option<f64>,
+) -> Result<Backtest, String> {
+    if folds.is_empty() {
+        return Err(format!(
+            "the series has {} values, too few for one fold",
+            y.len()
+        ));
+    }
+    match level {
+        None => gannet::backtest(y, folds, |train| model.fit(train)),
+        Some(_) if model.point_only() => Err(format!(
+            "{} has no prediction intervals; leave `level` unset",
+            model.model
+        )),
+        Some(level) => {
+            gannet::backtest_with_intervals(y, folds, alpha(level)?, |train| model.fit(train))
+        }
+    }
+}
+
+// ---- transforms ----------------------------------------------------------
+
+/// A transform chosen at run time. Fields an operation does not use
+/// are ignored.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct TransformSpec {
+    pub op: String,
+    /// Differencing order.
+    pub d: usize,
+    pub period: usize,
+    pub window: usize,
+    /// EWMA: the smoothing factor, or the span or half-life to derive
+    /// it from. Exactly one is set.
+    pub alpha: Option<f64>,
+    pub ewm_span: Option<f64>,
+    pub half_life: Option<f64>,
+    /// LOESS: fraction of the points in each local fit.
+    pub span: f64,
+    pub degree: usize,
+    /// Power transforms: a fixed lambda, or `None` to estimate it by
+    /// `method`.
+    pub lmbda: Option<f64>,
+    pub method: String,
+    pub mode: String,
+    pub output: String,
+    /// Differencing: keep the input's length by leading with NaN.
+    pub pad: bool,
+    /// Robust scaler: the quantile levels the scale spans.
+    pub lower: f64,
+    pub upper: f64,
+    /// Quantile transformer: the most landmarks to keep.
+    pub n_quantiles: usize,
+}
+
+impl Default for TransformSpec {
+    fn default() -> Self {
+        TransformSpec {
+            op: String::new(),
+            d: 1,
+            period: 0,
+            window: 0,
+            alpha: None,
+            ewm_span: None,
+            half_life: None,
+            span: 0.0,
+            degree: 1,
+            lmbda: None,
+            method: "mle".into(),
+            mode: "additive".into(),
+            output: "uniform".into(),
+            pad: false,
+            lower: 0.25,
+            upper: 0.75,
+            n_quantiles: gannet::QuantileTransformer::DEFAULT_QUANTILES,
+        }
+    }
+}
+
+/// A transformed series, and the lambda used if the transform has one
+/// (NaN otherwise).
+pub struct Transformed {
+    pub values: Vec<f64>,
+    pub lambda: f64,
+}
+
+impl TransformSpec {
+    /// True for the gap fills, which take missing values as input.
+    pub fn fills(&self) -> bool {
+        matches!(
+            self.op.as_str(),
+            "forward_fill" | "backward_fill" | "linear_interpolate"
+        )
+    }
+
+    /// How many positions at the start and the end of a padded,
+    /// same-length result hold no value.
+    pub fn lost(&self, n: usize) -> (usize, usize) {
+        match self.op.as_str() {
+            "difference" => (self.d.min(n), 0),
+            "seasonal_difference" => ((self.d * self.period).min(n), 0),
+            "sma" if n < self.window => (n, 0),
+            "sma" => (self.window / 2, self.window / 2),
+            _ => (0, 0),
+        }
+    }
+
+    fn ewma_alpha(&self) -> Result<f64, String> {
+        let alpha = match (self.alpha, self.ewm_span, self.half_life) {
+            (Some(alpha), None, None) => alpha,
+            (None, Some(span), None) => alpha_from_span(span),
+            (None, None, Some(half_life)) => alpha_from_half_life(half_life),
+            _ => return Err("give exactly one of `alpha`, `span`, and `half_life`".into()),
+        };
+        if alpha > 0.0 && alpha <= 1.0 {
+            Ok(alpha)
+        } else {
+            Err("the smoothing factor must be in (0, 1]: `alpha` in (0, 1], `span` at least 1, or `half_life` above 0".into())
+        }
+    }
+}
+
+fn padded(lead: usize, values: Vec<f64>) -> Vec<f64> {
+    let mut out = vec![f64::NAN; lead];
+    out.extend(values);
+    out
+}
+
+/// Apply a transform to `y`.
+pub fn transform(spec: &TransformSpec, y: &[f64]) -> Result<Transformed, String> {
+    use gannet::transforms as t;
+    let mut lambda_used = f64::NAN;
+    let values = match spec.op.as_str() {
+        "center" => t::center(y),
+        "standardize" => t::standardize(y),
+        "min_max_scale" => t::min_max_scale(y),
+        "robust_scale" => t::robust_scale(y),
+        "quantile_transform" => t::quantile_transform(y, output_distribution(&spec.output)?),
+        "box_cox" => {
+            let out =
+                t::box_cox(y, lambda(spec.lmbda, &spec.method, spec.period)?).map_err(text)?;
+            lambda_used = out.lambda;
+            out.transformed
+        }
+        "yeo_johnson" => {
+            let out =
+                t::yeo_johnson(y, lambda(spec.lmbda, &spec.method, spec.period)?).map_err(text)?;
+            lambda_used = out.lambda;
+            out.transformed
+        }
+        "inv_box_cox" | "inv_yeo_johnson" => {
+            let lmbda = spec.lmbda.ok_or("the inverse needs a numeric `lmbda`")?;
+            lambda_used = lmbda;
+            if spec.op == "inv_box_cox" {
+                t::inv_box_cox(y, lmbda).map_err(text)?
+            } else {
+                t::inv_yeo_johnson(y, lmbda).map_err(text)?
+            }
+        }
+        "difference" => {
+            let out = t::difference(y, spec.d);
+            if spec.pad {
+                padded(spec.lost(y.len()).0, out)
+            } else {
+                out
+            }
+        }
+        "seasonal_difference" => {
+            let out = t::seasonal_difference(y, spec.period, spec.d).map_err(text)?;
+            if spec.pad {
+                padded(spec.lost(y.len()).0, out)
+            } else {
+                out
+            }
+        }
+        "forward_fill" => t::forward_fill(y),
+        "backward_fill" => t::backward_fill(y),
+        "linear_interpolate" => t::linear_interpolate(y),
+        "sma" => {
+            if spec.window == 0 {
+                return Err("window must be at least 1".into());
+            }
+            t::sma(y, spec.window)
+        }
+        "ewma" => t::ewma(y, spec.ewma_alpha()?),
+        "loess" => {
+            let degree = u8::try_from(spec.degree).map_err(|_| "degree must be 0, 1, or 2")?;
+            t::loess(y, spec.span, degree).map_err(text)?
+        }
+        "detrend" => t::detrend(y, spec.degree).map_err(text)?,
+        "deseasonalize" => {
+            let period = u32::try_from(spec.period).map_err(text)?;
+            t::deseasonalize(y, period, decompose_mode(&spec.mode)?).map_err(text)?
+        }
+        other => return Err(format!("unknown transform {other:?}")),
+    };
+    Ok(Transformed {
+        values,
+        lambda: lambda_used,
+    })
+}
+
+/// A transform fitted on one series, to apply to others and to undo.
+pub enum Fitted {
+    Standard(gannet::StandardScaler),
+    MinMax(gannet::MinMaxScaler),
+    Robust(gannet::RobustScaler),
+    Quantile(gannet::QuantileTransformer),
+    BoxCox(gannet::BoxCox),
+    YeoJohnson(gannet::YeoJohnson),
+    Difference(gannet::Differencer),
+    SeasonalDifference(gannet::SeasonalDifferencer),
+    Detrend(gannet::Detrender),
+    Deseasonalize(gannet::Deseasonalizer),
+}
+
+impl Fitted {
+    /// Fit the transform that `spec.op` names on `y`.
+    pub fn fit(spec: &TransformSpec, y: &[f64]) -> Result<Fitted, String> {
+        use gannet::transforms as t;
+        Ok(match spec.op.as_str() {
+            "standardize" => Fitted::Standard(t::StandardScaler::fit(y)),
+            "min_max_scale" => Fitted::MinMax(t::MinMaxScaler::fit(y)),
+            "robust_scale" => {
+                if !(0.0 <= spec.lower && spec.lower < spec.upper && spec.upper <= 1.0) {
+                    return Err(format!(
+                        "quantile_range must satisfy 0 <= lower < upper <= 1, got ({}, {})",
+                        spec.lower, spec.upper
+                    ));
+                }
+                Fitted::Robust(t::RobustScaler::fit_with_range(y, spec.lower, spec.upper))
+            }
+            "quantile_transform" => {
+                if spec.n_quantiles < 2 {
+                    return Err("n_quantiles must be at least 2".into());
+                }
+                Fitted::Quantile(t::QuantileTransformer::fit_with_quantiles(
+                    y,
+                    output_distribution(&spec.output)?,
+                    spec.n_quantiles,
+                ))
+            }
+            "box_cox" => {
+                let method = lambda(spec.lmbda, &spec.method, spec.period)?;
+                Fitted::BoxCox(t::BoxCox::fit(y, method).map_err(text)?)
+            }
+            "yeo_johnson" => {
+                let method = lambda(spec.lmbda, &spec.method, spec.period)?;
+                Fitted::YeoJohnson(t::YeoJohnson::fit(y, method).map_err(text)?)
+            }
+            "difference" => Fitted::Difference(t::Differencer::fit(y, spec.d).map_err(text)?),
+            "seasonal_difference" => Fitted::SeasonalDifference(
+                t::SeasonalDifferencer::fit(y, spec.period, spec.d).map_err(text)?,
+            ),
+            "detrend" => Fitted::Detrend(t::Detrender::fit(y, spec.degree).map_err(text)?),
+            "deseasonalize" => {
+                let period = u32::try_from(spec.period).map_err(text)?;
+                let mode = decompose_mode(&spec.mode)?;
+                Fitted::Deseasonalize(t::Deseasonalizer::fit(y, period, mode).map_err(text)?)
+            }
+            other => return Err(format!("{other:?} has no fitted form")),
+        })
+    }
+
+    pub fn transform(&self, y: &[f64]) -> Result<Vec<f64>, String> {
+        Ok(match self {
+            Fitted::Standard(f) => f.transform(y),
+            Fitted::MinMax(f) => f.transform(y),
+            Fitted::Robust(f) => f.transform(y),
+            Fitted::Quantile(f) => f.transform(y),
+            Fitted::BoxCox(f) => f.transform(y).map_err(text)?,
+            Fitted::YeoJohnson(f) => f.transform(y),
+            Fitted::Difference(f) => f.transform(y),
+            Fitted::SeasonalDifference(f) => f.transform(y),
+            Fitted::Detrend(f) => f.transform(y),
+            Fitted::Deseasonalize(f) => f.transform(y),
+        })
+    }
+
+    pub fn inverse_transform(&self, z: &[f64]) -> Result<Vec<f64>, String> {
+        Ok(match self {
+            Fitted::Standard(f) => f.inverse_transform(z),
+            Fitted::MinMax(f) => f.inverse_transform(z),
+            Fitted::Robust(f) => f.inverse_transform(z),
+            Fitted::Quantile(f) => f.inverse_transform(z),
+            Fitted::BoxCox(f) => f.inverse_transform(z).map_err(text)?,
+            Fitted::YeoJohnson(f) => f.inverse_transform(z).map_err(text)?,
+            Fitted::Difference(f) => f.inverse_transform(z),
+            Fitted::SeasonalDifference(f) => f.inverse_transform(z),
+            Fitted::Detrend(f) => f.inverse_transform(z),
+            Fitted::Deseasonalize(f) => f.inverse_transform(z),
+        })
+    }
+
+    /// Map forecasts made on the transformed scale back to original
+    /// units, carrying on from the end of the fitted series.
+    pub fn inverse_forecast(&self, z: &[f64]) -> Result<Vec<f64>, String> {
+        match self {
+            Fitted::Difference(f) => Ok(f.inverse_forecast(z)),
+            Fitted::SeasonalDifference(f) => Ok(f.inverse_forecast(z)),
+            Fitted::Detrend(f) => Ok(f.inverse_forecast(z)),
+            Fitted::Deseasonalize(f) => Ok(f.inverse_forecast(z)),
+            // The rest don't depend on position.
+            _ => self.inverse_transform(z),
+        }
+    }
+
+    /// The fitted trend at `start..start + len`, for a detrender.
+    pub fn trend(&self, start: usize, len: usize) -> Result<Vec<f64>, String> {
+        match self {
+            Fitted::Detrend(f) => Ok(f.trend(start, len)),
+            _ => Err("only a detrender has a trend".into()),
+        }
+    }
+
+    /// The fitted parameters by name.
+    pub fn params(&self) -> Vec<(&'static str, Value)> {
+        use Value::*;
+        match self {
+            Fitted::Standard(f) => vec![("mean", Float(f.mean())), ("std_dev", Float(f.std_dev()))],
+            Fitted::MinMax(f) => vec![("min", Float(f.min())), ("max", Float(f.max()))],
+            Fitted::Robust(f) => vec![("center", Float(f.center())), ("scale", Float(f.scale()))],
+            Fitted::Quantile(f) => vec![("quantiles", Floats(f.quantiles().to_vec()))],
+            Fitted::BoxCox(f) => vec![("lmbda", Float(f.lambda()))],
+            Fitted::YeoJohnson(f) => vec![("lmbda", Float(f.lambda()))],
+            Fitted::Difference(f) => vec![("d", Int(f.order()))],
+            Fitted::SeasonalDifference(f) => {
+                vec![("period", Int(f.period())), ("d", Int(f.order()))]
+            }
+            Fitted::Detrend(f) => vec![("degree", Int(f.degree()))],
+            Fitted::Deseasonalize(f) => vec![
+                ("period", Int(f.period())),
+                ("seasonal_indices", Floats(f.seasonal_indices().to_vec())),
+            ],
+        }
+    }
+}
+
+// ---- decompositions ------------------------------------------------------
+
+pub fn seasonal_decompose(y: &[f64], period: u32, mode: &str) -> Result<Decomposition, String> {
+    let opts = SeasonalDecomposeOpts::new(period).with_mode(decompose_mode(mode)?);
+    gannet::seasonal_decompose(y, opts).map_err(text)
+}
+
+/// What an MSTL decomposition is built from.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct MstlSpec {
+    pub periods: Vec<u32>,
+    /// STL seasonal window per period, in the order of `periods`.
+    pub windows: Option<Vec<u32>>,
+    pub iterations: u32,
+    pub robust: bool,
+    pub mode: String,
+}
+
+impl MstlSpec {
+    /// The periods in the order the components come back: ascending.
+    pub fn sorted_periods(&self) -> Vec<u32> {
+        let mut periods = self.periods.clone();
+        periods.sort_unstable();
+        periods
+    }
+}
+
+pub fn mstl(y: &[f64], spec: &MstlSpec) -> Result<MstlDecomposition, String> {
+    let mut opts = MstlOpts::new(&spec.periods)
+        .with_iterations(spec.iterations)
+        .with_outer_iters(if spec.robust { 15 } else { 0 })
+        .with_mode(decompose_mode(&spec.mode)?);
+    if let Some(windows) = &spec.windows {
+        if windows.len() != spec.periods.len() {
+            return Err(format!(
+                "windows has {} entries but periods has {}",
+                windows.len(),
+                spec.periods.len()
+            ));
+        }
+        opts = opts.with_windows(windows);
+    }
+    gannet::mstl(y, opts).map_err(text)
+}
+
+// ---- metrics -------------------------------------------------------------
+
+/// A metric chosen at run time.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct MetricSpec {
+    pub metric: String,
+    /// Seasonal period for MASE and RMSSE.
+    pub period: usize,
+    /// Quantile for the pinball loss.
+    pub q: f64,
+    /// Interval coverage for the Winkler score, in percent.
+    pub level: f64,
+}
+
+impl MetricSpec {
+    /// How many columns the metric reads.
+    pub fn arity(&self) -> usize {
+        match self.metric.as_str() {
+            "mase" | "rmsse" | "coverage" | "winkler_score" => 3,
+            _ => 2,
+        }
+    }
+}
+
+/// Score a forecast. `columns` holds `actual` and `forecast`, then
+/// `train` for MASE and RMSSE. The interval scores take `actual`,
+/// `lower`, and `upper`.
+pub fn metric(spec: &MetricSpec, columns: &[&[f64]]) -> Result<f64, String> {
+    use gannet::metrics as m;
+    if columns.len() != spec.arity() {
+        return Err(format!(
+            "{} takes {} series, got {}",
+            spec.metric,
+            spec.arity(),
+            columns.len()
+        ));
+    }
+    let (a, b) = (columns[0], columns[1]);
+    if spec.metric == "pinball_loss" && !(0.0..=1.0).contains(&spec.q) {
+        return Err(format!("q must be between 0 and 1, got {}", spec.q));
+    }
+    match spec.metric.as_str() {
+        "mae" => m::try_mae(a, b),
+        "mse" => m::try_mse(a, b),
+        "rmse" => m::try_rmse(a, b),
+        "mape" => m::try_mape(a, b),
+        "smape" => m::try_smape(a, b),
+        "r2_score" => m::try_r2_score(a, b),
+        "pinball_loss" => m::try_pinball_loss(a, b, spec.q),
+        "mase" => m::try_mase(a, b, columns[2], spec.period),
+        "rmsse" => m::try_rmsse(a, b, columns[2], spec.period),
+        "coverage" => {
+            return m::try_coverage(a, b, columns[2])
+                .map_err(|_| interval_lengths(a, b, columns[2]))
+        }
+        "winkler_score" => {
+            return m::try_winkler_score(a, b, columns[2], alpha(spec.level)?)
+                .map_err(|_| interval_lengths(a, b, columns[2]))
+        }
+        other => return Err(format!("unknown metric {other:?}")),
+    }
+    .map_err(text)
+}
+
+fn interval_lengths(actual: &[f64], lower: &[f64], upper: &[f64]) -> String {
+    format!(
+        "actual, lower, and upper lengths differ: {}, {}, {}",
+        actual.len(),
+        lower.len(),
+        upper.len()
+    )
+}
+
+// ---- statistics, tests, and features --------------------------------------
+
+/// A statistic or test chosen at run time. Fields a test does not use
+/// are ignored.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct TestSpec {
+    pub test: String,
+    pub period: usize,
+    /// Lag count. `None` is the test's default.
+    pub lags: Option<usize>,
+    /// Deterministic terms: "n", "c", "ct", and for Zivot-Andrews "t".
+    pub regression: String,
+    pub max_lag: Option<usize>,
+    /// "aic", "bic", or "fixed".
+    pub lag_selection: String,
+    pub trim: f64,
+    pub fitted_params: usize,
+    /// Cap on the differencing order.
+    pub max_d: u32,
+    /// `nsdiffs`: "strength", "ocsb", or "ch". Lambda estimators:
+    /// "mle", "pearsonr", or "guerrero".
+    pub method: String,
+    pub max_period: Option<usize>,
+    /// catch22: use pycatch22's short names.
+    pub short_names: bool,
+    /// Engle-Granger: how many series, `y` included.
+    pub n_series: usize,
+}
+
+impl Default for TestSpec {
+    fn default() -> Self {
+        TestSpec {
+            test: String::new(),
+            period: 0,
+            lags: None,
+            regression: "c".into(),
+            max_lag: None,
+            lag_selection: "aic".into(),
+            trim: 0.15,
+            fitted_params: 0,
+            max_d: 2,
+            method: String::new(),
+            max_period: None,
+            short_names: false,
+            n_series: 2,
+        }
+    }
+}
+
+/// One field of a result.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Float(f64),
+    Int(usize),
+    Bool(bool),
+    Floats(Vec<f64>),
+    Ints(Vec<usize>),
+}
+
+/// The type of a [`Value`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Float,
+    Int,
+    Bool,
+    Floats,
+    Ints,
+}
+
+impl Value {
+    fn kind(&self) -> Kind {
+        match self {
+            Value::Float(_) => Kind::Float,
+            Value::Int(_) => Kind::Int,
+            Value::Bool(_) => Kind::Bool,
+            Value::Floats(_) => Kind::Floats,
+            Value::Ints(_) => Kind::Ints,
+        }
+    }
+}
+
+/// A result with a single field carries this name. Both surfaces then
+/// return the bare value.
+pub const VALUE: &str = "value";
+
+type Schema = Vec<(&'static str, Kind)>;
+
+const UNIT_ROOT: [(&str, Kind); 8] = [
+    ("statistic", Kind::Float),
+    ("p_value", Kind::Float),
+    ("lags_used", Kind::Int),
+    ("n_obs", Kind::Int),
+    ("critical_1pct", Kind::Float),
+    ("critical_5pct", Kind::Float),
+    ("critical_10pct", Kind::Float),
+    ("reject_unit_root", Kind::Bool),
+];
+
+const SEASONALITY: [(&str, Kind); 4] = [
+    ("statistic", Kind::Float),
+    ("p_value", Kind::Float),
+    ("df", Kind::Int),
+    ("seasonal", Kind::Bool),
+];
+
+const NORMALITY: [(&str, Kind); 3] = [
+    ("statistic", Kind::Float),
+    ("p_value", Kind::Float),
+    ("reject_normality", Kind::Bool),
+];
+
+impl TestSpec {
+    /// How many value series the test reads.
+    pub fn arity(&self) -> usize {
+        match self.test.as_str() {
+            "ccf" | "granger_causality" => 2,
+            "engle_granger" => self.n_series,
+            _ => 1,
+        }
+    }
+
+    fn catch_names(&self) -> Vec<&'static str> {
+        let features: &[catch22::Feature] = if self.test == "catch24" {
+            &catch22::Feature::CATCH24
+        } else {
+            &catch22::Feature::CATCH22
+        };
+        features
+            .iter()
+            .map(|f| {
+                if self.short_names {
+                    f.short_name()
+                } else {
+                    f.name()
+                }
+            })
+            .collect()
+    }
+
+    /// The names of the catch22 or catch24 features, in order.
+    pub fn feature_names(catch24: bool, short_names: bool) -> Vec<&'static str> {
+        TestSpec {
+            test: if catch24 { "catch24" } else { "catch22" }.into(),
+            short_names,
+            ..TestSpec::default()
+        }
+        .catch_names()
+    }
+
+    /// The fields of the result, in order.
+    pub fn schema(&self) -> Result<Schema, String> {
+        use Kind::*;
+        Ok(match self.test.as_str() {
+            "acf" | "pacf" | "ccf" => vec![(VALUE, Floats)],
+            "ndiffs" | "nsdiffs" => vec![(VALUE, Int)],
+            "seasonal_strength" | "box_cox_lambda" | "yeo_johnson_lambda" => vec![(VALUE, Float)],
+            "phillips_perron" => UNIT_ROOT.to_vec(),
+            "kpss" => vec![
+                ("statistic", Float),
+                ("p_value", Float),
+                ("lags_used", Int),
+                ("critical_5pct", Float),
+                ("reject_stationarity", Bool),
+            ],
+            "zivot_andrews" => vec![
+                ("statistic", Float),
+                ("p_value", Float),
+                ("lags_used", Int),
+                ("break_index", Int),
+                ("critical_1pct", Float),
+                ("critical_5pct", Float),
+                ("critical_10pct", Float),
+                ("reject_unit_root", Bool),
+            ],
+            "ljung_box" => vec![("statistic", Float), ("p_value", Float), ("df", Int)],
+            "jarque_bera" | "shapiro_wilk" | "lilliefors" => NORMALITY.to_vec(),
+            "arch_lm" => vec![
+                ("statistic", Float),
+                ("p_value", Float),
+                ("df", Int),
+                ("reject_homoskedasticity", Bool),
+            ],
+            "qs_test" | "friedman_test" | "kruskal_wallis_test" => SEASONALITY.to_vec(),
+            "canova_hansen" => vec![
+                ("statistic", Float),
+                ("critical_5pct", Float),
+                ("reject_stable_seasonality", Bool),
+            ],
+            "find_periods" => vec![("periods", Ints), ("acf", Floats)],
+            "granger_causality" => vec![
+                ("f_statistic", Float),
+                ("f_p_value", Float),
+                ("df_num", Int),
+                ("df_denom", Int),
+                ("chi2_statistic", Float),
+                ("chi2_p_value", Float),
+                ("lr_statistic", Float),
+                ("lr_p_value", Float),
+                ("causes", Bool),
+            ],
+            "engle_granger" => vec![
+                ("statistic", Float),
+                ("p_value", Float),
+                ("lags_used", Int),
+                ("critical_1pct", Float),
+                ("critical_5pct", Float),
+                ("critical_10pct", Float),
+                ("cointegrated", Bool),
+            ],
+            "catch22" | "catch24" => self.catch_names().into_iter().map(|n| (n, Float)).collect(),
+            other => return Err(format!("unknown test {other:?}")),
+        })
+    }
+
+    fn unit_root_regression(&self) -> Result<UnitRootRegression, String> {
+        match self.regression.as_str() {
+            "n" => Ok(UnitRootRegression::None),
+            "c" => Ok(UnitRootRegression::Constant),
+            "ct" => Ok(UnitRootRegression::ConstantTrend),
+            other => Err(format!(
+                "regression must be \"n\", \"c\", or \"ct\", got {other:?}"
+            )),
+        }
+    }
+
+    fn lag_selection(&self) -> Result<LagSelection, String> {
+        match self.lag_selection.as_str() {
+            "aic" => Ok(LagSelection::Aic),
+            "bic" => Ok(LagSelection::Bic),
+            "fixed" => Ok(LagSelection::Fixed),
+            other => Err(format!(
+                "lag_selection must be \"aic\", \"bic\", or \"fixed\", got {other:?}"
+            )),
+        }
+    }
+
+    /// Lags for the correlation functions: statsmodels' default,
+    /// `min(10·log10(n), n − 1)`, when none is given.
+    fn nlags(&self, n: usize) -> usize {
+        self.lags.unwrap_or_else(|| {
+            let default = (10.0 * (n.max(1) as f64).log10()).floor() as usize;
+            default.min(n.saturating_sub(1))
+        })
+    }
+}
+
+fn unit_root(r: UnitRootResult) -> Vec<Value> {
+    vec![
+        Value::Float(r.statistic),
+        Value::Float(r.p_value),
+        Value::Int(r.lags_used),
+        Value::Int(r.n_obs),
+        Value::Float(r.critical_1pct),
+        Value::Float(r.critical_5pct),
+        Value::Float(r.critical_10pct),
+        Value::Bool(r.reject_unit_root),
+    ]
+}
+
+fn seasonality(r: diagnostics::SeasonalityTest) -> Vec<Value> {
+    vec![
+        Value::Float(r.statistic),
+        Value::Float(r.p_value),
+        Value::Int(r.df),
+        Value::Bool(r.seasonal),
+    ]
+}
+
+fn normality(r: diagnostics::NormalityTest) -> Vec<Value> {
+    vec![
+        Value::Float(r.statistic),
+        Value::Float(r.p_value),
+        Value::Bool(r.reject_normality),
+    ]
+}
+
+/// Run a statistic or test. `series` holds [`TestSpec::arity`] series.
+/// The result pairs each field of [`TestSpec::schema`] with its value.
+pub fn test(spec: &TestSpec, series: &[&[f64]]) -> Result<Vec<(&'static str, Value)>, String> {
+    use Value::*;
+    let schema = spec.schema()?;
+    if series.len() != spec.arity() {
+        return Err(format!(
+            "{} takes {} series, got {}",
+            spec.test,
+            spec.arity(),
+            series.len()
+        ));
+    }
+    let y = series[0];
+    for other in &series[1..] {
+        same_length(y, other, "the series")?;
+    }
+    for one in series {
+        all_finite(one, "the series")?;
+    }
+    let period32 = || u32::try_from(spec.period).map_err(text);
+    let values = match spec.test.as_str() {
+        "acf" => vec![Floats(gannet::stats::acf(y, spec.nlags(y.len())))],
+        "pacf" => vec![Floats(gannet::stats::pacf(y, spec.nlags(y.len())))],
+        "ccf" => vec![Floats(gannet::stats::ccf(
+            y,
+            series[1],
+            spec.nlags(y.len()),
+        ))],
+        "ndiffs" => vec![Int(diagnostics::ndiffs(y, spec.max_d) as usize)],
+        "nsdiffs" => {
+            let test = match spec.method.as_str() {
+                "strength" => SeasonalDiffTest::Strength,
+                "ocsb" => SeasonalDiffTest::Ocsb,
+                "ch" => SeasonalDiffTest::CanovaHansen,
+                other => {
+                    return Err(format!(
+                        "test must be \"strength\", \"ocsb\", or \"ch\", got {other:?}"
+                    ))
+                }
+            };
+            let d = diagnostics::nsdiffs_with(y, period32()?, spec.max_d, test);
+            vec![Int(d as usize)]
+        }
+        "seasonal_strength" => vec![Float(diagnostics::seasonal_strength(y, period32()?))],
+        "box_cox_lambda" => {
+            let method = lambda(None, &spec.method, spec.period)?;
+            vec![Float(
+                gannet::BoxCox::fit(y, method).map_err(text)?.lambda(),
+            )]
+        }
+        "yeo_johnson_lambda" => {
+            let method = lambda(None, &spec.method, spec.period)?;
+            vec![Float(
+                gannet::YeoJohnson::fit(y, method).map_err(text)?.lambda(),
+            )]
+        }
+        "phillips_perron" => {
+            let opts = PhillipsPerronOpts::default()
+                .with_regression(spec.unit_root_regression()?)
+                .with_lags(spec.lags);
+            unit_root(diagnostics::phillips_perron(y, opts))
+        }
+        "kpss" => {
+            let regression = match spec.regression.as_str() {
+                "c" => KpssRegression::Constant,
+                "ct" => KpssRegression::ConstantTrend,
+                other => return Err(format!("regression must be \"c\" or \"ct\", got {other:?}")),
+            };
+            if y.len() < 3 {
+                return Err(format!(
+                    "kpss needs at least 3 observations, got {}",
+                    y.len()
+                ));
+            }
+            let r = diagnostics::kpss(y, regression);
+            vec![
+                Float(r.statistic),
+                Float(r.p_value),
+                Int(r.lag_used),
+                Float(r.critical_5pct),
+                Bool(r.reject_stationarity),
+            ]
+        }
+        "zivot_andrews" => {
+            let regression = match spec.regression.as_str() {
+                "c" => BreakRegression::Constant,
+                "t" => BreakRegression::Trend,
+                "ct" => BreakRegression::ConstantTrend,
+                other => {
+                    return Err(format!(
+                        "regression must be \"c\", \"t\", or \"ct\", got {other:?}"
+                    ))
+                }
+            };
+            let opts = ZivotAndrewsOpts::default()
+                .with_regression(regression)
+                .with_trim(spec.trim)
+                .with_max_lag(spec.max_lag)
+                .with_lag_selection(spec.lag_selection()?);
+            let r = diagnostics::zivot_andrews(y, opts);
+            vec![
+                Float(r.statistic),
+                Float(r.p_value),
+                Int(r.lags_used),
+                Int(r.break_index),
+                Float(r.critical_1pct),
+                Float(r.critical_5pct),
+                Float(r.critical_10pct),
+                Bool(r.reject_unit_root),
+            ]
+        }
+        "ljung_box" => {
+            let lags = spec.lags.ok_or("ljung_box needs `lags`")?;
+            let r = diagnostics::ljung_box(y, lags, spec.fitted_params);
+            vec![Float(r.q), Float(r.p_value), Int(r.df)]
+        }
+        "jarque_bera" => normality(diagnostics::jarque_bera(y)),
+        "shapiro_wilk" => normality(diagnostics::shapiro_wilk(y)),
+        "lilliefors" => normality(diagnostics::lilliefors(y)),
+        "arch_lm" => {
+            let r = diagnostics::arch_lm(y, spec.lags);
+            vec![
+                Float(r.statistic),
+                Float(r.p_value),
+                Int(r.df),
+                Bool(r.reject_homoskedasticity),
+            ]
+        }
+        "qs_test" => seasonality(diagnostics::qs_test(y, spec.period)),
+        "friedman_test" => seasonality(diagnostics::friedman_test(y, spec.period)),
+        "kruskal_wallis_test" => seasonality(diagnostics::kruskal_wallis_test(y, spec.period)),
+        "canova_hansen" => {
+            let r = diagnostics::canova_hansen(y, spec.period);
+            vec![
+                Float(r.statistic),
+                Float(r.critical_5pct),
+                Bool(r.reject_stable_seasonality),
+            ]
+        }
+        "find_periods" => {
+            let found = diagnostics::find_periods(y, spec.max_period);
+            vec![
+                Ints(found.iter().map(|c| c.period).collect()),
+                Floats(found.iter().map(|c| c.acf).collect()),
+            ]
+        }
+        "granger_causality" => {
+            let lags = spec.lags.ok_or("granger_causality needs `lags`")?;
+            let r = diagnostics::granger_causality(y, series[1], lags);
+            vec![
+                Float(r.f_statistic),
+                Float(r.f_p_value),
+                Int(r.df_num),
+                Int(r.df_denom),
+                Float(r.chi2_statistic),
+                Float(r.chi2_p_value),
+                Float(r.lr_statistic),
+                Float(r.lr_p_value),
+                Bool(r.causes),
+            ]
+        }
+        "engle_granger" => {
+            let opts = EngleGrangerOpts::default()
+                .with_trend(spec.unit_root_regression()?)
+                .with_max_lag(spec.max_lag)
+                .with_lag_selection(spec.lag_selection()?);
+            let r = diagnostics::engle_granger(y, &series[1..], opts);
+            vec![
+                Float(r.statistic),
+                Float(r.p_value),
+                Int(r.lags_used),
+                Float(r.critical_1pct),
+                Float(r.critical_5pct),
+                Float(r.critical_10pct),
+                Bool(r.cointegrated),
+            ]
+        }
+        "catch22" => {
+            all_finite(y, "the series")?;
+            catch22::catch22(y).into_iter().map(Float).collect()
+        }
+        "catch24" => {
+            all_finite(y, "the series")?;
+            catch22::catch24(y).into_iter().map(Float).collect()
+        }
+        other => return Err(format!("unknown test {other:?}")),
+    };
+    debug_assert!(
+        values.len() == schema.len()
+            && values.iter().zip(&schema).all(|(v, (_, k))| v.kind() == *k),
+        "the result of {} does not match its schema",
+        spec.test
+    );
+    Ok(schema
+        .into_iter()
+        .map(|(name, _)| name)
+        .zip(values)
+        .collect())
+}
+
+/// catch22 (or catch24) for many series at once, one row of features
+/// per series, row after row.
+pub fn catch_batch(series: &[&[f64]], catch24: bool) -> Result<Vec<f64>, String> {
+    for (i, y) in series.iter().enumerate() {
+        all_finite(y, &format!("series {i}"))?;
+    }
+    Ok(if catch24 {
+        catch22::catch24_batch(series)
+            .into_iter()
+            .flatten()
+            .collect()
+    } else {
+        catch22::catch22_batch(series)
+            .into_iter()
+            .flatten()
+            .collect()
+    })
 }

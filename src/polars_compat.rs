@@ -8,15 +8,26 @@
 //! Null policy: any null in an input column returns
 //! `PolarsCompatError::HasNulls`. Use `Series::drop_nulls` upstream or
 //! the `Missing::Interpolate` option for STL / `seasonal_decompose` if
-//! you want imputation.
+//! you want imputation. The gap fills ([`forward_fill`],
+//! [`backward_fill`], [`linear_interpolate`]) are the exception: nulls
+//! are what they fill.
+//!
+//! The same-length transforms ([`standardize`], [`ewma`], [`detrend`],
+//! and the rest) read a single-chunk, no-null `Series` in place and
+//! hand their output buffer to Polars without a copy.
+
+use std::borrow::Cow;
 
 use polars::prelude::*;
 
-use crate::error::{LoessError, SeasonalDecomposeError, StlError};
+use crate::error::{
+    BoxCoxError, DetrendError, LoessError, SeasonalDecomposeError, StlError, YeoJohnsonError,
+};
 use crate::transforms::impute::try_linear_interpolate as interpolate_missing;
 use crate::transforms::smoothing::loess as core_loess;
 use crate::transforms::{
-    seasonal_decompose as core_sd, stl as core_stl, Missing, SeasonalDecomposeOpts, StlOpts,
+    self as core, seasonal_decompose as core_sd, stl as core_stl, DecomposeMode, Lambda, Missing,
+    OutputDistribution, SeasonalDecomposeOpts, StlOpts,
 };
 
 /// Errors returned by the Polars adapters.
@@ -45,6 +56,15 @@ pub enum PolarsCompatError {
     /// An error propagated from the core seasonal-decompose routine.
     #[error(transparent)]
     SeasonalDecompose(#[from] SeasonalDecomposeError),
+    /// An error propagated from the core Box-Cox transform.
+    #[error(transparent)]
+    BoxCox(#[from] BoxCoxError),
+    /// An error propagated from the core Yeo-Johnson transform.
+    #[error(transparent)]
+    YeoJohnson(#[from] YeoJohnsonError),
+    /// An error propagated from the core detrending routine.
+    #[error(transparent)]
+    Detrend(#[from] DetrendError),
 }
 
 /// Pull a `Series`' values into a `Vec<f64>`. Errors if the series
@@ -292,4 +312,182 @@ pub fn seasonal_decompose_batch(
         seasonal: rebuild_df(df, seasonal)?,
         residual: rebuild_df(df, residual)?,
     })
+}
+
+// ── Same-length transforms ──────────────────────────────────────────────
+//
+// Each takes a Float64 `Series` and returns one of the same length and
+// name. `NaN` values are handled as the core functions handle them.
+
+/// Borrow a `Series`' values when it is one chunk with no nulls, and
+/// copy them out otherwise. Nulls are an error.
+fn values(s: &Series) -> Result<Cow<'_, [f64]>, PolarsCompatError> {
+    let ca = s
+        .f64()
+        .map_err(|_| PolarsCompatError::NotFloat64(s.name().to_string()))?;
+    if ca.null_count() > 0 {
+        return Err(PolarsCompatError::HasNulls {
+            col: s.name().to_string(),
+            nulls: ca.null_count(),
+        });
+    }
+    Ok(match ca.cont_slice() {
+        Ok(slice) => Cow::Borrowed(slice),
+        Err(_) => Cow::Owned(ca.into_no_null_iter().collect()),
+    })
+}
+
+/// A `Series` named after `like` that takes over `out` without a copy.
+fn same_name(like: &Series, out: Vec<f64>) -> Series {
+    Float64Chunked::from_vec(like.name().clone(), out).into_series()
+}
+
+/// Subtract the mean. See [`center`](crate::transforms::center).
+pub fn center(s: &Series) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::center(&values(s)?)))
+}
+
+/// Subtract the mean and divide by the sample standard deviation. See
+/// [`standardize`](crate::transforms::standardize).
+pub fn standardize(s: &Series) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::standardize(&values(s)?)))
+}
+
+/// Rescale into `[0, 1]`. See
+/// [`min_max_scale`](crate::transforms::min_max_scale).
+pub fn min_max_scale(s: &Series) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::min_max_scale(&values(s)?)))
+}
+
+/// Subtract the median and divide by the interquartile range. See
+/// [`robust_scale`](crate::transforms::robust_scale).
+pub fn robust_scale(s: &Series) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::robust_scale(&values(s)?)))
+}
+
+/// Map a `Series` onto a uniform or normal distribution by its own
+/// quantiles. See
+/// [`quantile_transform`](crate::transforms::quantile_transform).
+pub fn quantile_transform(
+    s: &Series,
+    output: OutputDistribution,
+) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::quantile_transform(&values(s)?, output)))
+}
+
+/// Output of a power transform on a `Series`: the transformed values
+/// and the λ that was used.
+#[derive(Debug, Clone)]
+pub struct PolarsPowerTransform {
+    /// The transformed series, named after the input.
+    pub transformed: Series,
+    /// The λ applied: the caller's, or the estimate.
+    pub lambda: f64,
+}
+
+/// Box-Cox transform of a strictly positive `Series`. `lambda` is a
+/// number or a [`Lambda`] estimator. See
+/// [`box_cox`](crate::transforms::box_cox).
+pub fn box_cox(
+    s: &Series,
+    lambda: impl Into<Lambda>,
+) -> Result<PolarsPowerTransform, PolarsCompatError> {
+    let out = core::box_cox(&values(s)?, lambda)?;
+    Ok(PolarsPowerTransform {
+        transformed: same_name(s, out.transformed),
+        lambda: out.lambda,
+    })
+}
+
+/// Undo [`box_cox`] for a given λ.
+pub fn inv_box_cox(s: &Series, lambda: f64) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::inv_box_cox(&values(s)?, lambda)?))
+}
+
+/// Yeo-Johnson transform of a `Series`. `lambda` is a number or a
+/// [`Lambda`] estimator. See
+/// [`yeo_johnson`](crate::transforms::yeo_johnson).
+pub fn yeo_johnson(
+    s: &Series,
+    lambda: impl Into<Lambda>,
+) -> Result<PolarsPowerTransform, PolarsCompatError> {
+    let out = core::yeo_johnson(&values(s)?, lambda)?;
+    Ok(PolarsPowerTransform {
+        transformed: same_name(s, out.transformed),
+        lambda: out.lambda,
+    })
+}
+
+/// Undo [`yeo_johnson`] for a given λ.
+pub fn inv_yeo_johnson(s: &Series, lambda: f64) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::inv_yeo_johnson(&values(s)?, lambda)?))
+}
+
+/// Centred moving average. The first and last `window / 2` values are
+/// `NaN`. See [`sma`](crate::transforms::sma).
+pub fn sma(s: &Series, window: usize) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::sma(&values(s)?, window)))
+}
+
+/// Exponentially weighted moving average with smoothing factor `alpha`
+/// in `(0, 1]`. See [`ewma`](crate::transforms::ewma).
+pub fn ewma(s: &Series, alpha: f64) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::ewma(&values(s)?, alpha)))
+}
+
+/// Subtract a least-squares polynomial trend of the given `degree`.
+/// See [`detrend`](crate::transforms::detrend).
+pub fn detrend(s: &Series, degree: usize) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::detrend(&values(s)?, degree)?))
+}
+
+/// Remove the seasonal pattern of the given `period`. See
+/// [`deseasonalize`](crate::transforms::deseasonalize).
+pub fn deseasonalize(
+    s: &Series,
+    period: u32,
+    mode: DecomposeMode,
+) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(
+        s,
+        core::deseasonalize(&values(s)?, period, mode)?,
+    ))
+}
+
+/// Run a gap fill. Nulls and non-finite values both count as missing.
+/// A row the fill can't reach keeps what it had: a null stays null and
+/// a `NaN` stays `NaN`.
+fn fill(s: &Series, fill: fn(&[f64]) -> Vec<f64>) -> Result<Series, PolarsCompatError> {
+    let ca = s
+        .f64()
+        .map_err(|_| PolarsCompatError::NotFloat64(s.name().to_string()))?;
+    if ca.null_count() == 0 {
+        return Ok(same_name(s, fill(&values(s)?)));
+    }
+    let input: Vec<f64> = ca.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
+    let out: Float64Chunked = fill(&input)
+        .into_iter()
+        .zip(ca.iter())
+        .map(|(filled, was)| (filled.is_finite() || was.is_some()).then_some(filled))
+        .collect();
+    Ok(out.with_name(s.name().clone()).into_series())
+}
+
+/// Replace each missing value (null or non-finite) with the last value
+/// before it. See [`forward_fill`](crate::transforms::forward_fill).
+pub fn forward_fill(s: &Series) -> Result<Series, PolarsCompatError> {
+    fill(s, core::forward_fill)
+}
+
+/// Replace each missing value (null or non-finite) with the next value
+/// after it. See [`backward_fill`](crate::transforms::backward_fill).
+pub fn backward_fill(s: &Series) -> Result<Series, PolarsCompatError> {
+    fill(s, core::backward_fill)
+}
+
+/// Fill each gap (nulls or non-finite values) with a straight line
+/// between its neighbours. See
+/// [`linear_interpolate`](crate::transforms::linear_interpolate).
+pub fn linear_interpolate(s: &Series) -> Result<Series, PolarsCompatError> {
+    fill(s, core::linear_interpolate)
 }

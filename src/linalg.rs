@@ -4,6 +4,93 @@
 //! the systems time-series code meets (a handful to a few dozen
 //! unknowns), not for general numerical work.
 
+/// Dot product, summed in eight lanes.
+///
+/// Rust won't reorder a floating-point sum on its own, so a plain
+/// `zip().map().sum()` runs one add at a time. Eight independent
+/// partial sums let the compiler use SIMD and also round a little
+/// better than a single running total. The result can differ from the
+/// sequential sum in the last bits.
+#[inline]
+pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
+    let n = a.len().min(b.len());
+    let (a, b) = (&a[..n], &b[..n]);
+    let mut acc = [0.0f64; 8];
+    let mut ca = a.chunks_exact(8);
+    let mut cb = b.chunks_exact(8);
+    for (x, y) in (&mut ca).zip(&mut cb) {
+        for i in 0..8 {
+            acc[i] += x[i] * y[i];
+        }
+    }
+    let mut tail = 0.0;
+    for (x, y) in ca.remainder().iter().zip(cb.remainder()) {
+        tail += x * y;
+    }
+    ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7])) + tail
+}
+
+/// `Σ f(a[i], b[i])`, summed in eight lanes like [`dot`].
+#[inline]
+pub(crate) fn sum_map2(a: &[f64], b: &[f64], f: impl Fn(f64, f64) -> f64) -> f64 {
+    let n = a.len().min(b.len());
+    let (a, b) = (&a[..n], &b[..n]);
+    let mut acc = [0.0f64; 8];
+    let mut ca = a.chunks_exact(8);
+    let mut cb = b.chunks_exact(8);
+    for (x, y) in (&mut ca).zip(&mut cb) {
+        for i in 0..8 {
+            acc[i] += f(x[i], y[i]);
+        }
+    }
+    let mut tail = 0.0;
+    for (&x, &y) in ca.remainder().iter().zip(cb.remainder()) {
+        tail += f(x, y);
+    }
+    ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7])) + tail
+}
+
+/// `Σ f(a[i], b[i], c[i])`, summed in eight lanes like [`dot`].
+#[inline]
+pub(crate) fn sum_map3(a: &[f64], b: &[f64], c: &[f64], f: impl Fn(f64, f64, f64) -> f64) -> f64 {
+    let n = a.len().min(b.len()).min(c.len());
+    let (a, b, c) = (&a[..n], &b[..n], &c[..n]);
+    let mut acc = [0.0f64; 8];
+    let whole = n - n % 8;
+    for start in (0..whole).step_by(8) {
+        let (x, y, z) = (
+            &a[start..start + 8],
+            &b[start..start + 8],
+            &c[start..start + 8],
+        );
+        for i in 0..8 {
+            acc[i] += f(x[i], y[i], z[i]);
+        }
+    }
+    let mut tail = 0.0;
+    for i in whole..n {
+        tail += f(a[i], b[i], c[i]);
+    }
+    ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7])) + tail
+}
+
+/// `Σ f(a[i])`, summed in eight lanes like [`dot`].
+#[inline]
+pub(crate) fn sum_map(a: &[f64], f: impl Fn(f64) -> f64) -> f64 {
+    let mut acc = [0.0f64; 8];
+    let mut chunks = a.chunks_exact(8);
+    for x in &mut chunks {
+        for i in 0..8 {
+            acc[i] += f(x[i]);
+        }
+    }
+    let mut tail = 0.0;
+    for &x in chunks.remainder() {
+        tail += f(x);
+    }
+    ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7])) + tail
+}
+
 /// Relative pivot tolerance for callers that want a nearly singular
 /// matrix rejected: a Cholesky pivot must exceed this fraction of the
 /// largest diagonal entry.
@@ -176,13 +263,10 @@ pub(crate) fn least_squares(
     }
     // Upper-triangular R, row-major k × k.
     let mut r = vec![0.0; k * k];
-    let norms: Vec<f64> = columns
-        .iter()
-        .map(|c| c.iter().map(|v| v * v).sum::<f64>().sqrt())
-        .collect();
+    let norms: Vec<f64> = columns.iter().map(|c| dot(c, c).sqrt()).collect();
     for j in 0..k {
         // Reflect column j so that everything below row j becomes zero.
-        let tail: f64 = columns[j][j..].iter().map(|v| v * v).sum::<f64>().sqrt();
+        let tail = dot(&columns[j][j..], &columns[j][j..]).sqrt();
         // What is left of the column after removing the earlier ones is
         // noise relative to its original size: the column is dependent.
         if !(tail > norms[j] * 1e-11) || norms[j] == 0.0 {
@@ -191,12 +275,11 @@ pub(crate) fn least_squares(
         let alpha = if columns[j][j] > 0.0 { -tail } else { tail };
         let mut v: Vec<f64> = columns[j][j..].to_vec();
         v[0] -= alpha;
-        let vtv: f64 = v.iter().map(|x| x * x).sum();
+        let vtv = dot(&v, &v);
         r[j * k + j] = alpha;
         if vtv > 0.0 {
             let reflect = |col: &mut [f64]| {
-                let dot: f64 = v.iter().zip(col.iter()).map(|(a, b)| a * b).sum();
-                let scale = 2.0 * dot / vtv;
+                let scale = 2.0 * dot(&v, col) / vtv;
                 for (c, a) in col.iter_mut().zip(&v) {
                     *c -= scale * a;
                 }
@@ -403,5 +486,35 @@ mod tests {
         let y: Vec<f64> = x.iter().map(|v| 5.0 + 0.25 * (v - 1e8)).collect();
         let fit = least_squares(vec![vec![1.0; 20], x], y).unwrap();
         assert!((fit.beta[1] - 0.25).abs() < 1e-7);
+    }
+
+    #[test]
+    fn dot_matches_the_sequential_sum() {
+        for n in [0, 1, 7, 8, 9, 31, 64, 1001] {
+            let a: Vec<f64> = (0..n).map(|i| (i as f64 * 0.37).sin()).collect();
+            let b: Vec<f64> = (0..n).map(|i| (i as f64 * 0.11).cos() + 0.5).collect();
+            let want: f64 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
+            assert!(
+                (dot(&a, &b) - want).abs() <= 1e-12 * (1.0 + want.abs()),
+                "n={n}"
+            );
+        }
+        assert_eq!(dot(&[1.0, 2.0, 3.0], &[4.0, 5.0]), 14.0);
+    }
+
+    #[test]
+    fn lane_sums_match_sequential_sums() {
+        for n in [0, 3, 8, 17, 1000] {
+            let a: Vec<f64> = (0..n).map(|i| (i as f64 * 0.9).sin() * 3.0).collect();
+            let b: Vec<f64> = (0..n).map(|i| (i as f64 * 0.4).cos()).collect();
+            let want1: f64 = a.iter().map(|v| v.abs()).sum();
+            let want2: f64 = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).sum();
+            assert!((sum_map(&a, f64::abs) - want1).abs() <= 1e-12 * (1.0 + want1));
+            assert!(
+                (sum_map2(&a, &b, |x, y| (x - y).abs()) - want2).abs() <= 1e-12 * (1.0 + want2)
+            );
+        }
+        // NaN still poisons the sum.
+        assert!(sum_map(&[1.0, f64::NAN, 2.0], |v| v).is_nan());
     }
 }

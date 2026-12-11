@@ -405,3 +405,165 @@ fn stl_batch_interpolate_handles_polars_nulls() {
         }
     }
 }
+
+// ── Same-length transforms ──────────────────────────────────────────────
+
+fn close(a: &Series, b: &[f64]) {
+    let a = f64s(a);
+    assert_eq!(a.len(), b.len());
+    for (got, want) in a.iter().zip(b) {
+        match got {
+            Some(v) if want.is_nan() => assert!(v.is_nan()),
+            Some(v) => assert!((v - want).abs() < 1e-12, "{v} != {want}"),
+            None => panic!("unexpected null"),
+        }
+    }
+}
+
+#[test]
+fn transforms_match_the_slice_api_and_keep_the_name() {
+    use gannet::transforms as t;
+    let y = series_with_seasonality(60, 12, 5);
+    let s = Series::new("sales".into(), y.clone());
+
+    let cases: Vec<(Series, Vec<f64>)> = vec![
+        (polars_compat::center(&s).unwrap(), t::center(&y)),
+        (polars_compat::standardize(&s).unwrap(), t::standardize(&y)),
+        (
+            polars_compat::min_max_scale(&s).unwrap(),
+            t::min_max_scale(&y),
+        ),
+        (
+            polars_compat::robust_scale(&s).unwrap(),
+            t::robust_scale(&y),
+        ),
+        (
+            polars_compat::quantile_transform(&s, gannet::OutputDistribution::Normal).unwrap(),
+            t::quantile_transform(&y, gannet::OutputDistribution::Normal),
+        ),
+        (polars_compat::sma(&s, 12).unwrap(), t::sma(&y, 12)),
+        (polars_compat::ewma(&s, 0.3).unwrap(), t::ewma(&y, 0.3)),
+        (
+            polars_compat::detrend(&s, 1).unwrap(),
+            t::detrend(&y, 1).unwrap(),
+        ),
+        (
+            polars_compat::deseasonalize(&s, 12, DecomposeMode::Additive).unwrap(),
+            t::deseasonalize(&y, 12, DecomposeMode::Additive).unwrap(),
+        ),
+    ];
+    for (got, want) in &cases {
+        assert_eq!(got.name().as_str(), "sales");
+        assert_eq!(got.null_count(), 0);
+        close(got, want);
+    }
+}
+
+#[test]
+fn power_transforms_round_trip() {
+    let y = series_with_seasonality(60, 12, 9);
+    let s = Series::new("y".into(), y.clone());
+
+    let bc = polars_compat::box_cox(&s, gannet::Lambda::Mle).unwrap();
+    let want = gannet::box_cox(&y, gannet::Lambda::Mle).unwrap();
+    assert_eq!(bc.lambda, want.lambda);
+    close(&bc.transformed, &want.transformed);
+    let back = polars_compat::inv_box_cox(&bc.transformed, bc.lambda).unwrap();
+    for (b, v) in f64s(&back).into_no_null_iter().zip(&y) {
+        assert!((b - v).abs() < 1e-9);
+    }
+
+    let shifted: Vec<f64> = y.iter().map(|v| v - 12.0).collect();
+    let s = Series::new("y".into(), shifted.clone());
+    let yj = polars_compat::yeo_johnson(&s, 0.5).unwrap();
+    assert_eq!(yj.lambda, 0.5);
+    let back = polars_compat::inv_yeo_johnson(&yj.transformed, 0.5).unwrap();
+    for (b, v) in f64s(&back).into_no_null_iter().zip(&shifted) {
+        assert!((b - v).abs() < 1e-9);
+    }
+
+    // Box-Cox needs positive data, and the core error comes through.
+    let err = polars_compat::box_cox(&s, 0.5).unwrap_err();
+    assert!(matches!(err, PolarsCompatError::BoxCox(_)));
+}
+
+#[test]
+fn transforms_reject_nulls_and_other_types() {
+    let s = Series::new("y".into(), [Some(1.0), None, Some(3.0)]);
+    assert!(matches!(
+        polars_compat::standardize(&s).unwrap_err(),
+        PolarsCompatError::HasNulls { nulls: 1, .. }
+    ));
+    assert!(matches!(
+        polars_compat::ewma(&s, 0.5).unwrap_err(),
+        PolarsCompatError::HasNulls { .. }
+    ));
+    let ints = Series::new("y".into(), [1i64, 2, 3]);
+    assert!(matches!(
+        polars_compat::detrend(&ints, 1).unwrap_err(),
+        PolarsCompatError::NotFloat64(_)
+    ));
+    assert!(matches!(
+        polars_compat::forward_fill(&ints).unwrap_err(),
+        PolarsCompatError::NotFloat64(_)
+    ));
+}
+
+#[test]
+fn transforms_read_a_multi_chunk_series() {
+    let y = series_with_seasonality(40, 4, 2);
+    let mut s = Series::new("y".into(), y[..25].to_vec());
+    s.append(&Series::new("y".into(), y[25..].to_vec()))
+        .unwrap();
+    assert!(s.n_chunks() > 1);
+    close(
+        &polars_compat::center(&s).unwrap(),
+        &gannet::transforms::center(&y),
+    );
+}
+
+#[test]
+fn fills_take_nulls_and_leave_what_they_cannot_reach() {
+    let nan = f64::NAN;
+    let s = Series::new(
+        "y".into(),
+        [None, Some(1.0), None, Some(nan), Some(4.0), None],
+    );
+    let ff = polars_compat::forward_fill(&s).unwrap();
+    assert_eq!(ff.name().as_str(), "y");
+    assert_eq!(
+        f64s(&ff).iter().collect::<Vec<_>>(),
+        [None, Some(1.0), Some(1.0), Some(1.0), Some(4.0), Some(4.0)]
+    );
+    let bf = polars_compat::backward_fill(&s).unwrap();
+    assert_eq!(
+        f64s(&bf).iter().collect::<Vec<_>>(),
+        [Some(1.0), Some(1.0), Some(4.0), Some(4.0), Some(4.0), None]
+    );
+    let li = polars_compat::linear_interpolate(&s).unwrap();
+    assert_eq!(
+        f64s(&li).iter().collect::<Vec<_>>(),
+        [
+            Some(1.0),
+            Some(1.0),
+            Some(2.0),
+            Some(3.0),
+            Some(4.0),
+            Some(4.0)
+        ]
+    );
+
+    // An unreachable NaN stays a NaN, not a null.
+    let s = Series::new("y".into(), [Some(nan), None, Some(2.0)]);
+    let ff = polars_compat::forward_fill(&s).unwrap();
+    let got: Vec<Option<f64>> = f64s(&ff).iter().collect();
+    assert!(got[0].unwrap().is_nan());
+    assert_eq!(got[1..], [None, Some(2.0)]);
+
+    // With no nulls the fill is the core function.
+    let s = Series::new("y".into(), [nan, 1.0, nan, 3.0]);
+    close(
+        &polars_compat::linear_interpolate(&s).unwrap(),
+        &[1.0, 1.0, 2.0, 3.0],
+    );
+}

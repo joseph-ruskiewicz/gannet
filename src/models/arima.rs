@@ -512,6 +512,25 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
         }
     };
 
+    // Same escape from a boundary fit as in `arima_no_exog`, keeping the
+    // regression coefficients where the first pass left them.
+    let x_star = if opts.method != ArimaMethod::Css && on_boundary(&x_star[1 + k..]) {
+        let mut start = x_star.clone();
+        start[1 + k..].fill(0.0);
+        let retry = if use_lbfgs {
+            optimize_arima_mle(&start, &mle_obj, total_params).ok()
+        } else {
+            let (x, _, ok) = nelder_mead::minimize(&start, &mle_obj, max_iter, 1e-8);
+            ok.then_some(x)
+        };
+        match retry {
+            Some(x) if mle_obj(&x) < mle_obj(&x_star) => x,
+            _ => x_star,
+        }
+    } else {
+        x_star
+    };
+
     // ── 5. Extract final parameters. ───────────────────────────────
     let beta0_final = x_star[0];
     let beta_final: Vec<f64> = x_star[1..1 + k].to_vec();
@@ -783,6 +802,25 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
                 x
             }
         }
+    };
+    // A likelihood fit that ends on the edge of the stationary or
+    // invertible region usually got there down a ridge of near-cancelling
+    // AR and MA roots, not because the optimum is there. Try again from
+    // white noise and keep whichever fits better.
+    let x_star = if opts.method != ArimaMethod::Css && on_boundary(&x_star) {
+        let start = vec![0.0; pn];
+        let retry = if use_lbfgs_for_mle {
+            optimize_arima_mle_with_grad(&start, &mle_obj, &mle_obj_with_grad, pn).ok()
+        } else {
+            let (x, _, ok) = nelder_mead::minimize(&start, &mle_obj, max_iter, 1e-8);
+            ok.then_some(x)
+        };
+        match retry {
+            Some(x) if mle_obj(&x) < mle_obj(&x_star) => x,
+            _ => x_star,
+        }
+    } else {
+        x_star
     };
     let (phi, phi_s, theta, theta_s) = unpack_full(&x_star, p, big_p, q, big_q);
 
@@ -1521,6 +1559,15 @@ fn numerical_hessian<F: Fn(&[f64]) -> f64>(f: &F, x: &[f64]) -> Vec<f64> {
     }
 
     hess
+}
+
+/// Whether any ARMA parameter, in the optimiser's unconstrained
+/// coordinates, has run off to where its partial autocorrelation is
+/// within 0.001 of ±1.
+fn on_boundary(params: &[f64]) -> bool {
+    params
+        .iter()
+        .any(|&r| !(transform::real_to_pacf(r).abs() < 0.999))
 }
 
 /// L-BFGS for the Kalman MLE objective, with a Nelder-Mead fallback

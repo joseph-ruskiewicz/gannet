@@ -10,10 +10,47 @@
 //! fitted type ([`BoxCox`], [`YeoJohnson`]) that owns its λ. λ is either
 //! supplied or estimated from the data; see [`Lambda`].
 //!
-//! The kernels are scalar: `ln` / `powf` have no SIMD analogue in
-//! `core::arch`.
+//! `ln` and `powf` have no SIMD form in `core::arch`, so the speed here
+//! comes from three other places. Common exponents (½, 2, ±1) use a
+//! square root, a multiply, or a divide in place of `powf`. Series of
+//! [`PAR_MIN`] values or more are split across threads. And the λ
+//! search takes each logarithm once, then evaluates every trial λ as
+//! `exp(λ · ln x)`.
 
 use crate::error::{BoxCoxError, YeoJohnsonError};
+use rayon::prelude::*;
+
+/// Shortest series worth splitting across threads.
+const PAR_MIN: usize = 1 << 15;
+
+/// `f` applied to every element, in order, on several threads when the
+/// series is long enough to pay for them.
+fn map_elems(y: &[f64], f: impl Fn(f64) -> f64 + Sync + Send) -> Vec<f64> {
+    if y.len() >= PAR_MIN {
+        y.par_iter().map(|&v| f(v)).collect()
+    } else {
+        y.iter().map(|&v| f(v)).collect()
+    }
+}
+
+/// `(Σ f(v), Σ f(v)²)` over `values`. Summed in fixed blocks, so the
+/// result doesn't depend on how many threads ran.
+fn sum_and_squares(values: &[f64], f: impl Fn(f64) -> f64 + Sync + Send) -> (f64, f64) {
+    let block = |chunk: &[f64]| {
+        chunk.iter().fold((0.0, 0.0), |(s, q), &v| {
+            let t = f(v);
+            (s + t, q + t * t)
+        })
+    };
+    let parts: Vec<(f64, f64)> = if values.len() >= PAR_MIN {
+        values.par_chunks(4096).map(block).collect()
+    } else {
+        values.chunks(4096).map(block).collect()
+    };
+    parts
+        .iter()
+        .fold((0.0, 0.0), |(s, q), p| (s + p.0, q + p.1))
+}
 use crate::stats::distributions::inv_phi;
 
 /// Inverse Box-Cox: given `y = box_cox(x, λ)`, recover `x`.
@@ -28,7 +65,7 @@ use crate::stats::distributions::inv_phi;
 /// half-line that excludes those values).
 pub fn inv_box_cox(y: &[f64], lmbda: f64) -> Result<Vec<f64>, BoxCoxError> {
     if lmbda == 0.0 {
-        return Ok(y.iter().map(|&v| v.exp()).collect());
+        return Ok(map_elems(y, f64::exp));
     }
     let inv = 1.0 / lmbda;
     let mut out = Vec::with_capacity(y.len());
@@ -117,14 +154,12 @@ pub struct BoxCoxOutput {
 /// Internal helper for [`Lambda::Mle`].
 fn lambda_mle(y: &[f64]) -> Result<f64, BoxCoxError> {
     let mut min_finite = f64::INFINITY;
-    let mut log_sum = 0.0;
     let mut n_finite = 0usize;
     for &v in y {
         if v.is_finite() {
             if v < min_finite {
                 min_finite = v;
             }
-            log_sum += v.ln();
             n_finite += 1;
         }
     }
@@ -138,22 +173,17 @@ fn lambda_mle(y: &[f64]) -> Result<f64, BoxCoxError> {
         });
     }
     let nf = n_finite as f64;
+    // Take each logarithm once. Every trial λ is then an `exp`, since
+    // (x^λ − 1) / λ = expm1(λ · ln x) / λ.
+    let finite: Vec<f64> = y.iter().copied().filter(|v| v.is_finite()).collect();
+    let logs = map_elems(&finite, f64::ln);
+    let log_sum: f64 = logs.iter().sum();
     let neg_loglik = |lmbda: f64| -> f64 {
-        // Transformed values over the finite entries.
-        let mut sum = 0.0;
-        let mut sum_sq = 0.0;
-        for &v in y {
-            if !v.is_finite() {
-                continue;
-            }
-            let t = if lmbda == 0.0 {
-                v.ln()
-            } else {
-                (v.powf(lmbda) - 1.0) / lmbda
-            };
-            sum += t;
-            sum_sq += t * t;
-        }
+        let (sum, sum_sq) = if lmbda == 0.0 {
+            sum_and_squares(&logs, |l| l)
+        } else {
+            sum_and_squares(&logs, |l| (lmbda * l).exp_m1() / lmbda)
+        };
         let mean = sum / nf;
         let var = (sum_sq / nf) - mean * mean;
         if var <= 0.0 {
@@ -399,12 +429,20 @@ pub(crate) fn box_cox_apply(y: &[f64], lmbda: f64) -> Result<Vec<f64>, BoxCoxErr
         return Err(BoxCoxError::NonPositive { min: min_finite });
     }
 
-    if lmbda == 0.0 {
-        Ok(y.iter().map(|&v| v.ln()).collect())
+    let inv = 1.0 / lmbda;
+    Ok(if lmbda == 0.0 {
+        map_elems(y, f64::ln)
+    } else if lmbda == 1.0 {
+        map_elems(y, |v| v - 1.0)
+    } else if lmbda == 2.0 {
+        map_elems(y, |v| (v * v - 1.0) * inv)
+    } else if lmbda == 0.5 {
+        map_elems(y, |v| (v.sqrt() - 1.0) * inv)
+    } else if lmbda == -1.0 {
+        map_elems(y, |v| 1.0 - 1.0 / v)
     } else {
-        let inv = 1.0 / lmbda;
-        Ok(y.iter().map(|&v| (v.powf(lmbda) - 1.0) * inv).collect())
-    }
+        map_elems(y, |v| (v.powf(lmbda) - 1.0) * inv)
+    })
 }
 
 /// A Box-Cox transformer that owns its λ.
@@ -581,7 +619,7 @@ pub fn inv_yeo_johnson(y: &[f64], lmbda: f64) -> Result<Vec<f64>, YeoJohnsonErro
 
 /// Apply Yeo-Johnson with a known λ.
 fn yeo_johnson_apply(y: &[f64], lmbda: f64) -> Vec<f64> {
-    y.iter().map(|&v| yj_forward(v, lmbda)).collect()
+    map_elems(y, |v| yj_forward(v, lmbda))
 }
 
 /// Resolve a [`Lambda`] to a number for Yeo-Johnson.
@@ -600,32 +638,39 @@ fn estimate_yj_lambda(y: &[f64], lambda: Lambda) -> Result<f64, YeoJohnsonError>
 /// L(λ) = -n/2 · ln σ²(λ) + (λ − 1) · Σ sign(x_i) · ln(|x_i| + 1).
 /// ```
 fn yj_lambda_mle(y: &[f64]) -> Result<f64, YeoJohnsonError> {
-    let mut log_sum = 0.0;
-    let mut n_finite = 0usize;
-    for &v in y {
-        if v.is_finite() {
-            log_sum += v.signum() * v.abs().ln_1p();
-            n_finite += 1;
-        }
-    }
+    // ln(1 + |x|) once per value, split by sign. Every trial λ is then
+    // an `expm1` per value: the transform is expm1(λ·l)/λ on the
+    // non-negative side and −expm1((2 − λ)·l)/(2 − λ) on the other.
+    let finite = |keep: fn(f64) -> bool| -> Vec<f64> {
+        y.iter()
+            .copied()
+            .filter(|v| v.is_finite() && keep(*v))
+            .collect()
+    };
+    let pos = map_elems(&finite(|v| v >= 0.0), f64::ln_1p);
+    let neg = map_elems(&finite(|v| v < 0.0), |v| (-v).ln_1p());
+    let n_finite = pos.len() + neg.len();
     if n_finite < 2 {
         return Err(YeoJohnsonError::TooFewObservations {
             n: n_finite,
             min: 2,
         });
     }
+    let log_sum = pos.iter().sum::<f64>() - neg.iter().sum::<f64>();
     let nf = n_finite as f64;
     let neg_loglik = |lmbda: f64| -> f64 {
-        let mut sum = 0.0;
-        let mut sum_sq = 0.0;
-        for &v in y {
-            if !v.is_finite() {
-                continue;
-            }
-            let t = yj_forward(v, lmbda);
-            sum += t;
-            sum_sq += t * t;
-        }
+        let (ps, pq) = if lmbda == 0.0 {
+            sum_and_squares(&pos, |l| l)
+        } else {
+            sum_and_squares(&pos, |l| (lmbda * l).exp_m1() / lmbda)
+        };
+        let k = 2.0 - lmbda;
+        let (ns, nq) = if k == 0.0 {
+            sum_and_squares(&neg, |l| -l)
+        } else {
+            sum_and_squares(&neg, |l| -(k * l).exp_m1() / k)
+        };
+        let (sum, sum_sq) = (ps + ns, pq + nq);
         let mean = sum / nf;
         let var = (sum_sq / nf) - mean * mean;
         if var <= 0.0 {

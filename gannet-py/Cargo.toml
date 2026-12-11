@@ -2,6 +2,7 @@
 name = "gannet-py"
 version = "0.1.1"
 edition = "2021"
+rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 description = "Python bindings for gannet, published on PyPI as gannet-ts"
 repository = "https://github.com/joseph-ruskiewicz/gannet"
@@ -12,7 +13,7 @@ name = "_internal"
 crate-type = ["cdylib"]
 
 [dependencies]
-gannet = { path = "..", default-features = false, features = ["models"] }
+gannet = { path = "..", default-features = false, features = ["models", "catch22"] }
 pyo3 = { version = "0.29", features = ["abi3-py310"] }
 numpy = "0.29"
 pyo3-polars = { version = "0.28", features = ["derive", "dtype-struct"] }
@@ -23,6 +24,15 @@ polars = { version = "0.55", default-features = false, features = [
     "temporal",
 ] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 # Built by maturin on its own, not as part of the gannet crate.
 [workspace]
+
+# The wheel ships one shared library. Stripping symbols and thin
+# link-time optimisation cut its size without slowing the kernels.
+# Fat LTO with one codegen unit is smaller again but measured 10-30%
+# slower on several calls.
+[profile.release]
+lto = "thin"
+strip = "symbols"

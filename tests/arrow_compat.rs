@@ -302,3 +302,138 @@ fn batched_fns_reject_wrong_column_type() {
         Err(ArrowError::WrongType { col, .. }) if col == "ints"
     ));
 }
+
+// ── Same-length transforms ──────────────────────────────────────────────
+
+fn wavy(n: usize) -> Vec<f64> {
+    (0..n)
+        .map(|i| 20.0 + 0.1 * i as f64 + [1.0, 3.0, -2.0, 0.5][i % 4] + ((i * 7) % 5) as f64 * 0.1)
+        .collect()
+}
+
+fn close(got: &Float64Array, want: &[f64]) {
+    assert_eq!(got.len(), want.len());
+    assert_eq!(got.null_count(), 0);
+    for (g, w) in got.values().iter().zip(want) {
+        if w.is_nan() {
+            assert!(g.is_nan());
+        } else {
+            assert!((g - w).abs() < 1e-12, "{g} != {w}");
+        }
+    }
+}
+
+#[test]
+fn transforms_match_the_slice_api() {
+    use gannet::transforms as t;
+    let y = wavy(48);
+    let a = Float64Array::from(y.clone());
+
+    close(&arrow_compat::center(&a).unwrap(), &t::center(&y));
+    close(&arrow_compat::standardize(&a).unwrap(), &t::standardize(&y));
+    close(
+        &arrow_compat::min_max_scale(&a).unwrap(),
+        &t::min_max_scale(&y),
+    );
+    close(
+        &arrow_compat::robust_scale(&a).unwrap(),
+        &t::robust_scale(&y),
+    );
+    close(
+        &arrow_compat::quantile_transform(&a, gannet::OutputDistribution::Uniform).unwrap(),
+        &t::quantile_transform(&y, gannet::OutputDistribution::Uniform),
+    );
+    close(&arrow_compat::sma(&a, 4).unwrap(), &t::sma(&y, 4));
+    close(&arrow_compat::ewma(&a, 0.2).unwrap(), &t::ewma(&y, 0.2));
+    close(
+        &arrow_compat::detrend(&a, 1).unwrap(),
+        &t::detrend(&y, 1).unwrap(),
+    );
+    close(
+        &arrow_compat::deseasonalize(&a, 4, DecomposeMode::Multiplicative).unwrap(),
+        &t::deseasonalize(&y, 4, DecomposeMode::Multiplicative).unwrap(),
+    );
+}
+
+#[test]
+fn power_transforms_round_trip() {
+    let y = wavy(48);
+    let a = Float64Array::from(y.clone());
+
+    let bc = arrow_compat::box_cox(&a, gannet::Lambda::Guerrero { period: 4 }).unwrap();
+    let want = gannet::box_cox(&y, gannet::Lambda::Guerrero { period: 4 }).unwrap();
+    assert_eq!(bc.lambda, want.lambda);
+    close(&bc.transformed, &want.transformed);
+    let back = arrow_compat::inv_box_cox(&bc.transformed, bc.lambda).unwrap();
+    for (b, v) in back.values().iter().zip(&y) {
+        assert!((b - v).abs() < 1e-9);
+    }
+
+    let yj = arrow_compat::yeo_johnson(&a, gannet::Lambda::Mle).unwrap();
+    let back = arrow_compat::inv_yeo_johnson(&yj.transformed, yj.lambda).unwrap();
+    for (b, v) in back.values().iter().zip(&y) {
+        assert!((b - v).abs() < 1e-9);
+    }
+
+    let negative = Float64Array::from(vec![1.0, -1.0, 2.0]);
+    assert!(matches!(
+        arrow_compat::box_cox(&negative, 0.5).unwrap_err(),
+        ArrowError::BoxCox(_)
+    ));
+}
+
+#[test]
+fn transforms_reject_nulls() {
+    let a = Float64Array::from(vec![Some(1.0), None, Some(3.0), Some(4.0)]);
+    assert!(matches!(
+        arrow_compat::standardize(&a).unwrap_err(),
+        ArrowError::HasNulls { nulls: 1, .. }
+    ));
+    assert!(matches!(
+        arrow_compat::sma(&a, 3).unwrap_err(),
+        ArrowError::HasNulls { .. }
+    ));
+    assert!(matches!(
+        arrow_compat::detrend(&a, 1).unwrap_err(),
+        ArrowError::HasNulls { .. }
+    ));
+}
+
+#[test]
+fn fills_take_nulls_and_leave_what_they_cannot_reach() {
+    let nan = f64::NAN;
+    let a = Float64Array::from(vec![None, Some(1.0), None, Some(nan), Some(4.0), None]);
+    let ff: Vec<Option<f64>> = arrow_compat::forward_fill(&a).iter().collect();
+    assert_eq!(
+        ff,
+        [None, Some(1.0), Some(1.0), Some(1.0), Some(4.0), Some(4.0)]
+    );
+    let bf: Vec<Option<f64>> = arrow_compat::backward_fill(&a).iter().collect();
+    assert_eq!(
+        bf,
+        [Some(1.0), Some(1.0), Some(4.0), Some(4.0), Some(4.0), None]
+    );
+    let li: Vec<Option<f64>> = arrow_compat::linear_interpolate(&a).iter().collect();
+    assert_eq!(
+        li,
+        [
+            Some(1.0),
+            Some(1.0),
+            Some(2.0),
+            Some(3.0),
+            Some(4.0),
+            Some(4.0)
+        ]
+    );
+
+    // An unreachable NaN stays a NaN, not a null.
+    let a = Float64Array::from(vec![Some(nan), None, Some(2.0)]);
+    let ff = arrow_compat::forward_fill(&a);
+    assert!(ff.is_valid(0) && ff.value(0).is_nan());
+    assert!(ff.is_null(1));
+    assert_eq!(ff.value(2), 2.0);
+
+    // With no nulls the fill is the core function.
+    let a = Float64Array::from(vec![nan, 1.0, nan, 3.0]);
+    close(&arrow_compat::linear_interpolate(&a), &[1.0, 1.0, 2.0, 3.0]);
+}

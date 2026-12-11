@@ -358,9 +358,68 @@ fn kolmogorov_limit_sf(lambda: f64) -> f64 {
     (2.0 * sum).clamp(0.0, 1.0)
 }
 
-/// Exact `P[D_n < d]` by the matrix-power method of Marsaglia, Tsang &
-/// Wang (2003), "Evaluating Kolmogorov's Distribution".
+/// Exact `P[D_n < d]` from the matrix of Marsaglia, Tsang & Wang (2003),
+/// "Evaluating Kolmogorov's Distribution".
+///
+/// The answer is `n! / nⁿ` times the centre entry of `Hⁿ`, where `H` is
+/// their `m × m` matrix with `m = 2k − 1`. The paper raises `H` to the
+/// power `n` by repeated squaring. This reads the one entry off two
+/// vectors instead, which costs `n / 2` matrix-vector products:
+///
+/// - `H` is unchanged by a flip about its anti-diagonal, and the centre
+///   unit vector `e` is unchanged by reversal. So the centre row of `Hᵃ`
+///   is the centre column of `Hᵃ` reversed, and the centre entry of
+///   `Hᵃ⁺ᵇ` is `reverse(Hᵃ e) · Hᵇ e`.
+/// - `H` is zero above its first superdiagonal, so row `i` of a product
+///   is a dot product of `i + 2` terms.
+///
+/// Every entry of `H` is non-negative, so nothing cancels.
 fn ks_cdf_exact(n: usize, d: f64) -> f64 {
+    let (hm, m) = ks_matrix(n, d);
+    let centre = m / 2;
+
+    // v = H^(n / 2) e and, for odd n, the next step too. Both carry a
+    // power-of-ten exponent to avoid overflow.
+    let half = n / 2;
+    let mut v = vec![0.0; m];
+    v[centre] = 1.0;
+    let mut next = vec![0.0; m];
+    let mut exp10 = 0i32;
+    for _ in 0..half {
+        ks_step(&hm, m, &v, &mut next);
+        std::mem::swap(&mut v, &mut next);
+        if v[centre] > 1e140 {
+            for x in &mut v {
+                *x *= 1e-140;
+            }
+            exp10 += 140;
+        }
+    }
+    exp10 *= 2;
+    let mut s = if n.is_multiple_of(2) {
+        v.iter().rev().zip(&v).map(|(a, b)| a * b).sum::<f64>()
+    } else {
+        ks_step(&hm, m, &v, &mut next);
+        v.iter().rev().zip(&next).map(|(a, b)| a * b).sum::<f64>()
+    };
+    if s > 1e140 {
+        s *= 1e-140;
+        exp10 += 140;
+    }
+
+    for i in 1..=n {
+        s = s * i as f64 / n as f64;
+        if s < 1e-140 {
+            s *= 1e140;
+            exp10 -= 140;
+        }
+    }
+    s * 10f64.powi(exp10)
+}
+
+/// The Marsaglia-Tsang-Wang matrix for `P[D_n < d]`, row-major, and its
+/// side `m`.
+fn ks_matrix(n: usize, d: f64) -> (Vec<f64>, usize) {
     let nd = n as f64 * d;
     let k = nd as usize + 1;
     let m = 2 * k - 1;
@@ -390,55 +449,15 @@ fn ks_cdf_exact(n: usize, d: f64) -> f64 {
             }
         }
     }
-
-    // H^n, carrying a power-of-ten exponent to avoid overflow.
-    let (q, mut exp10) = mat_power(&hm, m, n);
-    let mut s = q[(k - 1) * m + (k - 1)];
-    for i in 1..=n {
-        s = s * i as f64 / n as f64;
-        if s < 1e-140 {
-            s *= 1e140;
-            exp10 -= 140;
-        }
-    }
-    s * 10f64.powi(exp10)
+    (hm, m)
 }
 
-/// `a^n` for an `m × m` matrix, returned as `(matrix, e)` meaning
-/// `matrix · 10^e`.
-fn mat_power(a: &[f64], m: usize, n: usize) -> (Vec<f64>, i32) {
-    if n == 1 {
-        return (a.to_vec(), 0);
+/// `out = H · v`, skipping the zeros above the first superdiagonal.
+fn ks_step(hm: &[f64], m: usize, v: &[f64], out: &mut [f64]) {
+    for (i, o) in out.iter_mut().enumerate() {
+        let len = (i + 2).min(m);
+        *o = crate::linalg::dot(&hm[i * m..i * m + len], &v[..len]);
     }
-    let (half, e_half) = mat_power(a, m, n / 2);
-    let squared = mat_mul(&half, &half, m);
-    let (mut v, mut e) = if n % 2 == 0 {
-        (squared, 2 * e_half)
-    } else {
-        (mat_mul(a, &squared, m), 2 * e_half)
-    };
-    if v[(m / 2) * m + m / 2] > 1e140 {
-        for x in &mut v {
-            *x *= 1e-140;
-        }
-        e += 140;
-    }
-    (v, e)
-}
-
-fn mat_mul(a: &[f64], b: &[f64], m: usize) -> Vec<f64> {
-    let mut c = vec![0.0; m * m];
-    for i in 0..m {
-        for k in 0..m {
-            let aik = a[i * m + k];
-            if aik != 0.0 {
-                for j in 0..m {
-                    c[i * m + j] += aik * b[k * m + j];
-                }
-            }
-        }
-    }
-    c
 }
 
 /// `c[0] + c[1]·x + c[2]·x² + …`
@@ -556,6 +575,84 @@ mod tests {
                 "sample {i}: p {} vs {p}",
                 r.p_value
             );
+        }
+    }
+
+    /// The matrix-power form of the paper: `Hⁿ` by repeated squaring.
+    /// Slow, kept to check `ks_cdf_exact` against.
+    fn ks_cdf_by_squaring(n: usize, d: f64) -> f64 {
+        fn mat_mul(a: &[f64], b: &[f64], m: usize) -> Vec<f64> {
+            let mut c = vec![0.0; m * m];
+            for i in 0..m {
+                for k in 0..m {
+                    let aik = a[i * m + k];
+                    for j in 0..m {
+                        c[i * m + j] += aik * b[k * m + j];
+                    }
+                }
+            }
+            c
+        }
+        fn mat_power(a: &[f64], m: usize, n: usize) -> (Vec<f64>, i32) {
+            if n == 1 {
+                return (a.to_vec(), 0);
+            }
+            let (half, e_half) = mat_power(a, m, n / 2);
+            let squared = mat_mul(&half, &half, m);
+            let (mut v, mut e) = if n % 2 == 0 {
+                (squared, 2 * e_half)
+            } else {
+                (mat_mul(a, &squared, m), 2 * e_half)
+            };
+            if v[(m / 2) * m + m / 2] > 1e140 {
+                for x in &mut v {
+                    *x *= 1e-140;
+                }
+                e += 140;
+            }
+            (v, e)
+        }
+        let (hm, m) = ks_matrix(n, d);
+        let (q, mut exp10) = mat_power(&hm, m, n);
+        let mut s = q[(m / 2) * m + m / 2];
+        for i in 1..=n {
+            s = s * i as f64 / n as f64;
+            if s < 1e-140 {
+                s *= 1e140;
+                exp10 -= 140;
+            }
+        }
+        s * 10f64.powi(exp10)
+    }
+
+    #[test]
+    fn ks_cdf_exact_matches_matrix_power() {
+        // Every n the exact path serves, small to its upper limit, odd
+        // and even, across the range of d that reaches it.
+        for n in [1, 2, 3, 4, 5, 7, 10, 31, 100, 101, 257, 999, 1000] {
+            let nf = n as f64;
+            for s in [0.001, 0.05, 0.5, 1.0, 2.5, 3.76, 7.24] {
+                let d = (s / nf).sqrt();
+                if d >= 1.0 {
+                    continue;
+                }
+                let got = ks_cdf_exact(n, d);
+                let want = ks_cdf_by_squaring(n, d);
+                assert!(
+                    (got - want).abs() <= 1e-12 * want.max(1e-300) + 1e-300,
+                    "n {n} d {d}: {got} vs {want}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ks_sf_matches_scipy_exact() {
+        // `scipy.stats.kstwo.sf(d, n)`, SciPy 1.17.1, for n up to 140.
+        // Above that SciPy uses the Pelz-Good approximation, which is
+        // only good to about 6 digits.
+        for (n, d, want) in KSTWO_REF {
+            close(ks_sf(n, d), want, 1e-12);
         }
     }
 
@@ -690,6 +787,23 @@ mod tests {
             0.02312848637933329,
             0.39267772847646254,
         ),
+    ];
+    const KSTWO_REF: [(usize, f64, f64); 15] = [
+        (5, 0.1, 1.0),
+        (5, 0.2449489742783178, 0.8598890846719871),
+        (5, 0.4, 0.3087999999999995),
+        (5, 0.5477225575051661, 0.061518030970205084),
+        (5, 0.7745966692414834, 0.0011669006397307495),
+        (37, 0.036760731104690386, 0.9999999897233176),
+        (37, 0.09004503377814964, 0.8988382780856436),
+        (37, 0.14704292441876154, 0.3646050550675858),
+        (37, 0.2013468165642073, 0.08615276320706766),
+        (37, 0.2847473987257497, 0.0037867075698878594),
+        (100, 0.022360679774997897, 0.9999999966129525),
+        (100, 0.05477225575051661, 0.9088773735543619),
+        (100, 0.08944271909999159, 0.37811808320828466),
+        (100, 0.1224744871391589, 0.09142504640844518),
+        (100, 0.17320508075688773, 0.004294704725893217),
     ];
     const LF_REF: [(f64, f64); 12] = [
         (0.13188534888075604, 0.029657078396535638),

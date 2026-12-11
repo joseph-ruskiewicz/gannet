@@ -35,7 +35,7 @@ fn check_lengths(actual: &[f64], forecast: &[f64]) -> Result<(), crate::error::M
 
 /// Mean of `f(actual, forecast)` over the pairs. `NaN` when empty.
 fn mean_of(actual: &[f64], forecast: &[f64], f: impl Fn(f64, f64) -> f64) -> f64 {
-    let sum: f64 = actual.iter().zip(forecast).map(|(&a, &p)| f(a, p)).sum();
+    let sum = crate::linalg::sum_map2(actual, forecast, f);
     sum / actual.len() as f64
 }
 
@@ -369,13 +369,10 @@ pub fn r2_score(actual: &[f64], forecast: &[f64]) -> f64 {
 /// Checked R². Returns a length mismatch instead of panicking.
 pub fn try_r2_score(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::MetricError> {
     check_lengths(actual, forecast)?;
-    let mean = actual.iter().sum::<f64>() / actual.len() as f64;
-    let total: f64 = actual.iter().map(|a| (a - mean).powi(2)).sum();
-    let residual: f64 = actual
-        .iter()
-        .zip(forecast)
-        .map(|(a, p)| (a - p).powi(2))
-        .sum();
+    use crate::linalg::{sum_map, sum_map2};
+    let mean = sum_map(actual, |a| a) / actual.len() as f64;
+    let total = sum_map(actual, |a| (a - mean) * (a - mean));
+    let residual = sum_map2(actual, forecast, |a, p| (a - p) * (a - p));
     // `!(total > 0.0)` also catches an empty or NaN-bearing input.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     if !(total > 0.0) {
@@ -429,14 +426,14 @@ pub fn try_coverage(
     upper: &[f64],
 ) -> Result<f64, crate::error::MetricError> {
     check_interval(actual, lower, upper)?;
-    let mut sum = 0.0;
-    for ((&a, &l), &u) in actual.iter().zip(lower).zip(upper) {
-        if a.is_nan() || l.is_nan() || u.is_nan() {
-            return Ok(f64::NAN);
-        }
-        if l <= a && a <= u {
-            sum += 1.0;
-        }
+    // Comparisons with a NaN are false, so a NaN would count as a miss.
+    // Adding `0·(a + l + u)` makes it poison the sum instead.
+    let sum = crate::linalg::sum_map3(actual, lower, upper, |a, l, u| {
+        let hit = if l <= a && a <= u { 1.0 } else { 0.0 };
+        hit + 0.0 * (a + l + u)
+    });
+    if !sum.is_finite() {
+        return Ok(f64::NAN);
     }
     Ok(sum / actual.len() as f64)
 }
@@ -488,18 +485,11 @@ pub fn try_winkler_score(
         return Ok(f64::NAN);
     }
     let fine = 2.0 / alpha;
-    let sum: f64 = actual
-        .iter()
-        .zip(lower)
-        .zip(upper)
-        .map(|((&a, &l), &u)| {
-            if a.is_nan() {
-                // `max` would drop the NaN.
-                return f64::NAN;
-            }
-            (u - l) + fine * ((l - a).max(0.0) + (a - u).max(0.0))
-        })
-        .sum();
+    let sum = crate::linalg::sum_map3(actual, lower, upper, |a, l, u| {
+        // `max` drops a NaN, so add the observation back in at weight
+        // zero to keep one from scoring as a hit.
+        (u - l) + fine * ((l - a).max(0.0) + (a - u).max(0.0)) + 0.0 * a
+    });
     Ok(sum / actual.len() as f64)
 }
 

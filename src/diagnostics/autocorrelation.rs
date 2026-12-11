@@ -58,10 +58,7 @@ pub fn ljung_box(residuals: &[f64], lags: usize, fitted_params: usize) -> LjungB
     LjungBox { q, df, p_value }
 }
 
-// ----------------------------------------------------------------------
-// χ² survival function via Wilson-Hilferty + Φ approximation.
-// Accurate to a few decimals in the relevant 0.001 < p < 0.999 range,
-// which is plenty for Ljung-Box-style hypothesis testing.
+// Reference distributions
 // ----------------------------------------------------------------------
 
 /// `P[X > x]` where `X ∼ χ²(df)`. Returns 1 for `x ≤ 0`.
@@ -69,32 +66,12 @@ pub(crate) fn chi2_survival(x: f64, df: f64) -> f64 {
     if !x.is_finite() || x <= 0.0 || df <= 0.0 {
         return 1.0;
     }
-    // Wilson-Hilferty: Y = (X/df)^(1/3) is approximately
-    // N(μ = 1 − 2/(9·df), σ² = 2/(9·df)).
-    let two_ninths_df = 2.0 / (9.0 * df);
-    let z = ((x / df).cbrt() - (1.0 - two_ninths_df)) / two_ninths_df.sqrt();
-    1.0 - phi_cdf(z)
+    super::dist::chi2_sf(x, df)
 }
 
-/// Forward standard-normal CDF `Φ(z)` via the Abramowitz-Stegun 7.1.26
-/// rational approximation of `erf` (max absolute error ≈ 1.5e-7).
+/// Standard-normal CDF `Φ(z)`.
 pub(crate) fn phi_cdf(z: f64) -> f64 {
-    0.5 * (1.0 + erf(z / std::f64::consts::SQRT_2))
-}
-
-fn erf(x: f64) -> f64 {
-    // A&S 7.1.26; valid for x ≥ 0. For x < 0 use erf(-x) = -erf(x).
-    const A1: f64 = 0.254_829_592;
-    const A2: f64 = -0.284_496_736;
-    const A3: f64 = 1.421_413_741;
-    const A4: f64 = -1.453_152_027;
-    const A5: f64 = 1.061_405_429;
-    const P: f64 = 0.327_591_1;
-    let sign = if x < 0.0 { -1.0 } else { 1.0 };
-    let ax = x.abs();
-    let t = 1.0 / (1.0 + P * ax);
-    let y = 1.0 - (((((A5 * t + A4) * t) + A3) * t + A2) * t + A1) * t * (-ax * ax).exp();
-    sign * y
+    crate::stats::distributions::norm_cdf(z)
 }
 
 #[cfg(test)]
@@ -102,26 +79,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn erf_known_values() {
-        // erf(0) = 0, erf(1) ≈ 0.8427, erf(-1) = -erf(1).
-        assert!(erf(0.0).abs() < 1e-7);
-        assert!((erf(1.0) - 0.8427007929497149).abs() < 1e-6);
-        assert!((erf(-1.0) + 0.8427007929497149).abs() < 1e-6);
-        // erf(infinity) → 1.
-        assert!((erf(5.0) - 1.0).abs() < 1e-6);
-    }
-
-    #[test]
     fn chi2_survival_known_values() {
-        // χ²(1) median ≈ 0.4549, so survival at 0.4549 should be ≈ 0.5.
-        let s = chi2_survival(0.4549, 1.0);
-        assert!((s - 0.5).abs() < 0.05, "got {s}");
-        // 95th percentile of χ²(1) is 3.841; survival should be ≈ 0.05.
-        let s = chi2_survival(3.841, 1.0);
-        assert!((s - 0.05).abs() < 0.01, "got {s}");
-        // 99th percentile of χ²(10) is 23.21; survival should be ≈ 0.01.
-        let s = chi2_survival(23.21, 10.0);
-        assert!((s - 0.01).abs() < 0.01, "got {s}");
+        // scipy.stats.chi2.sf
+        assert!((chi2_survival(0.4549, 1.0) - 0.5000171607517765).abs() < 1e-12);
+        assert!((chi2_survival(3.841, 1.0) - 0.05001368376395669).abs() < 1e-12);
+        // The case the Python tests check against statsmodels and R.
+        assert!((chi2_survival(9.42493833, 10.0) - 0.4923050736904453).abs() < 1e-9);
+        assert_eq!(chi2_survival(0.0, 3.0), 1.0);
     }
     fn series(n: usize) -> Vec<f64> {
         (0..n)

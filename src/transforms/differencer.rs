@@ -49,12 +49,26 @@ pub fn seasonal_difference(
 
 /// Apply `y[t] − y[t−lag]` `order` times. `lag` must be at least 1.
 fn lag_difference(y: &[f64], lag: usize, order: usize) -> Vec<f64> {
-    let mut cur = y.to_vec();
-    for _ in 0..order {
+    // Two slices offset by the lag, so the subtraction vectorises.
+    let step = |v: &[f64]| -> Vec<f64> {
+        v[lag..]
+            .iter()
+            .zip(v)
+            .map(|(now, then)| now - then)
+            .collect()
+    };
+    if order == 0 {
+        return y.to_vec();
+    }
+    if y.len() <= lag {
+        return Vec::new();
+    }
+    let mut cur = step(y);
+    for _ in 1..order {
         if cur.len() <= lag {
             return Vec::new();
         }
-        cur = (lag..cur.len()).map(|t| cur[t] - cur[t - lag]).collect();
+        cur = step(&cur);
     }
     cur
 }

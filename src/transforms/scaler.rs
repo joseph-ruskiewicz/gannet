@@ -224,19 +224,25 @@ impl RobustScaler {
     /// The levels must satisfy `0 ≤ lower < upper ≤ 1`. If they don't,
     /// the scale is 0 and the scaler is degenerate.
     pub fn fit_with_range(y: &[f64], lower: f64, upper: f64) -> Self {
-        let sorted = sorted_finite(y);
-        if sorted.is_empty() {
+        let finite: Vec<f64> = y.iter().copied().filter(|v| v.is_finite()).collect();
+        if finite.is_empty() {
             return Self {
                 center: 0.0,
                 scale: 0.0,
             };
         }
-        let center = quantile_sorted(&sorted, 0.5);
+        // Three order statistics by selection, not a full sort.
         let valid = 0.0 <= lower && lower < upper && upper <= 1.0;
-        let scale = if valid {
-            quantile_sorted(&sorted, upper) - quantile_sorted(&sorted, lower)
+        let levels = if valid {
+            vec![lower, 0.5, upper]
         } else {
-            0.0
+            vec![0.5]
+        };
+        let q = crate::stats::quantiles(&finite, &levels);
+        let (center, scale) = if valid {
+            (q[1], q[2] - q[0])
+        } else {
+            (q[0], 0.0)
         };
         Self { center, scale }
     }

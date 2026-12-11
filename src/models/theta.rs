@@ -22,8 +22,11 @@
 //! - [`dynamic_theta`] (DSTM) refits it at every step from the data
 //!   seen so far, so early forecasts don't borrow from the future.
 //!
-//! The `h`-step forecast extends the last one-step forecast by `c · B`
-//! per step. With the default `θ = 2` that is half the trend slope.
+//! The static model's `h`-step forecast extends the last one-step
+//! forecast by `c · B` per step. With the default `θ = 2` that is half
+//! the trend slope. The dynamic model keeps going past the end of the
+//! data, feeding each forecast back in as the next observation, so its
+//! line keeps moving over the horizon.
 //!
 //! The smoothing weight `α` and the initial level `ℓ[0]` are chosen to
 //! minimise the sum of squared one-step errors. For seasonal data, set
@@ -133,8 +136,9 @@ pub struct ThetaFit {
     /// the seasonally adjusted scale.
     pub intercept: f64,
     /// Slope `B` of the trend line at the end of the series, on the
-    /// seasonally adjusted scale. Forecasts rise by `(1 − 1/θ) · B`
-    /// per step before the seasonal pattern is put back.
+    /// seasonally adjusted scale. Static forecasts rise by
+    /// `(1 − 1/θ) · B` per step before the seasonal pattern is put
+    /// back. Dynamic forecasts start there and keep updating the line.
     pub slope: f64,
     /// In-sample one-step-ahead fitted values, the same length as the
     /// input, in original units.
@@ -164,9 +168,32 @@ impl ThetaFit {
         let base = self.level
             + c * (decay.powi(n) * self.intercept
                 + (1.0 - decay.powi(n + 1)) / self.alpha * self.slope);
-        (0..steps)
-            .map(|h| base + c * self.slope * h as f64)
-            .collect()
+        if !self.dynamic {
+            return (0..steps)
+                .map(|h| base + c * self.slope * h as f64)
+                .collect();
+        }
+        // The dynamic model keeps running past the end of the data:
+        // each forecast stands in for the observation, updating the
+        // level and the trend line before the next step (Fiorucci et
+        // al. 2016, as in R's `forecTheta::dstm`).
+        let mut out = Vec::with_capacity(steps);
+        let mut level = self.level;
+        let mut slope = self.slope;
+        let mut mean = self.intercept + self.slope * (self.n as f64 + 1.0) / 2.0;
+        let mut decay_prev = decay.powi(n);
+        for h in 0..steps {
+            let t = (self.n + h + 1) as f64;
+            let intercept = mean - slope * t / 2.0;
+            let decay_t = decay_prev * decay;
+            let mu = level + c * (decay_prev * intercept + (1.0 - decay_t) / self.alpha * slope);
+            out.push(mu);
+            level = self.alpha * mu + decay * level;
+            slope = ((t - 2.0) * slope + 6.0 * (mu - mean) / t) / (t + 1.0);
+            mean = ((t - 1.0) * mean + mu) / t;
+            decay_prev = decay_t;
+        }
+        out
     }
 
     /// Point forecasts for the next `steps` periods.
@@ -343,14 +370,19 @@ fn run(
     // decay_prev = (1−α)^(t−1) at step t.
     let mut decay_prev = 1.0;
     for (i, &v) in y.iter().enumerate() {
-        let (a, b) = match fixed {
-            Some(line) => line,
-            // The dynamic model has no line before the first value.
-            None if i == 0 => (0.0, 0.0),
-            None => lines[i - 1],
-        };
         let decay_t = decay_prev * decay;
-        mu.push(level + c * (decay_prev * a + (1.0 - decay_t) / alpha * b));
+        let line = match fixed {
+            Some(line) => Some(line),
+            // The dynamic model has no line before the first value, so
+            // it has no forecast of it either: the first fitted value
+            // is the observation (Fiorucci et al. 2016).
+            None if i == 0 => None,
+            None => Some(lines[i - 1]),
+        };
+        mu.push(match line {
+            Some((a, b)) => level + c * (decay_prev * a + (1.0 - decay_t) / alpha * b),
+            None => v,
+        });
         level = alpha * v + decay * level;
         decay_prev = decay_t;
     }
@@ -561,18 +593,64 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_forecast_matches_forectheta() {
+        // R forecTheta 3.0.3:
+        //   dstm(y, h = 5, s = FALSE, par_ini = c(y[1] / 2, 0.3), estimation = FALSE)$mean
+        // The initial level differs (R fixes it, we estimate it), but
+        // its weight after 80 steps at alpha 0.3 is 0.7^80.
+        let reference = [
+            83.3229345036274,
+            83.5246648760249,
+            83.7265137641681,
+            83.9283920051358,
+            84.1302182714219,
+        ];
+        let fit = dynamic_theta(&fixture(80), ThetaOpts::new().with_alpha(Some(0.3))).unwrap();
+        for (got, want) in fit.forecast(5).iter().zip(reference) {
+            assert_relative_eq!(*got, want, max_relative = 1e-10);
+        }
+        // The static model on the same settings, `stm(...)$mean`.
+        let reference = [
+            83.3229345036274,
+            83.5228659705019,
+            83.7227974373763,
+            83.9227289042508,
+            84.1226603711253,
+        ];
+        let fit = theta(&fixture(80), ThetaOpts::new().with_alpha(Some(0.3))).unwrap();
+        for (got, want) in fit.forecast(5).iter().zip(reference) {
+            assert_relative_eq!(*got, want, max_relative = 1e-10);
+        }
+    }
+
+    #[test]
     fn forecast_rises_by_a_share_of_the_slope() {
         let y = fixture(80);
         for (theta_value, share) in [(1.0, 0.0), (2.0, 0.5), (4.0, 0.75)] {
-            for fit in [
-                theta(&y, ThetaOpts::new().with_theta(theta_value)).unwrap(),
-                dynamic_theta(&y, ThetaOpts::new().with_theta(theta_value)).unwrap(),
-            ] {
-                let f = fit.forecast(5);
-                for w in f.windows(2) {
-                    assert_relative_eq!(w[1] - w[0], share * fit.slope, epsilon = 1e-10);
-                }
+            let fit = theta(&y, ThetaOpts::new().with_theta(theta_value)).unwrap();
+            let f = fit.forecast(5);
+            for w in f.windows(2) {
+                assert_relative_eq!(w[1] - w[0], share * fit.slope, epsilon = 1e-10);
             }
+        }
+    }
+
+    #[test]
+    fn dynamic_forecast_starts_where_the_static_one_does_then_drifts() {
+        let y = fixture(80);
+        let opts = ThetaOpts::new().with_alpha(Some(0.3));
+        let fixed = theta(&y, opts).unwrap().forecast(6);
+        let moving = dynamic_theta(&y, opts).unwrap().forecast(6);
+        // Both hold the same line at the end of the data.
+        assert_relative_eq!(fixed[0], moving[0], max_relative = 1e-9);
+        // After that the dynamic line moves with its own forecasts.
+        assert!((fixed[5] - moving[5]).abs() > 1e-4);
+        // With θ = 1 there is no trend share, so nothing to update.
+        let opts = opts.with_theta(1.0);
+        let fixed = theta(&y, opts).unwrap().forecast(6);
+        let moving = dynamic_theta(&y, opts).unwrap().forecast(6);
+        for (a, b) in fixed.iter().zip(&moving) {
+            assert_relative_eq!(*a, *b, max_relative = 1e-9);
         }
     }
 

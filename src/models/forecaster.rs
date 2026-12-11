@@ -52,3 +52,45 @@ macro_rules! impl_forecaster {
     )+};
 }
 impl_forecaster!(ArimaFit, HoltWintersFit, BaselineFit, ThetaFit);
+
+/// A boxed forecaster is a forecaster, so models chosen at run time
+/// (`Box<dyn Forecaster>`) work with
+/// [`stl_forecast`](crate::models::composite::stl_forecast) and
+/// [`backtest`](crate::models::backtest::backtest).
+impl<F: Forecaster + ?Sized> Forecaster for Box<F> {
+    fn forecast(&self, steps: usize) -> Vec<f64> {
+        (**self).forecast(steps)
+    }
+    fn forecast_with_intervals(&self, steps: usize, alpha: f64) -> ForecastResult {
+        (**self).forecast_with_intervals(steps, alpha)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::baselines::{drift, naive};
+
+    #[test]
+    fn boxed_models_chosen_at_run_time_forecast() {
+        let y: Vec<f64> = (0..20).map(|t| 3.0 + 0.5 * t as f64).collect();
+        let pick = |name: &str| -> Box<dyn Forecaster> {
+            match name {
+                "drift" => Box::new(drift(&y).unwrap()),
+                _ => Box::new(naive(&y).unwrap()),
+            }
+        };
+        assert_eq!(pick("drift").forecast(2), drift(&y).unwrap().forecast(2));
+        assert_eq!(pick("naive").forecast(2), [12.5, 12.5]);
+        let boxed = crate::models::backtest::backtest(
+            &y,
+            crate::splitters::ExpandingWindowSplit::new(10, 5).split(y.len()),
+            |train| Ok::<_, std::convert::Infallible>(pick_for(train)),
+        )
+        .unwrap();
+        assert_eq!(boxed.folds.len(), 2);
+        fn pick_for(train: &[f64]) -> Box<dyn Forecaster> {
+            Box::new(drift(train).unwrap())
+        }
+    }
+}
