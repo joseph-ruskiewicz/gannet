@@ -652,6 +652,14 @@ def test_both_surfaces_cover_the_same_functions():
         "Fit", "Spectrum", "LagMatrix",
         # Drops rows, and a lag is `pl.col(...).shift(k)` already.
         "lag_matrix",
+        # Clustering works on whole collections: matrices, barycenters,
+        # scores, and fit objects. The row-wise distances and the three
+        # models are on both surfaces.
+        "KMeans", "KMedoids", "KMedoidsAssignment", "KShape", "adjusted_rand_index",
+        "cross_distances", "dba", "dtw_path", "euclidean", "euclidean_barycenter",
+        "kmedoids_precomputed", "lb_keogh", "pairwise_distances", "sbd_with_shift",
+        "shape_extraction", "silhouette_samples", "silhouette_score", "soft_dtw_barycenter",
+        "soft_dtw_divergence",
     }
     # The fitted values are an attribute of `Fit` on the NumPy side.
     polars_only = {"box_cox_lambda", "yeo_johnson_lambda", "fitted", "inverse_transform"}

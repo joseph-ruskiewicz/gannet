@@ -5,13 +5,16 @@
 
 use std::sync::Arc;
 
-use arrow::array::{Array, Float64Array, RecordBatch};
-use arrow::datatypes::{DataType, Field, Schema};
+use arrow::array::{Array, Float64Array, Int64Array, LargeListArray, ListArray, RecordBatch};
+use arrow::datatypes::{DataType, Field, Float64Type, Int64Type, Schema};
 
 use gannet::arrow_compat::{
-    self, loess, loess_batch, seasonal_decompose, seasonal_decompose_batch, stl, stl_batch,
-    ArrowError,
+    self, kmeans_batch, kmeans_list, kmedoids_batch, kmedoids_list, kshape_batch, kshape_list,
+    labels_array, loess, loess_batch, pairwise_distances_batch, pairwise_distances_list,
+    seasonal_decompose, seasonal_decompose_batch, stl, stl_batch, ArrowError,
 };
+use gannet::models::clustering::{kmeans, kmedoids, kshape, KMeansOpts, KMedoidsOpts, KShapeOpts};
+use gannet::stats::{pairwise_distances, Metric};
 use gannet::{DecomposeMode, SeasonalDecomposeOpts, StlOpts};
 
 // ── LOESS ───────────────────────────────────────────────────────────────
@@ -436,4 +439,238 @@ fn fills_take_nulls_and_leave_what_they_cannot_reach() {
     // With no nulls the fill is the core function.
     let a = Float64Array::from(vec![nan, 1.0, nan, 3.0]);
     close(&arrow_compat::linear_interpolate(&a), &[1.0, 1.0, 2.0, 3.0]);
+}
+
+// ── Clustering ──────────────────────────────────────────────────────────
+
+/// Two shapes (a rise and a peak), `per` of each, with lengths
+/// `len, len + step, ...` and a little noise.
+fn two_shapes(per: usize, len: usize, step: usize) -> Vec<Vec<f64>> {
+    let mut out = Vec::new();
+    for i in 0..per {
+        let n = len + i * step;
+        let noise = series_with_seasonality(n, 4, i as u64);
+        out.push(
+            (0..n)
+                .map(|t| t as f64 / n as f64 + 0.02 * noise[t])
+                .collect(),
+        );
+        out.push(
+            (0..n)
+                .map(|t| 1.0 - (2.0 * t as f64 / n as f64 - 1.0).abs() + 0.02 * noise[t])
+                .collect(),
+        );
+    }
+    out
+}
+
+fn wide_batch(series: &[Vec<f64>]) -> RecordBatch {
+    let names: Vec<String> = (0..series.len()).map(|j| format!("s{j}")).collect();
+    let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+    batch_of_series(&refs, series.to_vec())
+}
+
+fn list_of(series: &[Vec<f64>]) -> ListArray {
+    ListArray::from_iter_primitive::<Float64Type, _, _>(
+        series
+            .iter()
+            .map(|s| Some(s.iter().map(|v| Some(*v)).collect::<Vec<_>>())),
+    )
+}
+
+#[test]
+fn clustering_batch_matches_core() {
+    let series = two_shapes(4, 30, 0);
+    let batch = wide_batch(&series);
+
+    let opts = KMeansOpts::new(2).with_seed(3);
+    assert_eq!(
+        kmeans_batch(&batch, opts).unwrap().labels,
+        kmeans(&series, opts).unwrap().labels
+    );
+
+    let opts = KShapeOpts::new(2).with_seed(3);
+    assert_eq!(
+        kshape_batch(&batch, opts).unwrap().labels,
+        kshape(&series, opts).unwrap().labels
+    );
+
+    let opts = KMedoidsOpts::new(2).with_seed(3);
+    let fit = kmedoids_batch(&batch, opts).unwrap();
+    let core = kmedoids(&series, opts).unwrap();
+    assert_eq!(fit.labels, core.labels);
+    assert_eq!(fit.medoid_indices, core.medoid_indices);
+}
+
+#[test]
+fn clustering_list_matches_core_with_unequal_lengths() {
+    let series = two_shapes(4, 20, 3);
+    let list = list_of(&series);
+    let metric = Metric::Dtw { window: Some(5) };
+
+    let opts = KMeansOpts::new(2).with_metric(metric).with_seed(1);
+    let fit = kmeans_list(&list, opts).unwrap();
+    assert_eq!(fit.labels, kmeans(&series, opts).unwrap().labels);
+    for i in (0..series.len()).step_by(2) {
+        assert_eq!(fit.labels[i], fit.labels[0]);
+        assert_eq!(fit.labels[i + 1], fit.labels[1]);
+    }
+    assert_ne!(fit.labels[0], fit.labels[1]);
+
+    let opts = KMedoidsOpts::new(2).with_metric(metric).with_seed(1);
+    assert_eq!(
+        kmedoids_list(&list, opts).unwrap().labels,
+        kmedoids(&series, opts).unwrap().labels
+    );
+
+    let equal = two_shapes(3, 24, 0);
+    let opts = KShapeOpts::new(2).with_seed(1);
+    assert_eq!(
+        kshape_list(&list_of(&equal), opts).unwrap().labels,
+        kshape(&equal, opts).unwrap().labels
+    );
+}
+
+#[test]
+fn clustering_list_reads_sliced_and_large_lists() {
+    let series = two_shapes(4, 20, 3);
+    let opts = KMeansOpts::new(2).with_metric(Metric::dtw()).with_seed(7);
+
+    // A slice starts at a non-zero offset into the child values.
+    let sliced = list_of(&series).slice(2, 5);
+    assert_eq!(
+        kmeans_list(&sliced, opts).unwrap().labels,
+        kmeans(&series[2..7], opts).unwrap().labels
+    );
+
+    let large = LargeListArray::from_iter_primitive::<Float64Type, _, _>(
+        series
+            .iter()
+            .map(|s| Some(s.iter().map(|v| Some(*v)).collect::<Vec<_>>())),
+    );
+    assert_eq!(
+        kmeans_list(&large, opts).unwrap().labels,
+        kmeans(&series, opts).unwrap().labels
+    );
+}
+
+#[test]
+fn clustering_same_seed_same_labels() {
+    let list = list_of(&two_shapes(5, 18, 2));
+    let opts = KMeansOpts::new(3).with_metric(Metric::dtw()).with_seed(42);
+    assert_eq!(
+        kmeans_list(&list, opts).unwrap().labels,
+        kmeans_list(&list, opts).unwrap().labels
+    );
+}
+
+#[test]
+fn clustering_rejects_nulls() {
+    let n = 20;
+    let good: Vec<f64> = (0..n).map(|i| i as f64).collect();
+    let mut maybe: Vec<Option<f64>> = good.iter().map(|v| Some(*v)).collect();
+    maybe[3] = None;
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("good", DataType::Float64, true),
+        Field::new("hasnull", DataType::Float64, true),
+    ]));
+    let batch = RecordBatch::try_new(
+        schema,
+        vec![
+            Arc::new(Float64Array::from(good.clone())),
+            Arc::new(Float64Array::from(maybe.clone())),
+        ],
+    )
+    .unwrap();
+    assert!(matches!(
+        kmeans_batch(&batch, KMeansOpts::new(1)),
+        Err(ArrowError::HasNulls { col, nulls: 1 }) if col == "hasnull"
+    ));
+
+    // A null inside a row, and a null row.
+    let good_row: Vec<Option<f64>> = good.iter().map(|v| Some(*v)).collect();
+    let list = ListArray::from_iter_primitive::<Float64Type, _, _>(vec![
+        Some(good_row.clone()),
+        Some(maybe),
+        None,
+    ]);
+    assert!(matches!(
+        kmedoids_list(&list, KMedoidsOpts::new(1)),
+        Err(ArrowError::HasNulls { nulls: 2, .. })
+    ));
+
+    // Slicing away the bad rows leaves a clean list.
+    assert!(kmedoids_list(&list.slice(0, 1), KMedoidsOpts::new(1)).is_ok());
+}
+
+#[test]
+fn clustering_rejects_wrong_types() {
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("a", DataType::Float64, true),
+        Field::new("ints", DataType::Int64, true),
+    ]));
+    let batch = RecordBatch::try_new(
+        schema,
+        vec![
+            Arc::new(Float64Array::from(vec![1.0, 2.0, 3.0])),
+            Arc::new(Int64Array::from(vec![1, 2, 3])),
+        ],
+    )
+    .unwrap();
+    assert!(matches!(
+        kshape_batch(&batch, KShapeOpts::new(1)),
+        Err(ArrowError::WrongType { col, got: DataType::Int64 }) if col == "ints"
+    ));
+
+    let ints = ListArray::from_iter_primitive::<Int64Type, _, _>(vec![Some(vec![Some(1i64)])]);
+    assert!(matches!(
+        kmeans_list(&ints, KMeansOpts::new(1)),
+        Err(ArrowError::WrongType {
+            got: DataType::Int64,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn clustering_core_errors_pass_through() {
+    // Euclidean k-means on rows of different lengths.
+    let list = list_of(&two_shapes(2, 10, 1));
+    assert!(matches!(
+        kmeans_list(&list, KMeansOpts::new(2)),
+        Err(ArrowError::Clustering(_))
+    ));
+}
+
+#[test]
+fn pairwise_distances_batches_match_core() {
+    let series = two_shapes(2, 16, 0);
+    let batch = wide_batch(&series);
+    let core = pairwise_distances(&series, Metric::Euclidean).unwrap();
+    let out = pairwise_distances_batch(&batch, Metric::Euclidean).unwrap();
+    assert_eq!(out.schema(), batch.schema());
+    assert_eq!(out.num_rows(), 4);
+    for j in 0..4 {
+        let want: Vec<f64> = core.iter().map(|row| row[j]).collect();
+        assert_eq!(floatcol(&out, j).values().to_vec(), want);
+    }
+
+    let ragged = two_shapes(2, 16, 3);
+    let core = pairwise_distances(&ragged, Metric::dtw()).unwrap();
+    let out = pairwise_distances_list(&list_of(&ragged), Metric::dtw()).unwrap();
+    assert_eq!(out.schema().field(2).name(), "2");
+    let want: Vec<f64> = core.iter().map(|row| row[2]).collect();
+    assert_eq!(floatcol(&out, 2).values().to_vec(), want);
+
+    // No series: an empty batch, not a panic.
+    let empty = list_of(&[]);
+    let out = pairwise_distances_list(&empty, Metric::dtw()).unwrap();
+    assert_eq!((out.num_rows(), out.num_columns()), (0, 0));
+}
+
+#[test]
+fn labels_convert_to_uint32() {
+    let arr = labels_array(&[0, 2, 1]);
+    assert_eq!(arr.values().to_vec(), vec![0u32, 2, 1]);
+    assert_eq!(arr.null_count(), 0);
 }

@@ -53,6 +53,44 @@ let smoothed = arrow_compat::loess_batch(&stocks, 0.3, 1)?;
 with three `RecordBatch`es (`trend`, `seasonal`, `residual`), each
 sharing the input schema.
 
+## Clustering
+
+`kmeans`, `kshape`, `kmedoids`, and `pairwise_distances` each come in
+two forms. The `*_batch` functions read a `RecordBatch` with one
+`Float64` column per series. The `*_list` functions read a `ListArray`
+(or `LargeListArray`) of `Float64` with one series per row, borrowing
+each row without a copy. Rows may differ in length, which DTW k-means
+and k-medoids accept. Euclidean k-means and k-Shape need equal lengths.
+
+The fits are the core `KMeansFit`, `KShapeFit`, and `KMedoidsFit`, with
+labels in column order (batch) or row order (list). `labels_array`
+turns labels into a `UInt32Array`.
+
+```rust,no_run
+# #[cfg(feature = "arrow")]
+# {
+use gannet::arrow_compat;
+use gannet::models::clustering::{KMeansOpts, KShapeOpts};
+use gannet::stats::Metric;
+
+// stocks: a RecordBatch with one Float64 column per ticker
+let fit = arrow_compat::kshape_batch(&stocks, KShapeOpts::new(3).with_seed(7))?;
+let labels = arrow_compat::labels_array(&fit.labels);
+// labels.value(j) is the cluster of column j
+
+// curves: a ListArray of Float64, one series per row, uneven lengths
+let opts = KMeansOpts::new(4).with_metric(Metric::Dtw { window: Some(10) });
+let fit = arrow_compat::kmeans_list(&curves, opts)?;
+
+// Square distance matrix with the input schema
+let dist = arrow_compat::pairwise_distances_batch(&stocks, Metric::dtw())?;
+# }
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+A null row or a null inside a row returns `ArrowError::HasNulls`, and a
+list whose values are not `Float64` returns `ArrowError::WrongType`.
+
 ## SIMD kernel
 
 When the `arrow` feature is enabled, `loess_batch` (degree 0/1) routes
@@ -118,7 +156,7 @@ wrong type or any null fails before compute starts.
 ## What's not in the adapter
 
 The Arrow and Polars adapters cover LOESS, STL, `seasonal_decompose`,
-and the same-length transforms.
+the same-length transforms, and clustering.
 
 Models, tests, and catch22 are *not* exposed through the adapter. Call
 the core APIs directly with a slice you've taken from your

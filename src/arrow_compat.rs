@@ -10,16 +10,28 @@
 //! want statsmodels-style `missing='drop'` semantics. The gap fills
 //! ([`forward_fill`], [`backward_fill`], [`linear_interpolate`]) are the
 //! exception: nulls are what they fill.
+//!
+//! Clustering reads a collection of series from a `RecordBatch` (one
+//! series per Float64 column, equal lengths) or from a `ListArray` of
+//! Float64 (one series per row, lengths may differ).
 
 use std::sync::Arc;
 
-use arrow::array::{Array, ArrayRef, Float64Array, RecordBatch};
+use arrow::array::{
+    Array, ArrayRef, Float64Array, GenericListArray, OffsetSizeTrait, RecordBatch, UInt32Array,
+};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use rayon::prelude::*;
 
 use crate::error::{
     BoxCoxError, DetrendError, LoessError, SeasonalDecomposeError, StlError, YeoJohnsonError,
 };
+use crate::error::{ClusteringError, DistanceError};
+use crate::models::clustering::{
+    kmeans as kmeans_core, kmedoids as kmedoids_core, kshape as kshape_core, KMeansFit, KMeansOpts,
+    KMedoidsFit, KMedoidsOpts, KShapeFit, KShapeOpts,
+};
+use crate::stats::{pairwise_distances as pairwise_core, Metric};
 use crate::transforms::smoothing::loess as loess_core;
 use crate::transforms::{
     self as core, seasonal_decompose as sd_core, stl as stl_core, DecomposeMode, Decomposition,
@@ -63,6 +75,12 @@ pub enum ArrowError {
     /// An error propagated from detrending.
     #[error(transparent)]
     Detrend(#[from] DetrendError),
+    /// An error propagated from the clustering models.
+    #[error(transparent)]
+    Clustering(#[from] ClusteringError),
+    /// An error propagated from the distances.
+    #[error(transparent)]
+    Distance(#[from] DistanceError),
 }
 
 fn as_slice<'a>(arr: &'a Float64Array, name: &str) -> Result<&'a [f64], ArrowError> {
@@ -400,4 +418,138 @@ pub fn backward_fill(y: &Float64Array) -> Float64Array {
 /// [`linear_interpolate`](crate::transforms::linear_interpolate).
 pub fn linear_interpolate(y: &Float64Array) -> Float64Array {
     fill(y, core::linear_interpolate)
+}
+
+// ── Clustering ──────────────────────────────────────────────────────────
+//
+// `*_batch` reads one series per `Float64` column of a `RecordBatch`, and
+// labels come back in column order. `*_list` reads one series per row of
+// a `ListArray` (or `LargeListArray`) of `Float64`, borrowing each row
+// from the child buffer without copying, and labels come back in row
+// order. The fits are the core fit types; `labels_array` turns labels
+// into Arrow.
+
+/// Validate a list of `Float64` and borrow each row as a slice. A null
+/// row or a null value inside a row returns `HasNulls`, counting both.
+fn list_rows<O: OffsetSizeTrait>(list: &GenericListArray<O>) -> Result<Vec<&[f64]>, ArrowError> {
+    let child = list.values();
+    let values = child
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .ok_or(ArrowError::WrongType {
+            col: "list".into(),
+            got: child.data_type().clone(),
+        })?;
+    let mut nulls = list.null_count();
+    let mut out = Vec::with_capacity(list.len());
+    for (i, w) in list.value_offsets().windows(2).enumerate() {
+        if list.is_null(i) {
+            continue;
+        }
+        let (start, end) = (w[0].as_usize(), w[1].as_usize());
+        nulls += (start..end).filter(|&k| values.is_null(k)).count();
+        out.push(&values.values()[start..end]);
+    }
+    if nulls > 0 {
+        return Err(ArrowError::HasNulls {
+            col: "list".into(),
+            nulls,
+        });
+    }
+    Ok(out)
+}
+
+/// k-means over the columns of `batch`, one series per `Float64` column.
+/// `fit.labels[j]` is the cluster of column `j`. See
+/// [`kmeans`](crate::models::clustering::kmeans) for the options.
+pub fn kmeans_batch(batch: &RecordBatch, opts: KMeansOpts) -> Result<KMeansFit, ArrowError> {
+    Ok(kmeans_core(&validated_columns(batch)?, opts)?)
+}
+
+/// k-means over the rows of a list of `Float64`. Rows may differ in
+/// length under DTW and soft-DTW; Euclidean needs them equal.
+pub fn kmeans_list<O: OffsetSizeTrait>(
+    list: &GenericListArray<O>,
+    opts: KMeansOpts,
+) -> Result<KMeansFit, ArrowError> {
+    Ok(kmeans_core(&list_rows(list)?, opts)?)
+}
+
+/// k-Shape over the columns of `batch`. See
+/// [`kshape`](crate::models::clustering::kshape).
+pub fn kshape_batch(batch: &RecordBatch, opts: KShapeOpts) -> Result<KShapeFit, ArrowError> {
+    Ok(kshape_core(&validated_columns(batch)?, opts)?)
+}
+
+/// k-Shape over the rows of a list of `Float64`. Every row must have the
+/// same length.
+pub fn kshape_list<O: OffsetSizeTrait>(
+    list: &GenericListArray<O>,
+    opts: KShapeOpts,
+) -> Result<KShapeFit, ArrowError> {
+    Ok(kshape_core(&list_rows(list)?, opts)?)
+}
+
+/// k-medoids over the columns of `batch`. `fit.medoid_indices` are column
+/// positions. See [`kmedoids`](crate::models::clustering::kmedoids).
+pub fn kmedoids_batch(batch: &RecordBatch, opts: KMedoidsOpts) -> Result<KMedoidsFit, ArrowError> {
+    Ok(kmedoids_core(&validated_columns(batch)?, opts)?)
+}
+
+/// k-medoids over the rows of a list of `Float64`. Rows may differ in
+/// length under any metric but Euclidean.
+pub fn kmedoids_list<O: OffsetSizeTrait>(
+    list: &GenericListArray<O>,
+    opts: KMedoidsOpts,
+) -> Result<KMedoidsFit, ArrowError> {
+    Ok(kmedoids_core(&list_rows(list)?, opts)?)
+}
+
+/// Distance between every pair of columns of `batch`, as a square
+/// `RecordBatch` with the input schema: row `i` of column `j` is the
+/// distance between input columns `i` and `j`. See
+/// [`pairwise_distances`](crate::stats::pairwise_distances).
+pub fn pairwise_distances_batch(
+    batch: &RecordBatch,
+    metric: Metric,
+) -> Result<RecordBatch, ArrowError> {
+    let dist = pairwise_core(&validated_columns(batch)?, metric)?;
+    Ok(square_batch(batch.schema(), dist))
+}
+
+/// Distance between every pair of rows of a list of `Float64`, as a
+/// square `RecordBatch` whose columns are named `"0"`, `"1"`, and so on:
+/// row `i` of column `"j"` is the distance between input rows `i` and `j`.
+pub fn pairwise_distances_list<O: OffsetSizeTrait>(
+    list: &GenericListArray<O>,
+    metric: Metric,
+) -> Result<RecordBatch, ArrowError> {
+    let dist = pairwise_core(&list_rows(list)?, metric)?;
+    let fields: Vec<Field> = (0..dist.len())
+        .map(|j| Field::new(j.to_string(), DataType::Float64, false))
+        .collect();
+    Ok(square_batch(Arc::new(Schema::new(fields)), dist))
+}
+
+/// Pack a symmetric distance matrix as a `RecordBatch`: row `j` read as a
+/// column is column `j`. Sets the row count so an empty input gives an
+/// empty batch instead of failing.
+fn square_batch(schema: SchemaRef, dist: Vec<Vec<f64>>) -> RecordBatch {
+    let n = dist.len();
+    let arrays: Vec<ArrayRef> = dist
+        .into_iter()
+        .map(|c| Arc::new(Float64Array::from(c)) as ArrayRef)
+        .collect();
+    let options = arrow::array::RecordBatchOptions::new().with_row_count(Some(n));
+    RecordBatch::try_new_with_options(schema, arrays, &options)
+        .expect("schema/columns match by construction")
+}
+
+/// Cluster labels as a `UInt32Array`.
+pub fn labels_array(labels: &[usize]) -> UInt32Array {
+    labels
+        .iter()
+        .map(|&l| l as u32)
+        .collect::<Vec<u32>>()
+        .into()
 }
