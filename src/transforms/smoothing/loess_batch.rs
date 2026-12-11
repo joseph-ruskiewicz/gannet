@@ -11,7 +11,7 @@
 
 mod simd_kernel {
     use crate::error::LoessError;
-    use crate::smoothing::loess::loess as scalar_loess;
+    use crate::transforms::smoothing::loess::loess as scalar_loess;
     use crate::validation::check_finite;
     use rayon::prelude::*;
 

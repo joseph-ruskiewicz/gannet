@@ -23,7 +23,7 @@ tells you when to reach for each one and how the pieces fit together.
 | Forecasting | [`linear_regression`, `ridge`, `lasso`, `lag_regression`](./regression.md) | You want to predict a series from other columns or from its own lags. |
 | Forecasting | [`holt_winters`](./holt_winters.md) | You want exponential smoothing with α, β, γ you set. |
 | Features | [`catch22`](./catch22.md) | You need a canonical time-series feature vector. |
-| Transforms | [`box_cox`, scalers](./transforms.md) | You need to stabilise variance or scale inputs. |
+| Transforms | [`box_cox`, `yeo_johnson`, scalers, differencing](./transforms.md) | You need to stabilise variance, scale inputs, or remove a trend. |
 | Statistics | [`mean`, `quantile`, `rolling_mean`](./descriptive.md) | You want summary numbers for a series or a moving window. |
 | Statistics | [`acf`, `pacf`, `ccf`](./stats.md) | You want to see how a series relates to its own past or to another series. |
 | Statistics | [`periodogram`, `welch`](./spectral.md) | You want to find the cycles in a series. |

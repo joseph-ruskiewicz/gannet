@@ -20,9 +20,10 @@ polars  = { version = "0.54", optional = true, default-features = false }
 
 [features]
 default = ["models", "catch22", "spectral"]
-# STL, seasonal_decompose, ARIMA, and Holt-Winters, as `gannet::models`.
+# ARIMA, Holt-Winters, Theta, STL forecasting, baselines, and regression,
+# as `gannet::models`.
 models  = []
-# The catch22 / catch24 feature set, as `gannet::features::catch22`.
+# The catch22 / catch24 feature set, as `gannet::transforms::features::catch22`.
 catch22 = ["dep:realfft"]
 # Periodogram, Welch PSD, and FFT helpers in `gannet::stats`.
 spectral = ["dep:realfft"]

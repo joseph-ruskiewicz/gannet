@@ -1,7 +1,10 @@
 # Transforms
 
-Pre-processing helpers: centering, scaling, and Box-Cox variance
-stabilisation. Free functions for one-shot use; fit/transform structs
+Pre-processing helpers: centering, scaling, power transforms,
+differencing, detrending, and seasonal adjustment. They all live in
+`gannet::transforms`, along with [LOESS](./smoothing.md) and the
+[STL](./stl.md) and [classical](./seasonal_decompose.md)
+decompositions. Free functions for one-shot use; fit/transform structs
 for the train/test workflow where you compute the parameters once and
 apply them again later.
 
@@ -119,6 +122,34 @@ let y_hat = sdiff.inverse_forecast(&diff.inverse_forecast(&w_hat));
 `inverse_transform` rebuilds the fitted series from its differences.
 `inverse_forecast` integrates forecasts, continuing from the end of the
 fitted series. When chaining, invert in the reverse order.
+
+## Detrending and seasonal adjustment
+
+`detrend(y, degree)` subtracts a least-squares polynomial in time:
+degree 1 removes a straight line, degree 0 the mean. For degree 1 it
+matches `scipy.signal.detrend`. `deseasonalize(y, period, mode)`
+removes the seasonal pattern estimated by
+[`seasonal_decompose`](./seasonal_decompose.md): one value per phase of
+the cycle, subtracted in additive mode and divided out in
+multiplicative mode.
+
+`Detrender` and `Deseasonalizer` are the fitted forms. Like the
+differencers, they have `transform`, `inverse_transform`, and
+`inverse_forecast`, which extrapolates the trend or continues the
+seasonal phase past the end of the fitted series:
+
+```rust,no_run
+use gannet::{DecomposeMode, Deseasonalizer, Detrender};
+
+let ds = Deseasonalizer::fit(&y_train, 12, DecomposeMode::Additive)?;
+let adjusted = ds.transform(&y_train);
+let dt = Detrender::fit(&adjusted, 1)?;
+let r = dt.transform(&adjusted);
+// … model on r, forecast r_hat …
+let y_hat = ds.inverse_forecast(&dt.inverse_forecast(&r_hat));
+```
+
+Both skip `NaN` when fitting and leave it in place in the output.
 
 ## Errors
 

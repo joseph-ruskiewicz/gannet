@@ -29,12 +29,9 @@
 //! the seasonal period from peaks in the autocorrelation.
 //!
 //! **Differencing order.** [`ndiffs`] counts the differences needed to
-//! make a series stationary, and `nsdiffs` does the same for seasonal
+//! make a series stationary, and [`nsdiffs`] does the same for seasonal
 //! differences. [`nsdiffs_with`] picks the seasonal test: seasonal
 //! strength, OCSB, or Canova-Hansen.
-//!
-//! `nsdiffs` and `seasonal_strength` decompose the series, so they need
-//! the `models` Cargo feature.
 
 mod autocorrelation;
 mod causality;
@@ -55,13 +52,9 @@ pub use heteroskedasticity::{
     arch_lm, breusch_pagan, white, BreuschPaganForm, HeteroskedasticityTest,
 };
 pub use normality::{jarque_bera, kolmogorov_smirnov, lilliefors, shapiro_wilk, NormalityTest};
-#[cfg(feature = "models")]
-#[cfg_attr(docsrs, doc(cfg(feature = "models")))]
 pub use order_selection::nsdiffs;
 pub use order_selection::{ndiffs, nsdiffs_with, SeasonalDiffTest};
 pub use period::{detect_period, find_periods, PeriodCandidate};
-#[cfg(feature = "models")]
-#[cfg_attr(docsrs, doc(cfg(feature = "models")))]
 pub use seasonality::seasonal_strength;
 pub use seasonality::{
     canova_hansen, friedman_test, kruskal_wallis_test, ocsb, qs_test, CanovaHansenResult, OcsbOpts,

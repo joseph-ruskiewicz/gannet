@@ -1,6 +1,6 @@
 # Linear regression: OLS, ridge, lasso, and lags
 
-`gannet::models::regression` fits a straight-line model of one series
+`gannet::models::regressors` fits a straight-line model of one series
 on others: `y ≈ intercept + x · coefficients`. It needs the `models`
 feature, which is on by default. The functions are also re-exported at
 the crate root.
@@ -188,7 +188,7 @@ Seasons count from the first observation, which is season 0. Dummies
 and a full set of Fourier terms (`k = period / 2`) describe the same
 pattern, so using both for one period is `Singular`.
 
-The same columns are available on their own in `gannet::features`,
+The same columns are available on their own in `gannet::transforms::features`,
 for `linear_regression` or as `exog` for ARIMA:
 `linear_trend(n, start)`, `seasonal_dummies(n, period, start)`, and
 `fourier_terms(n, period, k, start)`. Build the fitting columns with

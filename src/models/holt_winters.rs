@@ -23,9 +23,10 @@
 //! `y / mean`). Multiplicative mode requires strictly positive `y`.
 
 use crate::error::HoltWintersError;
-use crate::models::arima::{nelder_mead, ForecastResult};
-use crate::models::seasonal::DecomposeMode;
-use crate::transforms::inv_phi;
+use crate::models::arima::nelder_mead;
+use crate::models::forecaster::ForecastResult;
+use crate::stats::distributions::inv_phi;
+use crate::transforms::decomposition::DecomposeMode;
 use crate::validation::{check_finite, check_positive, InputIssue};
 
 /// Options for [`holt_winters`].

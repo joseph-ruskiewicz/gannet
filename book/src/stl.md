@@ -133,3 +133,39 @@ Reconstruction (`y = T + S + R` or `y = T·S·R`) is checked to `1e-10`.
 Component-wise drift vs `statsmodels.STL(robust=False)` is on the order
 of a few units on AirPassengers — STL shares Cleveland's algorithm with
 statsmodels but differs in low-level LOESS internals.
+
+## MSTL: more than one seasonal period
+
+`mstl` decomposes a series with several seasonal cycles, such as
+hourly data with daily and weekly patterns. It follows Bandara, Hyndman
+& Bergmeir (2021): each seasonal component is fitted with STL on the
+series with the other seasonal components removed, shortest period
+first, and the cycle repeats to refine them.
+
+```rust,no_run
+use gannet::{mstl, MstlOpts};
+
+let d = mstl(&y, MstlOpts::new(&[24, 168]))?;
+let daily = &d.seasonal[0];    // d.periods == [24, 168]
+let weekly = &d.seasonal[1];
+# Ok::<(), gannet::MstlError>(())
+```
+
+`MstlDecomposition` carries `trend`, `periods` (ascending), one
+`seasonal` series per period, and `residual`. The components sum (or,
+in multiplicative mode, multiply) back to `y`.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `with_windows` | `11, 15, 19, …` | STL seasonal window per period, in the order the periods were given. |
+| `with_iterations` | `2` | Passes over the periods. One pass is used when there is a single period. |
+| `with_inner_iters` | `2` | Inner iterations of each STL fit. |
+| `with_outer_iters` | `0` | Robust iterations of each STL fit. |
+| `with_mode` | `Additive` | `Multiplicative` works on `ln(y)`. |
+| `with_missing` | `Error` | `Interpolate` fills gaps before fitting. |
+
+The algorithm matches `statsmodels.tsa.seasonal.MSTL` and R
+`forecast::mstl`. Component values differ from statsmodels by about 1%
+of the seasonal amplitude, the same gap as single-period STL. A period
+too long for the series (`2·period > n`) is an error here; statsmodels
+and R drop it and carry on.

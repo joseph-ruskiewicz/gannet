@@ -35,13 +35,14 @@ Everything ships in one crate, and Cargo features choose the parts:
 
 | Feature | Default | Module | What it adds |
 | --- | --- | --- | --- |
-| `models` | yes | `gannet::models` | STL, seasonal decomposition, ARIMA, Holt-Winters, baselines, linear regression |
-| `catch22` | yes | `gannet::features::catch22` | The catch22 / catch24 feature set. Pulls in `realfft`. |
+| `models` | yes | `gannet::models` | ARIMA, Holt-Winters, Theta, STL forecasting, baselines, linear regression |
+| `catch22` | yes | `gannet::transforms::features::catch22` | The catch22 / catch24 feature set. Pulls in `realfft`. |
 | `spectral` | yes | `gannet::stats` | Periodogram, Welch PSD, and FFT helpers. Pulls in `realfft`. |
 | `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `models`. |
 | `polars` | no | `gannet::polars_compat` | Polars adapters. Turns on `models`. |
 
-`gannet::smoothing` (LOESS), `gannet::transforms`, the rest of
+`gannet::transforms` (scalers, power transforms, differencing, LOESS,
+and the STL, MSTL, and classical decompositions), the rest of
 `gannet::stats` (moments, quantiles, rolling windows, `acf`, `pacf`,
 `ccf`), `gannet::metrics` (MAE, RMSE, MAPE, sMAPE, MASE, RMSSE,
 pinball loss), `gannet::splitters` (time-series CV splits), and `gannet::diagnostics` (Ljung-Box; Jarque-Bera, Shapiro-Wilk, and
@@ -131,6 +132,19 @@ batched variants (`stl_batch`, `loess_batch`, `seasonal_decompose_batch`)
   to trade accuracy for speed (Cleveland 1990, §3).
 - **seasonal_decompose** — classical centered moving-average decomposition,
   additive and multiplicative, matching statsmodels exactly.
+- **MSTL** — STL for several seasonal periods at once (Bandara, Hyndman
+  & Bergmeir 2021), returning one seasonal component per period.
+- **Detrending and seasonal adjustment** — `Detrender` / `detrend`
+  remove a polynomial trend and `Deseasonalizer` / `deseasonalize`
+  remove a fixed seasonal pattern. Both put it back onto forecasts.
+- **Moving average** — `sma`, a centred simple moving average that
+  uses the 2×m form for even windows.
+- **Theta** — `theta` and `dynamic_theta`, the Theta method and its
+  dynamic variant (Fiorucci et al. 2016), with optional seasonal
+  adjustment and prediction intervals.
+- **STL forecasting** — `stl_forecast` pairs an STL decomposition with
+  any forecaster (ARIMA, exponential smoothing, Theta, drift) and puts
+  the seasonal pattern back onto its forecasts.
 - **ARIMA / SARIMA / ARIMAX** — full ARIMA(p, d, q) and seasonal
   SARIMA(p, d, q)(P, D, Q)[m] with optional exogenous regressors;
   three estimation paths (CSS, Kalman MLE, CSS-ML), point forecasts,
@@ -371,7 +385,7 @@ Full tables below.
 
 ### catch22 / catch24 vs pycatch22 vs canonical C
 
-`gannet::features::catch22::catch24(&y)` (22 catch22 features + `DN_Mean` +
+`gannet::transforms::features::catch22::catch24(&y)` (22 catch22 features + `DN_Mean` +
 `DN_Spread_Std`) versus
 [`pycatch22.catch22_all(y, catch24=True)`](https://github.com/DynamicsAndNeuralSystems/pycatch22)
 versus the upstream

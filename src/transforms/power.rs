@@ -13,8 +13,8 @@
 //! The kernels are scalar: `ln` / `powf` have no SIMD analogue in
 //! `core::arch`.
 
-use super::inv_phi;
 use crate::error::{BoxCoxError, YeoJohnsonError};
+use crate::stats::distributions::inv_phi;
 
 /// Inverse Box-Cox: given `y = box_cox(x, λ)`, recover `x`.
 ///
@@ -1039,7 +1039,7 @@ mod tests {
                     -0.28125,
                     0.0,
                     0.33647223662121295,
-                    0.6931471805599453,
+                    std::f64::consts::LN_2,
                     1.252762968495368,
                     2.0794415416798357,
                 ],
@@ -1062,7 +1062,7 @@ mod tests {
                 2.0,
                 [
                     -1.5040773967762742,
-                    -0.6931471805599453,
+                    -std::f64::consts::LN_2,
                     -0.22314355131420976,
                     0.0,
                     0.48,

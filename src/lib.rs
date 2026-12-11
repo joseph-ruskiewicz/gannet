@@ -9,18 +9,25 @@
 //!
 //! # Modules
 //!
-//! - [`smoothing`] — LOESS local-polynomial smoother
-//!   ([`fn@loess`], [`fn@loess_at`]).
-//! - [`transforms`] — standardize, min-max, Box-Cox, Yeo-Johnson, and
-//!   differencing, as stateless functions and as the sklearn-style
-//!   fit/transform types [`StandardScaler`], [`MinMaxScaler`], [`BoxCox`],
-//!   [`YeoJohnson`], [`Differencer`], and [`SeasonalDifferencer`].
-//! - [`features`] — feature extraction: [`features::catch22`], 22
-//!   canonical time-series features (Lubba et al. 2019) verified against
-//!   the canonical C kernel.
-//! - [`models`] — time-series analysis:
-//!   - [`models::seasonal`] — [`fn@stl`] (Cleveland 1990) and the classical
-//!     [`fn@seasonal_decompose`].
+//! - [`transforms`] — everything that reshapes a series:
+//!   - scaling and power transforms: standardize, min-max, Box-Cox,
+//!     and Yeo-Johnson, as stateless functions and as the sklearn-style
+//!     fit/transform types [`StandardScaler`], [`MinMaxScaler`],
+//!     [`BoxCox`], and [`YeoJohnson`].
+//!   - differencing: [`Differencer`] and [`SeasonalDifferencer`].
+//!   - [`transforms::smoothing`] — the LOESS local-polynomial smoother
+//!     ([`fn@loess`], [`fn@loess_at`]) and the centred moving average
+//!     [`fn@sma`].
+//!   - [`transforms::decomposition`] — [`fn@stl`] (Cleveland 1990), the
+//!     multi-seasonal [`fn@mstl`], the classical
+//!     [`fn@seasonal_decompose`], and the [`Deseasonalizer`] and
+//!     [`Detrender`] that remove one component and put it back.
+//!   - [`transforms::features`] — feature extraction:
+//!     [`transforms::features::catch22`], 22 canonical time-series
+//!     features (Lubba et al. 2019) verified against the canonical C
+//!     kernel, and builders for trend, seasonal-dummy, Fourier, and
+//!     lag ([`fn@lag_matrix`]) regressor columns.
+//! - [`models`] — forecasting models:
 //!   - [`mod@models::arima`] — [`fn@arima`], [`fn@arima_with_exog`],
 //!     [`fn@auto_arima`], with
 //!     [`ArimaFit::forecast`](models::arima::ArimaFit::forecast) and
@@ -28,14 +35,16 @@
 //!   - [`mod@models::holt_winters`] — [`fn@holt_winters`] and
 //!     [`fn@auto_holt_winters`], which estimates the smoothing parameters, with multi-step
 //!     [`HoltWintersFit::forecast`](models::holt_winters::HoltWintersFit::forecast).
+//!   - [`mod@models::theta`] — [`fn@theta`] and [`fn@dynamic_theta`], the
+//!     Theta method and its dynamic variant.
+//!   - [`models::composite`] — [`fn@stl_forecast`], which pairs an STL
+//!     decomposition with any [`Forecaster`].
 //!   - [`models::baselines`] — the baselines [`fn@naive`],
 //!     [`fn@seasonal_naive`], [`fn@drift`], and [`fn@historic_average`].
-//!   - [`models::regression`] — [`fn@linear_regression`] (OLS),
-//!     [`fn@ridge`], and [`fn@lasso`].
-//!   - [`mod@models::lag_regression`] — [`fn@lag_regression`], which
-//!     regresses a series on its own lags, rolling means, and seasonal
-//!     terms and forecasts recursively, and the [`fn@lag_matrix`]
-//!     builder.
+//!   - [`models::regressors`] — [`fn@linear_regression`] (OLS),
+//!     [`fn@ridge`], and [`fn@lasso`], and [`fn@lag_regression`],
+//!     which regresses a series on its own lags, rolling means, and
+//!     seasonal terms and forecasts recursively.
 //! - [`stats`] — moments, quantiles, and rolling windows; `acf`, `pacf`,
 //!   and `ccf`; the periodogram and Welch PSD.
 //! - [`metrics`] — forecast accuracy: MAE, RMSE, MAPE, sMAPE, MASE,
@@ -52,15 +61,14 @@
 //!
 //! # Cargo features
 //!
-//! [`smoothing`], [`transforms`], [`stats`], [`metrics`], [`splitters`],
-//! [`diagnostics`], and the
-//! [`features`] namespace are always built. Features choose the
+//! [`transforms`], [`stats`], [`metrics`], [`splitters`],
+//! and [`diagnostics`] are always built. Features choose the
 //! rest:
 //!
 //! | Feature | Default | Enables |
 //! | --- | --- | --- |
 //! | `models` | yes | [`models`] and its re-exports at the crate root |
-//! | `catch22` | yes | [`features::catch22`], and the `realfft` dependency |
+//! | `catch22` | yes | [`transforms::features::catch22`], and the `realfft` dependency |
 //! | `spectral` | yes | The periodogram, Welch PSD, and FFT helpers in [`stats`], and the `realfft` dependency |
 //! | `arrow` | no | [`arrow_compat`]: Apache Arrow `Float64Array` / `RecordBatch` in, same out. Turns on `models`. |
 //! | `polars` | no | [`polars_compat`]: Polars `Series` / `DataFrame` adapters. Turns on `models`. With `arrow`, batched LOESS routes through a shared SIMD kernel. |
@@ -99,12 +107,10 @@
 
 pub mod diagnostics;
 pub mod error;
-pub mod features;
 pub mod metrics;
 #[cfg(feature = "models")]
 #[cfg_attr(docsrs, doc(cfg(feature = "models")))]
 pub mod models;
-pub mod smoothing;
 pub mod splitters;
 pub mod stats;
 pub mod transforms;
@@ -120,22 +126,25 @@ pub mod arrow_compat;
 pub mod polars_compat;
 
 pub use error::{
-    ArimaError, BaselineError, BoxCoxError, DescriptiveError, DifferenceError, HoltWintersError,
-    LoessError, MetricError, RegressionError, SeasonalDecomposeError, SplitError, StlError,
-    YeoJohnsonError,
+    ArimaError, BaselineError, BoxCoxError, DescriptiveError, DetrendError, DifferenceError,
+    HoltWintersError, LoessError, MetricError, MstlError, RegressionError, SeasonalDecomposeError,
+    SplitError, StlError, StlForecastError, ThetaError, YeoJohnsonError,
 };
 #[cfg(feature = "models")]
 pub use models::{
-    arima, arima_with_exog, auto_arima, auto_holt_winters, drift, historic_average, holt_winters,
-    lag_matrix, lag_regression, lag_regression_with_exog, lasso, linear_regression, naive, ridge,
-    seasonal_decompose, seasonal_naive, stl, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts,
-    AutoHoltWintersOpts, Baseline, BaselineFit, DecomposeMode, Decomposition, ForecastResult,
-    HoltWintersFit, HoltWintersOpts, LagMatrix, LagRegressionFit, LagRegressionOpts, Missing,
-    Penalty, RegressionFit, RegressionOpts, SeasonalDecomposeOpts, SeasonalWindow, StlOpts,
+    arima, arima_with_exog, auto_arima, auto_holt_winters, drift, dynamic_theta, historic_average,
+    holt_winters, lag_regression, lag_regression_with_exog, lasso, linear_regression, naive, ridge,
+    seasonal_naive, stl_forecast, theta, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts,
+    AutoHoltWintersOpts, Baseline, BaselineFit, ForecastResult, Forecaster, HoltWintersFit,
+    HoltWintersOpts, LagRegressionFit, LagRegressionOpts, Penalty, RegressionFit, RegressionOpts,
+    StlForecast, ThetaFit, ThetaOpts,
 };
-pub use smoothing::{loess, loess_at};
 pub use transforms::{
-    box_cox, center, difference, inv_box_cox, inv_yeo_johnson, min_max_scale, seasonal_difference,
-    standardize, yeo_johnson, BoxCox, BoxCoxOutput, Differencer, Lambda, MinMaxScaler,
-    SeasonalDifferencer, StandardScaler, YeoJohnson, YeoJohnsonOutput,
+    box_cox, center, deseasonalize, detrend, difference,
+    features::{lag_matrix, LagMatrix},
+    inv_box_cox, inv_yeo_johnson, loess, loess_at, min_max_scale, mstl, seasonal_decompose,
+    seasonal_difference, sma, standardize, stl, yeo_johnson, BoxCox, BoxCoxOutput, DecomposeMode,
+    Decomposition, Deseasonalizer, Detrender, Differencer, Lambda, MinMaxScaler, Missing,
+    MstlDecomposition, MstlOpts, SeasonalDecomposeOpts, SeasonalDifferencer, SeasonalWindow,
+    StandardScaler, StlOpts, YeoJohnson, YeoJohnsonOutput,
 };

@@ -1,6 +1,7 @@
 //! Classical (moving-average) seasonal-trend decomposition.
 //!
-//! Trend: centered moving average of length `period`.
+//! Trend: centred moving average of length `period`, from
+//! [`sma`].
 //!
 //! Seasonal (additive):       per-phase mean of `y - trend`, centred to
 //!                            sum to zero across one period.
@@ -25,9 +26,10 @@
 //! at originally non-finite positions.
 
 use crate::error::SeasonalDecomposeError;
-use crate::models::seasonal::{
+use crate::transforms::decomposition::{
     interpolate_missing, DecomposeMode, Decomposition, Missing, SeasonalDecomposeOpts,
 };
+use crate::transforms::smoothing::sma;
 use crate::validation::{check_finite, check_positive, has_non_finite, InputIssue};
 
 /// Classical centered-MA seasonal decomposition. Faster and simpler
@@ -96,7 +98,7 @@ pub fn seasonal_decompose(
         })?;
     }
 
-    let trend = centered_ma(&raw, period);
+    let trend = sma(&raw, period);
 
     // Detrend in the appropriate space.
     let detrended: Vec<f64> = raw
@@ -169,37 +171,4 @@ pub fn seasonal_decompose(
         seasonal,
         residual,
     })
-}
-
-/// Centered moving average of length `window`. For odd window: standard
-/// `(2k+1)`-MA at index i averages `y[i-k..=i+k]`. For even window m: a
-/// `(m, 2)`-MA — equivalent to taking the m-MA twice and averaging — which
-/// weights the endpoints by `1/(2m)` and the m-1 middle points by `1/m`.
-/// Returns NaN at the first/last `m/2` positions where the centred window
-/// doesn't fit.
-fn centered_ma(y: &[f64], window: usize) -> Vec<f64> {
-    let n = y.len();
-    let mut out = vec![f64::NAN; n];
-    if window == 0 || n < window {
-        return out;
-    }
-    if window % 2 == 1 {
-        let half = window / 2;
-        let inv = 1.0 / window as f64;
-        for i in half..(n - half) {
-            let sum: f64 = y[i - half..=i + half].iter().sum();
-            out[i] = sum * inv;
-        }
-    } else {
-        let half = window / 2;
-        let inv = 1.0 / (2 * window) as f64;
-        for i in half..(n - half) {
-            let mut sum = y[i - half] + y[i + half];
-            for j in (i - half + 1)..(i + half) {
-                sum += 2.0 * y[j];
-            }
-            out[i] = sum * inv;
-        }
-    }
-    out
 }

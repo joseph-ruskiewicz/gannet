@@ -11,79 +11,16 @@
 //! [`lag_regression_with_exog`] adds outside regressors, known for the
 //! forecast period.
 //!
-//! [`lag_matrix`] is the building block: it turns a series into lag
-//! columns and an aligned target, for use with
-//! [`linear_regression`] or any
-//! other model.
+//! [`lag_matrix`](crate::transforms::features::lag_matrix) is the
+//! building block: it turns a series into lag columns and an aligned
+//! target, for use with [`linear_regression`] or any other model.
 
-use super::arima::ForecastResult;
-use super::regression::{lasso, linear_regression, ridge, RegressionFit, RegressionOpts};
+use super::linear::{lasso, linear_regression, ridge, RegressionFit, RegressionOpts};
 use crate::error::RegressionError;
-use crate::features::{fourier_terms, linear_trend, seasonal_dummies};
-use crate::transforms::inv_phi;
-
-/// Lag columns and the target they line up with, from [`lag_matrix`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct LagMatrix {
-    /// One column per lag, in the order the lags were given. Row `r` of
-    /// the column for lag `k` holds `y[start + r − k]`.
-    pub columns: Vec<Vec<f64>>,
-    /// The values being predicted: `y[start..]`.
-    pub target: Vec<f64>,
-    /// Index into `y` of the first row, which is the largest lag. Rows
-    /// before it have no complete set of lags and are dropped.
-    pub start: usize,
-}
-
-/// Build lag columns from a series.
-///
-/// Each row pairs one observation with the earlier values named by
-/// `lags`. The first `max(lags)` observations have no complete history,
-/// so the result has `y.len() − max(lags)` rows.
-///
-/// ```
-/// use gannet::models::lag_regression::lag_matrix;
-///
-/// let y = [1.0, 2.0, 3.0, 4.0, 5.0];
-/// let m = lag_matrix(&y, &[1, 2]).unwrap();
-/// assert_eq!(m.start, 2);
-/// assert_eq!(m.target, [3.0, 4.0, 5.0]);
-/// assert_eq!(m.columns[0], [2.0, 3.0, 4.0]); // lag 1
-/// assert_eq!(m.columns[1], [1.0, 2.0, 3.0]); // lag 2
-/// ```
-///
-/// # Errors
-///
-/// - [`RegressionError::InvalidLags`] when `lags` is empty, holds a
-///   zero, or repeats a lag.
-/// - [`RegressionError::TooFewObservations`] when the series is no
-///   longer than the largest lag.
-pub fn lag_matrix(y: &[f64], lags: &[usize]) -> Result<LagMatrix, RegressionError> {
-    let start = check_lags(lags)?;
-    if y.len() <= start {
-        return Err(RegressionError::TooFewObservations {
-            n: y.len(),
-            min: start + 1,
-        });
-    }
-    Ok(LagMatrix {
-        columns: lags
-            .iter()
-            .map(|&k| y[start - k..y.len() - k].to_vec())
-            .collect(),
-        target: y[start..].to_vec(),
-        start,
-    })
-}
-
-/// Validate the lags and return the largest.
-fn check_lags(lags: &[usize]) -> Result<usize, RegressionError> {
-    let repeated = lags.iter().enumerate().any(|(i, k)| lags[..i].contains(k));
-    if lags.is_empty() || lags.contains(&0) || repeated {
-        return Err(RegressionError::InvalidLags);
-    }
-    Ok(*lags.iter().max().expect("lags are not empty"))
-}
+use crate::models::forecaster::ForecastResult;
+use crate::stats::distributions::inv_phi;
+use crate::transforms::features::lag::check_lags;
+use crate::transforms::features::{fourier_terms, linear_trend, seasonal_dummies};
 
 /// The penalty a lag regression is fitted with.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -515,7 +452,7 @@ impl LagRegressionFit {
 /// first, or [`with_trend`](LagRegressionOpts::with_trend).
 ///
 /// ```
-/// use gannet::models::lag_regression::{lag_regression, LagRegressionOpts};
+/// use gannet::models::regressors::{lag_regression, LagRegressionOpts};
 ///
 /// // Each value is 0.8 times the last, plus 1.
 /// let mut y = vec![2.0];
@@ -563,7 +500,7 @@ pub fn lag_regression(
 /// [`forecast_exog`](LagRegressionFit::forecast_exog).
 ///
 /// ```
-/// use gannet::models::lag_regression::{lag_regression_with_exog, LagRegressionOpts};
+/// use gannet::models::regressors::{lag_regression_with_exog, LagRegressionOpts};
 ///
 /// // Sales follow last month's sales and this month's promotion flag.
 /// let promo: Vec<f64> = (0..48).map(|t| if t % 6 == 0 { 1.0 } else { 0.0 }).collect();
@@ -901,25 +838,6 @@ mod tests {
             lag_regression(&y, LagRegressionOpts::ar(2).with_ridge(-1.0)).unwrap_err(),
             RegressionError::InvalidLambda(_)
         ));
-    }
-
-    #[test]
-    fn lag_matrix_lines_rows_up() {
-        let y = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
-        let m = lag_matrix(&y, &[3, 1]).unwrap();
-        assert_eq!(m.start, 3);
-        assert_eq!(m.target, [8.0, 16.0, 32.0]);
-        assert_eq!(m.columns, [vec![1.0, 2.0, 4.0], vec![4.0, 8.0, 16.0]]);
-        for bad in [&[][..], &[0, 1], &[2, 2], &[1, 3, 1]] {
-            assert_eq!(
-                lag_matrix(&y, bad).unwrap_err(),
-                RegressionError::InvalidLags
-            );
-        }
-        assert_eq!(
-            lag_matrix(&y, &[6]).unwrap_err(),
-            RegressionError::TooFewObservations { n: 6, min: 7 }
-        );
     }
 
     #[test]

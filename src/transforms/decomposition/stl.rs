@@ -18,10 +18,10 @@
 //! (R's `s.window = "periodic"`).
 
 use crate::error::StlError;
-use crate::models::seasonal::{
+use crate::transforms::decomposition::{
     interpolate_missing, DecomposeMode, Decomposition, Missing, SeasonalWindow, StlOpts,
 };
-use crate::smoothing::loess::{
+use crate::transforms::smoothing::loess::{
     local_poly_fit_at_xf64_weighted, loess_compute_with_jump, loess_compute_with_jump_weighted,
 };
 use crate::validation::{check_finite, check_positive, has_non_finite, InputIssue};

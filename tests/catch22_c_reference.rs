@@ -15,7 +15,7 @@
 
 #![cfg(feature = "catch22")]
 
-use gannet::features::catch22::catch22;
+use gannet::transforms::features::catch22::catch22;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -58,7 +58,7 @@ fn assert_matches_c(name: &str, rel_tol: f64, abs_tol: f64, skip: &[&str]) {
     let y = read_input(name);
     let expected = read_expected(name);
     let ours = catch22(&y);
-    let our_named: Vec<(&'static str, f64)> = gannet::features::catch22::CATCH22_NAMES
+    let our_named: Vec<(&'static str, f64)> = gannet::transforms::features::catch22::CATCH22_NAMES
         .iter()
         .copied()
         .zip(ours.iter().copied())

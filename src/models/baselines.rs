@@ -20,8 +20,8 @@
 //! `HistoricAverage`.
 
 use crate::error::BaselineError;
-use crate::models::arima::ForecastResult;
-use crate::transforms::inv_phi;
+use crate::models::forecaster::ForecastResult;
+use crate::stats::distributions::inv_phi;
 use crate::validation::check_finite;
 
 /// Which baseline a [`BaselineFit`] holds.

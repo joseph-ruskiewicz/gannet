@@ -133,7 +133,7 @@ pub fn acf_confint(y: &[f64], nlags: usize, alpha: f64) -> Vec<(f64, f64)> {
     if !(alpha > 0.0 && alpha < 1.0) || r[0].is_nan() {
         return vec![(f64::NAN, f64::NAN); nlags + 1];
     }
-    let z = crate::transforms::inv_phi(1.0 - alpha / 2.0);
+    let z = super::distributions::inv_phi(1.0 - alpha / 2.0);
     let n = y.len() as f64;
 
     let mut out = Vec::with_capacity(nlags + 1);

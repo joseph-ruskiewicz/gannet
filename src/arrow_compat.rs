@@ -16,10 +16,10 @@ use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use rayon::prelude::*;
 
 use crate::error::{LoessError, SeasonalDecomposeError, StlError};
-use crate::models::{
+use crate::transforms::smoothing::loess as loess_core;
+use crate::transforms::{
     seasonal_decompose as sd_core, stl as stl_core, Decomposition, SeasonalDecomposeOpts, StlOpts,
 };
-use crate::smoothing::loess as loess_core;
 
 /// Errors from the Arrow compatibility adapters.
 #[derive(Debug, thiserror::Error)]
@@ -117,7 +117,7 @@ pub fn seasonal_decompose(
 // any compute starts.
 //
 // `loess_batch` for degree 0/1 runs through a hand-rolled `core::arch`
-// cross-column SIMD kernel — see `crate::smoothing::loess_batch`. The
+// cross-column SIMD kernel — see `crate::transforms::smoothing::loess_batch`. The
 // tricube weights and `Σw·dx^r` moments depend only on the shared
 // x-grid, so one scalar pass per output point feeds an L-wide SIMD
 // accumulator for the per-column `Σw·y` and `Σw·dx·y`, with the 2×2
@@ -167,7 +167,7 @@ fn batch_from_columns(schema: SchemaRef, cols: Vec<Vec<f64>>) -> RecordBatch {
 /// same schema, where each column is the smoothed input.
 ///
 /// For `degree` 0 and 1 this uses a hand-rolled `core::arch`
-/// cross-column SIMD kernel (`crate::smoothing::loess_batch::loess_batch_simd`);
+/// cross-column SIMD kernel (`crate::transforms::smoothing::loess_batch::loess_batch_simd`);
 /// for `degree=2` it falls back to per-column scalar LOESS parallelised
 /// across columns with rayon.
 pub fn loess_batch(batch: &RecordBatch, span: f64, degree: u8) -> Result<RecordBatch, ArrowError> {
@@ -176,7 +176,7 @@ pub fn loess_batch(batch: &RecordBatch, span: f64, degree: u8) -> Result<RecordB
 
     if degree <= 1 {
         let mut out: Vec<Vec<f64>> = (0..cols.len()).map(|_| vec![0.0; n]).collect();
-        crate::smoothing::loess_batch::loess_batch_simd(&cols, span, degree, &mut out)?;
+        crate::transforms::smoothing::loess_batch::loess_batch_simd(&cols, span, degree, &mut out)?;
         return Ok(batch_from_columns(batch.schema(), out));
     }
 

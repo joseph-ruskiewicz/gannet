@@ -13,11 +13,11 @@
 use polars::prelude::*;
 
 use crate::error::{LoessError, SeasonalDecomposeError, StlError};
-use crate::models::seasonal::interpolate_missing;
-use crate::models::{
+use crate::transforms::decomposition::interpolate_missing;
+use crate::transforms::smoothing::loess as core_loess;
+use crate::transforms::{
     seasonal_decompose as core_sd, stl as core_stl, Missing, SeasonalDecomposeOpts, StlOpts,
 };
-use crate::smoothing::loess as core_loess;
 
 /// Errors returned by the Polars adapters.
 #[derive(Debug, thiserror::Error)]
@@ -115,7 +115,7 @@ pub struct PolarsDecomposition {
     pub residual: Series,
 }
 
-fn decomp_to_struct(d: crate::models::Decomposition) -> PolarsDecomposition {
+fn decomp_to_struct(d: crate::transforms::Decomposition) -> PolarsDecomposition {
     PolarsDecomposition {
         trend: Series::new("trend".into(), d.trend),
         seasonal: Series::new("seasonal".into(), d.seasonal),
@@ -215,7 +215,9 @@ fn run_loess_batch(
     let n = cols.first().map(|c| c.len()).unwrap_or(0);
     let mut outs: Vec<Vec<f64>> = (0..cols.len()).map(|_| vec![0.0; n]).collect();
     let col_refs: Vec<&[f64]> = cols.iter().map(|c| c.as_slice()).collect();
-    crate::smoothing::loess_batch::loess_batch_simd(&col_refs, span, degree, &mut outs)?;
+    crate::transforms::smoothing::loess_batch::loess_batch_simd(
+        &col_refs, span, degree, &mut outs,
+    )?;
     Ok(outs)
 }
 
@@ -245,7 +247,7 @@ pub fn stl_batch(
 ) -> Result<PolarsDecompositionBatch, PolarsCompatError> {
     use rayon::prelude::*;
     let cols = validated_columns(df, opts.missing())?;
-    let parts: Result<Vec<crate::models::Decomposition>, StlError> =
+    let parts: Result<Vec<crate::transforms::Decomposition>, StlError> =
         cols.par_iter().map(|c| core_stl(c, opts.clone())).collect();
     let parts = parts?;
     let n = if cols.is_empty() { 0 } else { cols[0].len() };
@@ -272,7 +274,7 @@ pub fn seasonal_decompose_batch(
 ) -> Result<PolarsDecompositionBatch, PolarsCompatError> {
     use rayon::prelude::*;
     let cols = validated_columns(df, opts.missing())?;
-    let parts: Result<Vec<crate::models::Decomposition>, SeasonalDecomposeError> =
+    let parts: Result<Vec<crate::transforms::Decomposition>, SeasonalDecomposeError> =
         cols.par_iter().map(|c| core_sd(c, opts.clone())).collect();
     let parts = parts?;
     let n = if cols.is_empty() { 0 } else { cols[0].len() };
