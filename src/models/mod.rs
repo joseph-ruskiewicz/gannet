@@ -1,10 +1,12 @@
 //! Forecasting models. Currently: ARIMA,
 //! Holt-Winters exponential smoothing, Theta, Croston, STL forecasting, baseline forecasts, linear
-//! regression, and regression on lags.
+//! regression, and regression on lags. [`clustering`] holds the
+//! unsupervised models: k-means under DTW, k-Shape, and k-medoids.
 
 pub mod arima;
 pub mod backtest;
 pub mod baselines;
+pub mod clustering;
 pub mod composite;
 pub mod croston;
 pub mod forecaster;
@@ -20,6 +22,10 @@ pub use arima::{
 };
 pub use backtest::{backtest, backtest_with_intervals, Backtest, BacktestFold};
 pub use baselines::{drift, historic_average, naive, seasonal_naive, Baseline, BaselineFit};
+pub use clustering::{
+    kmeans, kmedoids, kshape, KMeansFit, KMeansOpts, KMedoidsFit, KMedoidsInit, KMedoidsOpts,
+    KShapeFit, KShapeOpts,
+};
 pub use composite::{stl_forecast, StlForecast};
 pub use croston::{croston, CrostonFit, CrostonOpts, CrostonVariant};
 pub use forecaster::{ForecastResult, Forecaster};
