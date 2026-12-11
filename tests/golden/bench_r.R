@@ -144,9 +144,9 @@ bench_center <- function() {
   }
 }
 
-# ── z_score  ↔  scale(x)  (ddof = 1; same as gannet) ──────────────
+# ── standardize  ↔  scale(x)  (ddof = 1; same as gannet) ──────────────
 
-bench_z_score <- function() {
+bench_standardize <- function() {
   for (cfg in list(c(10000, 200), c(100000, 100), c(1000000, 30))) {
     n <- cfg[1]; iters <- cfg[2]
     set.seed(0xC2)
@@ -154,7 +154,7 @@ bench_z_score <- function() {
     secs <- time_iters(iters, function() {
       invisible(scale(y))
     })
-    report("z_score (scale)", n, "", secs)
+    report("standardize (scale)", n, "", secs)
   }
 }
 
@@ -245,7 +245,7 @@ bench_stl(); cat("\n")
 bench_seasonal_decompose(); cat("\n")
 bench_batched(); cat("\n")
 bench_center(); cat("\n")
-bench_z_score(); cat("\n")
+bench_standardize(); cat("\n")
 bench_min_max(); cat("\n")
 bench_box_cox(); cat("\n")
 bench_holt_winters()

@@ -151,8 +151,11 @@ batched variants (`stl_batch`, `loess_batch`, `seasonal_decompose_batch`)
   `lag_regression` regresses a series on its own lags, with optional
   rolling means, trend, seasonal dummies, Fourier terms, and outside
   regressors, and forecasts recursively with intervals.
-- **Transforms** — `center`, `z_score`, `min_max_scale`, `box_cox`;
-  the three reductions go through hand-rolled `core::arch` SIMD with
+- **Transforms** — `center`, `standardize`, `min_max_scale`, `box_cox`,
+  `yeo_johnson`, `difference`, and `seasonal_difference`, each with a
+  fitted type (`StandardScaler`, `MinMaxScaler`, `BoxCox`, `YeoJohnson`,
+  `Differencer`, `SeasonalDifferencer`) that inverts the transform. The
+  three reductions go through hand-rolled `core::arch` SIMD with
   runtime ISA dispatch (AVX2 + FMA on x86_64, NEON on aarch64).
 - **catch22 / catch24** — the 22-feature canonical time-series feature
   set of Lubba et al. 2019 (`catch22`), plus the two `catch24` extras
@@ -850,7 +853,7 @@ code, roughly ordered by user-visible impact:
 ### Transforms
 
 - **Vectorised transcendentals for `box_cox`.** The SIMD kernels
-  cover `center` / `z_score` / `min_max_scale`; `box_cox` stays
+  cover `center` / `standardize` / `min_max_scale`; `box_cox` stays
   scalar because `core::arch` has no `pow` / `ln` intrinsics. A
   `sleef`-bound variant would unlock another ~3× on the lambda ≠ 0
   path.

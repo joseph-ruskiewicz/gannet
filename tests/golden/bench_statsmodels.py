@@ -121,9 +121,9 @@ def bench_center():
         report("center (sklearn)", n, "", secs)
 
 
-# ── z_score  ↔  sklearn StandardScaler (ddof=0; differs slightly from R) ─
+# ── standardize  ↔  sklearn StandardScaler (ddof=0; differs slightly from R) ─
 
-def bench_z_score():
+def bench_standardize():
     from sklearn.preprocessing import StandardScaler
     rng = np.random.default_rng(0xC2)
     for n, iters in [(10_000, 200), (100_000, 100), (1_000_000, 30)]:
@@ -132,7 +132,7 @@ def bench_z_score():
         def fn():
             sc.fit_transform(y)
         secs = time_iters(iters, fn)
-        report("z_score (sklearn)", n, "", secs)
+        report("standardize (sklearn)", n, "", secs)
 
 
 # ── min_max_scale  ↔  sklearn MinMaxScaler ─────────────────────────────
@@ -241,7 +241,7 @@ def main():
     print()
     bench_center()
     print()
-    bench_z_score()
+    bench_standardize()
     print()
     bench_min_max()
     print()
