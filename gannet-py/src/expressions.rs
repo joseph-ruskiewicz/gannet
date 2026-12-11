@@ -565,6 +565,193 @@ fn transform(inputs: &[Series], kwargs: TransformKwargs) -> PolarsResult<Series>
     })
 }
 
+/// Which rows a transform learns from, in the order given. A null
+/// counts as false.
+fn train_mask(series: &Series, rows: usize) -> PolarsResult<Vec<bool>> {
+    polars_ensure!(
+        series.dtype() == &DataType::Boolean,
+        ComputeError: "`train` must be a boolean column, got {}", series.dtype()
+    );
+    // A literal arrives as one row and stands for every row.
+    polars_ensure!(
+        series.len() == rows || series.len() == 1,
+        ComputeError: "`train` has {} rows and the column it selects from has {}",
+        series.len(),
+        rows
+    );
+    let mut mask: Vec<bool> = series.bool()?.iter().map(|v| v == Some(true)).collect();
+    if mask.len() != rows {
+        mask = vec![mask[0]; rows];
+    }
+    polars_ensure!(
+        mask.iter().any(|&m| m),
+        ComputeError: "`train` selects no rows"
+    );
+    Ok(mask)
+}
+
+/// Fit `spec` on the rows of `y` that `mask` keeps. Transforms that
+/// depend on position need those rows to be the leading ones.
+fn fit_on(
+    spec: &core::TransformSpec,
+    y: &[f64],
+    mask: Option<&[bool]>,
+) -> PolarsResult<core::Fitted> {
+    let Some(mask) = mask else {
+        return core::Fitted::fit(spec, y).map_err(compute_error);
+    };
+    let kept = mask.iter().filter(|&&m| m).count();
+    if matches!(spec.op.as_str(), "detrend" | "deseasonalize") {
+        polars_ensure!(
+            mask[..kept].iter().all(|&m| m),
+            ComputeError:
+                "{} depends on position, so `train` must select the earliest rows and no others",
+            spec.op
+        );
+    }
+    let train: Vec<f64> = y
+        .iter()
+        .zip(mask)
+        .filter(|(_, &m)| m)
+        .map(|(v, _)| *v)
+        .collect();
+    core::Fitted::fit(spec, &train).map_err(compute_error)
+}
+
+#[derive(Deserialize)]
+struct FittedTransformKwargs {
+    every: Option<String>,
+    spec: core::TransformSpec,
+    /// Whether a `train` column follows the first input.
+    masked: bool,
+    /// Whether a `by` column is the last input.
+    ordered: bool,
+}
+
+/// A transform whose parameters come from the `train` rows and which is
+/// then applied to every row. Inputs: the value, `train`, and `by` if
+/// there is one.
+#[polars_expr(output_type=Float64)]
+fn fitted_transform(inputs: &[Series], kwargs: FittedTransformKwargs) -> PolarsResult<Series> {
+    let by = if kwargs.ordered { inputs.last() } else { None };
+    let plan = Plan::new(by, kwargs.every.as_deref(), inputs[0].len())?;
+    let y = Values::strict(&plan.sorted(&inputs[0])?)?;
+    let mask = train_mask(&plan.sorted(&inputs[1])?, y.len())?;
+    let fitted = fit_on(&kwargs.spec, &y, Some(&mask))?;
+    let out = fitted.transform(&y).map_err(compute_error)?;
+    Ok(Float64Chunked::from_vec(inputs[0].name().clone(), plan.restore(out)).into_series())
+}
+
+/// Undo a transform. Inputs: the values to map back, the column the
+/// transform was fitted on, then `train` and `by` when the flags say
+/// so. The output has one row per value, which need not match the
+/// reference's length.
+#[polars_expr(output_type=Float64)]
+fn inverse_transform(inputs: &[Series], kwargs: FittedTransformKwargs) -> PolarsResult<Series> {
+    let by = if kwargs.ordered { inputs.last() } else { None };
+    let plan = Plan::new(by, kwargs.every.as_deref(), inputs[1].len())?;
+    let reference = Values::strict(&plan.sorted(&inputs[1])?)?;
+    let mask = if kwargs.masked {
+        Some(train_mask(&plan.sorted(&inputs[2])?, reference.len())?)
+    } else {
+        None
+    };
+    let fitted = fit_on(&kwargs.spec, &reference, mask.as_deref())?;
+    let z = Values::strict(&inputs[0])?;
+    let out = fitted.inverse_transform(&z).map_err(compute_error)?;
+    Ok(Float64Chunked::from_vec(inputs[0].name().clone(), out).into_series())
+}
+
+#[derive(Deserialize)]
+struct BacktestKwargs {
+    every: Option<String>,
+    /// Name for the timestamp field: the `by` column's name.
+    index: Option<String>,
+    model: core::ModelSpec,
+    horizon: usize,
+    initial_train: usize,
+    step: Option<usize>,
+    gap: usize,
+    window: String,
+    level: Option<f64>,
+}
+
+/// One row per fold and step ahead. With `by`, each row also carries
+/// the timestamp it forecasts.
+fn backtest_fields(input_fields: &[Field], kwargs: BacktestKwargs) -> PolarsResult<Field> {
+    let mut fields = vec![
+        Field::new("fold".into(), DataType::UInt32),
+        Field::new("step".into(), DataType::UInt32),
+    ];
+    if let Some(by) = input_fields.get(1) {
+        let name = match &kwargs.index {
+            Some(name) => name.as_str().into(),
+            None => by.name().clone(),
+        };
+        fields.push(Field::new(name, by.dtype().clone()));
+    }
+    fields.push(Field::new("actual".into(), DataType::Float64));
+    fields.push(Field::new("forecast".into(), DataType::Float64));
+    if kwargs.level.is_some() {
+        fields.push(Field::new("lower".into(), DataType::Float64));
+        fields.push(Field::new("upper".into(), DataType::Float64));
+    }
+    Ok(Field::new("backtest".into(), DataType::Struct(fields)))
+}
+
+/// Refit the model on each cross-validation fold and keep its
+/// forecasts beside what happened.
+#[polars_expr(output_type_func_with_kwargs=backtest_fields)]
+fn backtest(inputs: &[Series], kwargs: BacktestKwargs) -> PolarsResult<Series> {
+    let Prepared { y, plan } = prepare(inputs, kwargs.every.as_deref())?;
+    let folds = core::splits(
+        y.len(),
+        kwargs.initial_train,
+        kwargs.horizon,
+        kwargs.step,
+        kwargs.gap,
+        &kwargs.window,
+    )
+    .map_err(compute_error)?;
+    let run = core::backtest(&y, &kwargs.model, folds, kwargs.level).map_err(compute_error)?;
+
+    let rows = run.folds.len() * kwargs.horizon;
+    let mut fold = Vec::with_capacity(rows);
+    let mut step = Vec::with_capacity(rows);
+    let mut at: Vec<IdxSize> = Vec::with_capacity(rows);
+    let pool = |pick: fn(&gannet::BacktestFold) -> &Vec<f64>| -> Vec<f64> {
+        run.folds
+            .iter()
+            .flat_map(|f| pick(f).iter().copied())
+            .collect()
+    };
+    for (i, f) in run.folds.iter().enumerate() {
+        for (h, row) in f.split.test.clone().enumerate() {
+            fold.push(i as u32);
+            step.push(h as u32 + 1);
+            at.push(row as IdxSize);
+        }
+    }
+    let mut fields = vec![
+        Series::new("fold".into(), fold),
+        Series::new("step".into(), step),
+    ];
+    if let Some(by) = inputs.get(1) {
+        let name = match &kwargs.index {
+            Some(name) => name.as_str().into(),
+            None => by.name().clone(),
+        };
+        fields.push(plan.sorted(by)?.take_slice(&at)?.with_name(name));
+    }
+    fields.push(floats_series("actual", pool(|f| &f.actual)));
+    fields.push(floats_series("forecast", pool(|f| &f.forecast)));
+    if kwargs.level.is_some() {
+        fields.push(floats_series("lower", pool(|f| &f.lower)));
+        fields.push(floats_series("upper", pool(|f| &f.upper)));
+    }
+    struct_series("backtest", &fields)
+}
+
 fn dtype(kind: core::Kind) -> DataType {
     match kind {
         core::Kind::Float => DataType::Float64,

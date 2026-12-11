@@ -56,6 +56,7 @@ __all__ = [
     "arch_lm",
     "arima_forecast",
     "auto_arima_forecast",
+    "backtest",
     "backward_fill",
     "box_cox",
     "box_cox_lambda",
@@ -86,6 +87,7 @@ __all__ = [
     "holt_winters_forecast",
     "inv_box_cox",
     "inv_yeo_johnson",
+    "inverse_transform",
     "jarque_bera",
     "johansen",
     "kolmogorov_smirnov",
@@ -480,6 +482,58 @@ def fitted(
     return _fit("model_fitted", value, model, params, by, every, scalar=False)
 
 
+def backtest(
+    value: IntoExpr,
+    model: ModelLike,
+    /,
+    *,
+    horizon: int,
+    initial_train: int,
+    step: int | None = None,
+    gap: int = 0,
+    window: str = "expanding",
+    level: float | None = None,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+    **params: Any,
+) -> pl.Expr:
+    """Refit ``model`` on each cross-validation fold and keep its
+    forecasts beside what happened.
+
+    The folds and the settings are those of :func:`gannet_ts.backtest`.
+    The result has one struct row per fold and step ahead, with fields
+    ``fold`` (from 0), ``step`` (from 1), ``actual``, and ``forecast``.
+    With ``by`` it also has the timestamp each row forecasts, under the
+    ``by`` column's name, and with ``level`` it has ``lower`` and
+    ``upper``. Score it with the metric expressions::
+
+        bt = (
+            df.group_by("store")
+            .agg(bt=gp.backtest("sales", "theta", horizon=12, initial_train=60, period=12))
+            .explode("bt")
+            .unnest("bt")
+        )
+        bt.group_by("store", "fold").agg(gp.smape("actual", "forecast"))
+    """
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name="backtest",
+        args=_args(value, by, every),
+        kwargs={
+            "every": every,
+            "index": None if by is None else _expr(by).meta.output_name(),
+            "model": _spec.model_spec(model, params),
+            "horizon": int(horizon),
+            "initial_train": int(initial_train),
+            "step": None if step is None else int(step),
+            "gap": int(gap),
+            "window": window,
+            "level": None if level is None else float(level),
+        },
+        changes_length=True,
+    )
+
+
 def arima_forecast(
     value: IntoExpr,
     *,
@@ -632,8 +686,20 @@ def croston_forecast(
 
 
 def _transform(
-    value: IntoExpr, spec: _spec.Spec, by: IntoExpr | None = None, every: str | None = None
+    value: IntoExpr,
+    spec: _spec.Spec,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+    train: IntoExpr | None = None,
 ) -> pl.Expr:
+    if train is not None:
+        args = _args(value, by, every)
+        return register_plugin_function(
+            plugin_path=_LIB,
+            function_name="fitted_transform",
+            args=[args[0], _expr(train), *args[1:]],
+            kwargs={"every": every, "spec": spec, "masked": True, "ordered": by is not None},
+        )
     return register_plugin_function(
         plugin_path=_LIB,
         function_name="transform",
@@ -647,25 +713,39 @@ def center(value: IntoExpr) -> pl.Expr:
     return _transform(value, _spec.transform("center"))
 
 
-def standardize(value: IntoExpr) -> pl.Expr:
-    """Subtract the mean and divide by the sample standard deviation."""
-    return _transform(value, _spec.transform("standardize"))
+def standardize(value: IntoExpr, *, train: IntoExpr | None = None) -> pl.Expr:
+    """Subtract the mean and divide by the sample standard deviation.
+
+    With ``train``, a boolean column, the mean and deviation come from
+    the rows where it is true and every row is scaled by them, so test
+    rows don't leak into the scaling::
+
+        df.with_columns(z=gp.standardize("sales", train=pl.col("month") < cutoff))
+    """
+    return _transform(value, _spec.transform("standardize"), train=train)
 
 
-def min_max_scale(value: IntoExpr) -> pl.Expr:
-    """Rescale to ``[0, 1]``."""
-    return _transform(value, _spec.transform("min_max_scale"))
+def min_max_scale(value: IntoExpr, *, train: IntoExpr | None = None) -> pl.Expr:
+    """Rescale to ``[0, 1]``. With ``train``, a boolean column, the
+    range comes from the rows where it is true, and other rows can
+    land outside ``[0, 1]``."""
+    return _transform(value, _spec.transform("min_max_scale"), train=train)
 
 
-def robust_scale(value: IntoExpr) -> pl.Expr:
-    """Subtract the median and divide by the interquartile range."""
-    return _transform(value, _spec.transform("robust_scale"))
+def robust_scale(value: IntoExpr, *, train: IntoExpr | None = None) -> pl.Expr:
+    """Subtract the median and divide by the interquartile range. With
+    ``train``, a boolean column, both come from the rows where it is
+    true."""
+    return _transform(value, _spec.transform("robust_scale"), train=train)
 
 
-def quantile_transform(value: IntoExpr, *, output: str = "uniform") -> pl.Expr:
+def quantile_transform(
+    value: IntoExpr, *, output: str = "uniform", train: IntoExpr | None = None
+) -> pl.Expr:
     """Map each series onto a uniform or a normal distribution by its
-    own quantiles."""
-    return _transform(value, _spec.transform("quantile_transform", output=output))
+    own quantiles. With ``train``, a boolean column, the quantiles come
+    from the rows where it is true."""
+    return _transform(value, _spec.transform("quantile_transform", output=output), train=train)
 
 
 def box_cox(
@@ -675,11 +755,14 @@ def box_cox(
     period: int = 0,
     by: IntoExpr | None = None,
     every: str | None = None,
+    train: IntoExpr | None = None,
 ) -> pl.Expr:
     """Box-Cox transform. ``lmbda`` is a number or an estimator
     (``"mle"``, ``"pearsonr"``, ``"guerrero"`` with ``period``), fitted
-    per group. :func:`box_cox_lambda` returns the estimate itself."""
-    return _transform(value, _spec.power("box_cox", lmbda, period), by, every)
+    per group. :func:`box_cox_lambda` returns the estimate itself.
+    With ``train``, a boolean column, lambda is estimated from the rows
+    where it is true."""
+    return _transform(value, _spec.power("box_cox", lmbda, period), by, every, train)
 
 
 def inv_box_cox(value: IntoExpr, lmbda: float) -> pl.Expr:
@@ -687,10 +770,13 @@ def inv_box_cox(value: IntoExpr, lmbda: float) -> pl.Expr:
     return _transform(value, _spec.power("inv_box_cox", float(lmbda)))
 
 
-def yeo_johnson(value: IntoExpr, lmbda: float | str = "mle") -> pl.Expr:
+def yeo_johnson(
+    value: IntoExpr, lmbda: float | str = "mle", *, train: IntoExpr | None = None
+) -> pl.Expr:
     """Yeo-Johnson transform. ``lmbda`` is a number, ``"mle"``, or
-    ``"pearsonr"``."""
-    return _transform(value, _spec.power("yeo_johnson", lmbda))
+    ``"pearsonr"``. With ``train``, a boolean column, lambda is
+    estimated from the rows where it is true."""
+    return _transform(value, _spec.power("yeo_johnson", lmbda), train=train)
 
 
 def inv_yeo_johnson(value: IntoExpr, lmbda: float) -> pl.Expr:
@@ -781,10 +867,17 @@ def loess(
 
 
 def detrend(
-    value: IntoExpr, degree: int = 1, *, by: IntoExpr | None = None, every: str | None = None
+    value: IntoExpr,
+    degree: int = 1,
+    *,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+    train: IntoExpr | None = None,
 ) -> pl.Expr:
-    """Subtract a least-squares polynomial trend."""
-    return _transform(value, _spec.transform("detrend", degree=int(degree)), by, every)
+    """Subtract a least-squares polynomial trend. With ``train``, a
+    boolean column that picks the earliest rows, the trend is fitted
+    there and carried forward over the rest."""
+    return _transform(value, _spec.transform("detrend", degree=int(degree)), by, every, train)
 
 
 def deseasonalize(
@@ -794,10 +887,91 @@ def deseasonalize(
     mode: str = "additive",
     by: IntoExpr | None = None,
     every: str | None = None,
+    train: IntoExpr | None = None,
 ) -> pl.Expr:
-    """Remove the seasonal pattern that classical decomposition finds."""
+    """Remove the seasonal pattern that classical decomposition finds.
+    With ``train``, a boolean column that picks the earliest rows, the
+    pattern is estimated there and removed from every row."""
     spec = _spec.transform("deseasonalize", period=int(period), mode=mode)
-    return _transform(value, spec, by, every)
+    return _transform(value, spec, by, every, train)
+
+
+_INVERTIBLE = {
+    "standardize": ("transform", ()),
+    "min_max_scale": ("transform", ()),
+    "robust_scale": ("transform", ()),
+    "quantile_transform": ("transform", ("output",)),
+    "box_cox": ("power", ("lmbda", "period")),
+    "yeo_johnson": ("power", ("lmbda",)),
+}
+
+
+def inverse_transform(
+    value: IntoExpr,
+    transform: str,
+    /,
+    *,
+    reference: IntoExpr,
+    train: IntoExpr | None = None,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+    **params: Any,
+) -> pl.Expr:
+    """Map ``value`` back to the units of ``reference``.
+
+    ``transform`` names what was applied: ``"standardize"``,
+    ``"min_max_scale"``, ``"robust_scale"``, ``"quantile_transform"``,
+    ``"box_cox"``, or ``"yeo_johnson"``. Its parameters are learned
+    again from ``reference`` (from its ``train`` rows, if given), with
+    the same settings as keyword arguments, and then inverted. ``by``
+    and ``every`` order ``reference``, which only the ``"guerrero"``
+    Box-Cox estimator needs.
+
+    ``value`` can be shorter or longer than ``reference``, so this also
+    brings a forecast made on the scaled series back::
+
+        df.group_by("store").agg(
+            gp.inverse_transform(
+                gp.forecast(gp.standardize("sales"), "theta", steps=12, period=12)
+                .struct.field("mean"),
+                "standardize",
+                reference="sales",
+            )
+        )
+    """
+    if transform not in _INVERTIBLE:
+        raise ValueError(
+            f"inverse_transform does not know {transform!r}; it takes {', '.join(_INVERTIBLE)}"
+        )
+    kind, allowed = _INVERTIBLE[transform]
+    unknown = sorted(set(params) - set(allowed))
+    if unknown:
+        raise ValueError(
+            f"{transform} does not take {', '.join(unknown)}"
+            + (f"; it takes {', '.join(allowed)}" if allowed else "")
+        )
+    if kind == "power":
+        spec = _spec.power(transform, params.get("lmbda", "mle"), int(params.get("period", 0)))
+    else:
+        spec = _spec.transform(transform, **params)
+    if every is not None and by is None:
+        raise ValueError("`every` needs `by`, the date column it describes")
+    args = [_expr(value), _expr(reference)]
+    if train is not None:
+        args.append(_expr(train))
+    if by is not None:
+        args.append(_expr(by))
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name="inverse_transform",
+        args=args,
+        kwargs={
+            "every": every,
+            "spec": spec,
+            "masked": train is not None,
+            "ordered": by is not None,
+        },
+    )
 
 
 # ---- decompositions --------------------------------------------------------

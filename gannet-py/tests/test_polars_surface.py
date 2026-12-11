@@ -639,12 +639,12 @@ def test_lazy_schemas_match_what_comes_back(frame):
 
 def test_both_surfaces_cover_the_same_functions():
     numpy_only = {
-        # Fitted on one series and applied to another, which a column
-        # expression has no place for.
+        # Fitted on one series and applied to another. In Polars the
+        # transforms take `train=` and `inverse_transform` undoes them.
         "StandardScaler", "MinMaxScaler", "RobustScaler", "QuantileTransformer", "BoxCox",
         "YeoJohnson", "Differencer", "SeasonalDifferencer", "Detrender", "Deseasonalizer",
-        # Index arithmetic and refitting loops.
-        "expanding_window_split", "sliding_window_split", "backtest", "Backtest", "BacktestFold",
+        # Index arithmetic, and the backtest's result types.
+        "expanding_window_split", "sliding_window_split", "Backtest", "BacktestFold",
         # A whole matrix at once: in Polars use `catch22` in `group_by`.
         "catch22_batch", "CATCH22_NAMES", "CATCH24_NAMES",
         # Result types.
@@ -654,7 +654,7 @@ def test_both_surfaces_cover_the_same_functions():
         "lag_matrix",
     }
     # The fitted values are an attribute of `Fit` on the NumPy side.
-    polars_only = {"box_cox_lambda", "yeo_johnson_lambda", "fitted"}
+    polars_only = {"box_cox_lambda", "yeo_johnson_lambda", "fitted", "inverse_transform"}
     results = {name for name in gt.__all__ if name.endswith("Result")} | {"PeriodCandidate"}
     assert set(gt.__all__) - set(gp.__all__) - results == numpy_only
     assert set(gp.__all__) - set(gt.__all__) == polars_only

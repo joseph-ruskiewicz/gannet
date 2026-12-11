@@ -226,8 +226,9 @@ pub struct ArimaFit {
     /// the level), or when the Hessian inversion failed (rare; near a
     /// stationarity boundary). All
     /// `*_se` fields are computed in the natural parameter space via
-    /// the numerical Hessian of the Kalman concentrated log-likelihood
-    /// at the optimum — same convention as R's `var.coef`.
+    /// the numerical Hessian of the objective the fit minimised: the
+    /// conditional sum of squares for [`ArimaMethod::Css`], the Kalman
+    /// likelihood otherwise. R's `var.coef` makes the same split.
     pub intercept_se: f64,
     /// Standard errors of `phi`.
     pub phi_se: Vec<f64>,
@@ -630,6 +631,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
         y,
         exog,
         role,
+        opts.method,
         beta0_final,
         &beta_final,
         &phi,
@@ -909,6 +911,7 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
         y,
         &[],
         role,
+        opts.method,
         intercept,
         &[],
         &phi,
@@ -1443,13 +1446,14 @@ enum InterceptRole {
 }
 
 /// Compute coefficient standard errors via the numerical Hessian of
-/// the Kalman concentrated log-likelihood at the optimum, evaluated in
-/// the *natural* parameter space (no PACF reparameterisation). The
+/// the objective the fit minimised, evaluated at the optimum in the
+/// *natural* parameter space (no PACF reparameterisation). The
 /// inverse Hessian's diagonal gives `Var(θ̂)`; sqrt of those is the
 /// reported SE.
 ///
-/// Same convention R's `arima` uses (`var.coef` is computed from the
-/// Kalman likelihood Hessian regardless of fitting `method`).
+/// The objective is the conditional sum-of-squares likelihood for
+/// [`ArimaMethod::Css`] and the Kalman likelihood for the other two
+/// methods. R's `arima` makes the same split for `var.coef`.
 ///
 /// Returns NaN-filled SEs if the Hessian fails to be positive definite
 /// — typically when the optimum sits near a stationarity boundary,
@@ -1464,6 +1468,7 @@ fn standard_errors(
     y: &[f64],
     exog: &[&[f64]],
     role: InterceptRole,
+    method: ArimaMethod,
     beta0: f64,
     beta: &[f64],
     phi: &[f64],
@@ -1521,6 +1526,16 @@ fn standard_errors(
         }
         let total_ar = convolve_ar(phi, phi_s, mm);
         let total_ma = convolve_ma(theta, theta_s, mm);
+        // Differentiate the objective the fit minimised. The Kalman
+        // likelihood has a non-zero gradient at a CSS optimum, and its
+        // Hessian there need not be positive definite.
+        if method == ArimaMethod::Css {
+            let used = w_e.len().saturating_sub(total_ar.len().max(total_ma.len()));
+            let sse = css_sse(&w_e, &total_ar, &total_ma);
+            // The conditional Gaussian negative log-likelihood with σ²
+            // profiled out, up to a constant.
+            return 0.5 * used as f64 * (sse / used as f64).ln();
+        }
         // The objective is −2 × the log-likelihood up to a constant.
         // Halve it, or every variance comes out half its size.
         0.5 * kalman::concentrated_neg_loglik(&w_e, &total_ar, &total_ma)

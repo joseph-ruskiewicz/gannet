@@ -78,7 +78,7 @@ columns of length `steps`.
 | `seasonal_phi`, `seasonal_theta` | Seasonal AR / MA coefficients. |
 | `beta` | Exogenous-regressor coefficients (empty for `arima`). |
 | `intercept` | Mean of the differenced series (or OLS intercept for ARIMAX). |
-| `*_se` | Standard errors via numerical Hessian of the Kalman concentrated NLL. |
+| `*_se` | Standard errors from the numerical Hessian of the objective the fit minimised: the conditional sum of squares for CSS, the Kalman likelihood otherwise. |
 | `sigma2` | Innovation variance `σ² = SSE / n_effective`. |
 | `log_likelihood`, `aic`, `aicc`, `bic` | Information criteria. |
 | `fitted` | Kalman one-step-ahead predictions on the original scale, same length as `y`. |

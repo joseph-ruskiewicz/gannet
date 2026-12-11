@@ -956,10 +956,12 @@ code, roughly ordered by user-visible impact:
 - ~~**Coefficient standard errors.**~~ Done. `ArimaFit` exposes
   `phi_se`, `theta_se`, `seasonal_phi_se`, `seasonal_theta_se`,
   `beta_se`, `intercept_se`. SEs are the square roots of the diagonal
-  of the inverse numerical Hessian of the Kalman concentrated
-  log-likelihood at the optimum, computed in the *natural* parameter
-  space (no PACF reparameterisation) — same convention R's `arima`
-  uses (`var.coef` is from the Kalman likelihood regardless of `method`).
+  of the inverse numerical Hessian of the objective the fit minimised,
+  computed in the *natural* parameter space (no PACF
+  reparameterisation). That's the conditional sum-of-squares
+  likelihood for CSS and the Kalman likelihood for MLE and CSS-ML, the
+  same split R's `arima` makes for `var.coef`. On an ARMA(2, 1) they
+  agree with R to three significant figures for all three methods.
   Returns `NaN` when the Hessian fails to be positive definite (rare;
   happens near a stationarity boundary). Cost: ~25-50% on top of the
   fit time itself (one extra `2 n² + 1`-eval Hessian pass per fit).
