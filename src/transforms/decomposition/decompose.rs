@@ -27,8 +27,9 @@
 
 use crate::error::SeasonalDecomposeError;
 use crate::transforms::decomposition::{
-    interpolate_missing, DecomposeMode, Decomposition, Missing, SeasonalDecomposeOpts,
+    DecomposeMode, Decomposition, Missing, SeasonalDecomposeOpts,
 };
+use crate::transforms::impute::try_linear_interpolate;
 use crate::transforms::smoothing::sma;
 use crate::validation::{check_finite, check_positive, has_non_finite, InputIssue};
 
@@ -75,7 +76,7 @@ pub fn seasonal_decompose(
             let any_missing = has_non_finite(y);
             if any_missing {
                 let mask: Vec<bool> = y.iter().map(|v| !v.is_finite()).collect();
-                let filled = interpolate_missing(y).ok_or(SeasonalDecomposeError::NonFinite)?;
+                let filled = try_linear_interpolate(y).ok_or(SeasonalDecomposeError::NonFinite)?;
                 missing_mask = Some(mask);
                 filled
             } else {

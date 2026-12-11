@@ -29,6 +29,7 @@
 
 use super::dist::chi2_sf;
 use super::stationarity::LagSelection;
+use crate::linalg::{invert_spd, PIVOT_TOL};
 use crate::transforms::decomposition;
 use crate::validation::has_non_finite;
 
@@ -454,7 +455,7 @@ fn ocsb_fit(x: &[f64], m: usize, lag: usize, max_lag: usize) -> Option<OcsbFit> 
                 xtx[j * lag + i] = xtx[i * lag + j];
             }
         }
-        let inv = invert_spd(&xtx, lag)?;
+        let inv = invert_spd(&xtx, lag, PIVOT_TOL)?;
         (0..lag)
             .map(|i| (0..lag).map(|j| inv[i * lag + j] * xty[j]).sum())
             .collect::<Vec<f64>>()
@@ -494,7 +495,7 @@ fn ocsb_fit(x: &[f64], m: usize, lag: usize, max_lag: usize) -> Option<OcsbFit> 
             xtx[j * p + i] = xtx[i * p + j];
         }
     }
-    let inv = invert_spd(&xtx, p)?;
+    let inv = invert_spd(&xtx, p, PIVOT_TOL)?;
     let beta: Vec<f64> = (0..p)
         .map(|i| (0..p).map(|j| inv[i * p + j] * xty[j]).sum())
         .collect();
@@ -668,7 +669,7 @@ fn ch_statistic(y: &[f64], m: usize) -> f64 {
     }
 
     // trace(Ω⁻¹ · ΣF_t F_t') / n².
-    let Some(inv) = invert_spd(&omega, q) else {
+    let Some(inv) = invert_spd(&omega, q, PIVOT_TOL) else {
         return 0.0;
     };
     let trace: f64 = (0..q)
@@ -696,7 +697,7 @@ fn residuals_with_const(cols: &[Vec<f64>], y: &[f64]) -> Option<Vec<f64>> {
             gram[j * p + i] = dot;
         }
     }
-    let inv = invert_spd(&gram, p)?;
+    let inv = invert_spd(&gram, p, PIVOT_TOL)?;
     let xty: Vec<f64> = x
         .iter()
         .map(|c| c.iter().zip(&resid).map(|(a, b)| a * b).sum())
@@ -708,56 +709,6 @@ fn residuals_with_const(cols: &[Vec<f64>], y: &[f64]) -> Option<Vec<f64>> {
         }
     }
     Some(resid)
-}
-
-/// Inverse of a symmetric positive-definite `p × p` matrix by Cholesky.
-/// `None` if it isn't positive definite to working precision.
-fn invert_spd(a: &[f64], p: usize) -> Option<Vec<f64>> {
-    let scale = (0..p).map(|i| a[i * p + i]).fold(0.0, f64::max);
-    if !(scale > 0.0) {
-        return None;
-    }
-    // Lower-triangular L with a = L·L'.
-    let mut l = vec![0.0; p * p];
-    for i in 0..p {
-        for j in 0..=i {
-            let mut s = a[i * p + j];
-            for k in 0..j {
-                s -= l[i * p + k] * l[j * p + k];
-            }
-            if i == j {
-                if !(s > scale * 1e-13) {
-                    return None;
-                }
-                l[i * p + i] = s.sqrt();
-            } else {
-                l[i * p + j] = s / l[j * p + j];
-            }
-        }
-    }
-    // Solve L·L'·X = I one column at a time.
-    let mut inv = vec![0.0; p * p];
-    let mut col = vec![0.0; p];
-    for c in 0..p {
-        for i in 0..p {
-            let mut s = if i == c { 1.0 } else { 0.0 };
-            for k in 0..i {
-                s -= l[i * p + k] * col[k];
-            }
-            col[i] = s / l[i * p + i];
-        }
-        for i in (0..p).rev() {
-            let mut s = col[i];
-            for k in i + 1..p {
-                s -= l[k * p + i] * col[k];
-            }
-            col[i] = s / l[i * p + i];
-        }
-        for i in 0..p {
-            inv[i * p + c] = col[i];
-        }
-    }
-    Some(inv)
 }
 
 /// Hyndman's strength-of-seasonality measure (Forecasting: Principles

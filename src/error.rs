@@ -335,6 +335,23 @@ pub enum ThetaError {
     InvalidAlpha(f64),
 }
 
+/// Errors returned by Croston's method.
+#[derive(Debug, Error, PartialEq)]
+pub enum CrostonError {
+    /// The series was empty.
+    #[error("series is empty")]
+    Empty,
+    /// The input contained NaN or infinite values.
+    #[error("input contains non-finite values")]
+    NonFinite,
+    /// The input contained a negative value.
+    #[error("demand must be non-negative")]
+    Negative,
+    /// A smoothing weight fell outside `(0, 1]`.
+    #[error("alpha must be in (0, 1]; got {0}")]
+    InvalidAlpha(f64),
+}
+
 /// Errors returned by checked forecast accuracy metrics.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum MetricError {

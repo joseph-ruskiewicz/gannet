@@ -10,8 +10,8 @@
 //! autocorrelation. To check that a period is real, follow it with a
 //! seasonality test such as [`qs_test`](super::qs_test).
 
-use super::normality::norm_ppf;
 use crate::stats::acf;
+use crate::stats::distributions::norm_ppf;
 use crate::validation::has_non_finite;
 
 /// One seasonal period found by [`find_periods`].

@@ -13,7 +13,7 @@
 use polars::prelude::*;
 
 use crate::error::{LoessError, SeasonalDecomposeError, StlError};
-use crate::transforms::decomposition::interpolate_missing;
+use crate::transforms::impute::try_linear_interpolate as interpolate_missing;
 use crate::transforms::smoothing::loess as core_loess;
 use crate::transforms::{
     seasonal_decompose as core_sd, stl as core_stl, Missing, SeasonalDecomposeOpts, StlOpts,

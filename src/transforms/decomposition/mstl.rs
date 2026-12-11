@@ -18,9 +18,8 @@
 //! ```
 
 use crate::error::{MstlError, StlError};
-use crate::transforms::decomposition::{
-    interpolate_missing, stl, DecomposeMode, Missing, SeasonalWindow, StlOpts,
-};
+use crate::transforms::decomposition::{stl, DecomposeMode, Missing, SeasonalWindow, StlOpts};
+use crate::transforms::impute::try_linear_interpolate;
 use crate::validation::{check_positive, has_non_finite, InputIssue};
 
 /// Output of [`mstl`]: one trend, one seasonal component per period,
@@ -196,7 +195,7 @@ pub fn mstl(y: &[f64], opts: MstlOpts) -> Result<MstlDecomposition, MstlError> {
     let mut missing_mask: Option<Vec<bool>> = None;
     let raw: Vec<f64> = match opts.missing {
         Missing::Interpolate if has_non_finite(y) => {
-            let filled = interpolate_missing(y).ok_or(StlError::NonFinite)?;
+            let filled = try_linear_interpolate(y).ok_or(StlError::NonFinite)?;
             missing_mask = Some(y.iter().map(|v| !v.is_finite()).collect());
             filled
         }

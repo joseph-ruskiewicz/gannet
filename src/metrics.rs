@@ -1,7 +1,9 @@
 //! Forecast accuracy metrics.
 //!
 //! Every function takes the observed values first and the forecasts
-//! second, and returns one number where lower is better. The two slices
+//! second, and returns one number. Lower is better, except for
+//! [`r2_score`] (higher is better) and [`coverage`] (closer to the
+//! nominal level is better). The slices
 //! must be the same length; the functions panic if they aren't. An empty
 //! pair gives `NaN`, and so does any `NaN` in the inputs.
 //!
@@ -15,6 +17,11 @@
 //!   the training data. They compare across series and stay defined
 //!   when the series touches zero.
 //! - [`pinball_loss`] scores a quantile forecast, not a point forecast.
+//! - [`coverage`] and [`winkler_score`] score a prediction interval:
+//!   how often it holds the observed value, and how narrow it is while
+//!   doing so.
+//! - [`r2_score`] is the share of variance a forecast or regression
+//!   explains.
 
 fn check_lengths(actual: &[f64], forecast: &[f64]) -> Result<(), crate::error::MetricError> {
     if actual.len() != forecast.len() {
@@ -328,6 +335,174 @@ pub fn try_pinball_loss(
     }))
 }
 
+/// Coefficient of determination, R²: `1 − Σ(actual − forecast)² /
+/// Σ(actual − mean(actual))²`.
+///
+/// The share of the variance in `actual` that the forecast explains.
+/// Higher is better: 1 is a perfect fit, 0 is no better than
+/// predicting the mean of `actual`, and it goes negative for anything
+/// worse than that. It has no units.
+///
+/// On training data from [`linear_regression`](crate::linear_regression)
+/// with an intercept, this equals the fit's `r_squared`. Use this
+/// function to score predictions on data the model hasn't seen.
+///
+/// `NaN` when `actual` is constant, since there is no variance to
+/// explain.
+///
+/// # Panics
+///
+/// Panics if the slices differ in length.
+///
+/// ```
+/// use gannet::metrics::r2_score;
+///
+/// assert_eq!(r2_score(&[1.0, 2.0, 3.0], &[1.0, 2.0, 3.0]), 1.0);
+/// assert_eq!(r2_score(&[1.0, 2.0, 3.0], &[2.0, 2.0, 2.0]), 0.0);
+/// ```
+#[doc(alias = "r_squared")]
+#[track_caller]
+pub fn r2_score(actual: &[f64], forecast: &[f64]) -> f64 {
+    try_r2_score(actual, forecast).expect("actual and forecast must be the same length")
+}
+
+/// Checked R². Returns a length mismatch instead of panicking.
+pub fn try_r2_score(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::MetricError> {
+    check_lengths(actual, forecast)?;
+    let mean = actual.iter().sum::<f64>() / actual.len() as f64;
+    let total: f64 = actual.iter().map(|a| (a - mean).powi(2)).sum();
+    let residual: f64 = actual
+        .iter()
+        .zip(forecast)
+        .map(|(a, p)| (a - p).powi(2))
+        .sum();
+    // `!(total > 0.0)` also catches an empty or NaN-bearing input.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    if !(total > 0.0) {
+        return Ok(f64::NAN);
+    }
+    Ok(1.0 - residual / total)
+}
+
+fn check_interval(
+    actual: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+) -> Result<(), crate::error::MetricError> {
+    check_lengths(actual, lower)?;
+    check_lengths(actual, upper)
+}
+
+/// Empirical coverage of a prediction interval: the fraction of
+/// observations with `lower ≤ actual ≤ upper`.
+///
+/// Compare it with the level the interval was built for. A 95%
+/// interval (`alpha = 0.05`) should cover about 0.95 of the
+/// observations. Well below that, the intervals are too narrow. Well
+/// above, they are wider than they need to be. Coverage says nothing
+/// about width on its own, so read it next to [`winkler_score`].
+///
+/// `lower` and `upper` are the fields of that name on a
+/// [`ForecastResult`](crate::models::ForecastResult).
+///
+/// # Panics
+///
+/// Panics if the slices differ in length.
+///
+/// ```
+/// use gannet::metrics::coverage;
+///
+/// let actual = [5.0, 9.0, 3.0, 7.0];
+/// let lower = [4.0, 4.0, 4.0, 4.0];
+/// let upper = [8.0, 8.0, 8.0, 8.0];
+/// assert_eq!(coverage(&actual, &lower, &upper), 0.5);
+/// ```
+#[track_caller]
+pub fn coverage(actual: &[f64], lower: &[f64], upper: &[f64]) -> f64 {
+    try_coverage(actual, lower, upper).expect("actual, lower and upper must be the same length")
+}
+
+/// Checked coverage. Returns a length mismatch instead of panicking.
+pub fn try_coverage(
+    actual: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+) -> Result<f64, crate::error::MetricError> {
+    check_interval(actual, lower, upper)?;
+    let mut sum = 0.0;
+    for ((&a, &l), &u) in actual.iter().zip(lower).zip(upper) {
+        if a.is_nan() || l.is_nan() || u.is_nan() {
+            return Ok(f64::NAN);
+        }
+        if l <= a && a <= u {
+            sum += 1.0;
+        }
+    }
+    Ok(sum / actual.len() as f64)
+}
+
+/// Winkler score of a `(1 − alpha)` prediction interval: its width,
+/// plus `2 / alpha` times the distance by which the observation falls
+/// outside it, averaged over the observations.
+///
+/// It rewards narrow intervals and fines the misses, so one number
+/// covers both sharpness and coverage. Lower is better, and it is in
+/// the units of the series. `alpha` is the same value passed to
+/// `forecast_with_intervals`: `0.05` for a 95% interval. The fine per
+/// unit of miss grows as `alpha` shrinks, because a wide-level interval
+/// has less excuse to miss.
+///
+/// It equals `2 / alpha` times the sum of the pinball losses of the two
+/// bounds, at `q = alpha / 2` and `q = 1 − alpha / 2`. It is also
+/// called the interval score.
+///
+/// `NaN` if `alpha` is outside `(0, 1)`.
+///
+/// # Panics
+///
+/// Panics if the slices differ in length.
+///
+/// ```
+/// use gannet::metrics::winkler_score;
+///
+/// // Inside a width-4 interval, then 1 above it at alpha = 0.1.
+/// let score = winkler_score(&[6.0, 9.0], &[4.0, 4.0], &[8.0, 8.0], 0.1);
+/// assert_eq!(score, (4.0 + (4.0 + 20.0 * 1.0)) / 2.0);
+/// ```
+#[doc(alias = "interval_score")]
+#[track_caller]
+pub fn winkler_score(actual: &[f64], lower: &[f64], upper: &[f64], alpha: f64) -> f64 {
+    try_winkler_score(actual, lower, upper, alpha)
+        .expect("actual, lower and upper must be the same length")
+}
+
+/// Checked Winkler score. Returns a length mismatch instead of panicking.
+pub fn try_winkler_score(
+    actual: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+    alpha: f64,
+) -> Result<f64, crate::error::MetricError> {
+    check_interval(actual, lower, upper)?;
+    if !(alpha > 0.0 && alpha < 1.0) {
+        return Ok(f64::NAN);
+    }
+    let fine = 2.0 / alpha;
+    let sum: f64 = actual
+        .iter()
+        .zip(lower)
+        .zip(upper)
+        .map(|((&a, &l), &u)| {
+            if a.is_nan() {
+                // `max` would drop the NaN.
+                return f64::NAN;
+            }
+            (u - l) + fine * ((l - a).max(0.0) + (a - u).max(0.0))
+        })
+        .sum();
+    Ok(sum / actual.len() as f64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,5 +619,85 @@ mod tests {
     #[should_panic(expected = "same length")]
     fn pinball_rejects_unequal_lengths() {
         pinball_loss(&[1.0], &[1.0, 2.0], 0.5);
+    }
+
+    fn interval() -> (Vec<f64>, Vec<f64>) {
+        (
+            FORECAST.iter().map(|f| f - 2.0).collect(),
+            FORECAST.iter().map(|f| f + 1.5).collect(),
+        )
+    }
+
+    #[test]
+    fn r2_score_matches_sklearn() {
+        // sklearn.metrics.r2_score, sklearn 1.8.0
+        close(r2_score(&ACTUAL, &FORECAST), 0.8425925925925926);
+        assert_eq!(r2_score(&ACTUAL, &ACTUAL), 1.0);
+        let mean = ACTUAL.iter().sum::<f64>() / 8.0;
+        close(r2_score(&ACTUAL, &[mean; 8]), 0.0);
+        assert!(r2_score(&ACTUAL, &[100.0; 8]) < 0.0);
+        assert!(r2_score(&[3.0; 4], &[3.0; 4]).is_nan());
+        assert!(r2_score(&[], &[]).is_nan());
+        assert!(r2_score(&[1.0, f64::NAN], &[1.0, 2.0]).is_nan());
+    }
+
+    #[cfg(feature = "models")]
+    #[test]
+    fn r2_score_agrees_with_the_regression_fit() {
+        let x: Vec<f64> = (0..8).map(f64::from).collect();
+        let opts = crate::RegressionOpts::new();
+        let fit = crate::linear_regression(&ACTUAL, &[&x], opts).unwrap();
+        let predicted = fit.predict(&[&x]).unwrap();
+        close(r2_score(&ACTUAL, &predicted), fit.r_squared);
+    }
+
+    #[test]
+    fn coverage_counts_the_hits() {
+        let (lower, upper) = interval();
+        close(coverage(&ACTUAL, &lower, &upper), 0.625);
+        // The bounds themselves count as inside.
+        assert_eq!(coverage(&[1.0, 2.0], &[1.0, 0.0], &[3.0, 2.0]), 1.0);
+        assert_eq!(coverage(&[0.0], &[1.0], &[2.0]), 0.0);
+        assert!(coverage(&[], &[], &[]).is_nan());
+        assert!(coverage(&[1.0, f64::NAN], &[0.0, 0.0], &[2.0, 2.0]).is_nan());
+    }
+
+    #[test]
+    fn winkler_score_matches_reference() {
+        let (lower, upper) = interval();
+        close(winkler_score(&ACTUAL, &lower, &upper, 0.1), 9.75);
+        // No misses: the score is the mean width.
+        close(winkler_score(&FORECAST, &lower, &upper, 0.1), 3.5);
+        for bad in [0.0, 1.0, -0.1, f64::NAN] {
+            assert!(winkler_score(&ACTUAL, &lower, &upper, bad).is_nan());
+        }
+        assert!(winkler_score(&[f64::NAN], &[0.0], &[1.0], 0.1).is_nan());
+        assert!(winkler_score(&[], &[], &[], 0.1).is_nan());
+    }
+
+    #[test]
+    fn winkler_score_is_the_scaled_pinball_loss_of_the_bounds() {
+        let (lower, upper) = interval();
+        let alpha = 0.2;
+        let pinball = pinball_loss(&ACTUAL, &lower, alpha / 2.0)
+            + pinball_loss(&ACTUAL, &upper, 1.0 - alpha / 2.0);
+        close(
+            winkler_score(&ACTUAL, &lower, &upper, alpha),
+            2.0 / alpha * pinball,
+        );
+    }
+
+    #[test]
+    fn interval_metrics_check_lengths() {
+        use crate::error::MetricError;
+        assert!(matches!(
+            try_coverage(&[1.0, 2.0], &[0.0], &[3.0, 3.0]),
+            Err(MetricError::LengthMismatch {
+                actual: 2,
+                forecast: 1
+            })
+        ));
+        assert!(try_winkler_score(&[1.0], &[0.0], &[3.0, 3.0], 0.1).is_err());
+        assert!(try_r2_score(&[1.0], &[]).is_err());
     }
 }

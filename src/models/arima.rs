@@ -1438,7 +1438,7 @@ fn standard_errors(
     };
 
     let hessian = numerical_hessian(&nat_nll, &x);
-    let ses_flat = match invert_symmetric_pd(&hessian, total) {
+    let ses_flat = match crate::linalg::invert_spd(&hessian, total, 0.0) {
         Some(cov) => (0..total)
             .map(|i| {
                 let v = cov[i * total + i];
@@ -1522,57 +1522,6 @@ fn numerical_hessian<F: Fn(&[f64]) -> f64>(f: &F, x: &[f64]) -> Vec<f64> {
     }
 
     hess
-}
-
-/// Invert a symmetric positive-definite matrix `a` (row-major, n × n)
-/// via Cholesky factorisation. Returns `None` if `a` is not strictly
-/// PD (a numerical-Hessian failure mode near stationarity boundaries).
-fn invert_symmetric_pd(a: &[f64], n: usize) -> Option<Vec<f64>> {
-    // In-place Cholesky: a = L Lᵀ, with L stored in the lower triangle.
-    let mut l = a.to_vec();
-    for i in 0..n {
-        for j in 0..=i {
-            let mut sum = l[i * n + j];
-            for k in 0..j {
-                sum -= l[i * n + k] * l[j * n + k];
-            }
-            if i == j {
-                if sum <= 0.0 || !sum.is_finite() {
-                    return None;
-                }
-                l[i * n + j] = sum.sqrt();
-            } else {
-                l[i * n + j] = sum / l[j * n + j];
-            }
-        }
-    }
-
-    // For each column `col`, solve L Lᵀ x = e_col → column `col` of A⁻¹.
-    let mut inv = vec![0.0f64; n * n];
-    let mut z = vec![0.0f64; n];
-    let mut sol = vec![0.0f64; n];
-    for col in 0..n {
-        // Forward solve L z = e_col.
-        for i in 0..n {
-            let mut sum = if i == col { 1.0 } else { 0.0 };
-            for kk in 0..i {
-                sum -= l[i * n + kk] * z[kk];
-            }
-            z[i] = sum / l[i * n + i];
-        }
-        // Backward solve Lᵀ x = z.
-        for i in (0..n).rev() {
-            let mut sum = z[i];
-            for kk in (i + 1)..n {
-                sum -= l[kk * n + i] * sol[kk];
-            }
-            sol[i] = sum / l[i * n + i];
-        }
-        for i in 0..n {
-            inv[i * n + col] = sol[i];
-        }
-    }
-    Some(inv)
 }
 
 /// L-BFGS for the Kalman MLE objective, with a Nelder-Mead fallback

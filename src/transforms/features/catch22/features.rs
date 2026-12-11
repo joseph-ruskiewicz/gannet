@@ -999,7 +999,9 @@ impl SplineFit {
             }
         }
 
-        let coefs = gauss_solve_5(ata, atb)?;
+        let coefs: [f64; 5] = crate::linalg::gauss_solve_n(5, ata.concat(), atb.to_vec())?
+            .try_into()
+            .expect("five unknowns");
         Some(Self { coefs, knot, scale })
     }
 
@@ -1017,44 +1019,6 @@ impl SplineFit {
         let c = &self.coefs;
         c[0] + c[1] * t + c[2] * t2 + c[3] * t3 + c[4] * truncated
     }
-}
-
-fn gauss_solve_5(mut a: [[f64; 5]; 5], mut b: [f64; 5]) -> Option<[f64; 5]> {
-    const N: usize = 5;
-    // Partial pivoting + elimination.
-    for i in 0..N {
-        let mut pivot = i;
-        let mut best = a[i][i].abs();
-        for (r, row) in a.iter().enumerate().skip(i + 1) {
-            if row[i].abs() > best {
-                best = row[i].abs();
-                pivot = r;
-            }
-        }
-        if best == 0.0 {
-            return None;
-        }
-        if pivot != i {
-            a.swap(i, pivot);
-            b.swap(i, pivot);
-        }
-        for j in (i + 1)..N {
-            let factor = a[j][i] / a[i][i];
-            b[j] -= factor * b[i];
-            for k in i..N {
-                a[j][k] -= factor * a[i][k];
-            }
-        }
-    }
-    let mut x = [0.0f64; N];
-    for i in (0..N).rev() {
-        let mut s = b[i];
-        for j in (i + 1)..N {
-            s -= x[j] * a[i][j];
-        }
-        x[i] = s / a[i][i];
-    }
-    Some(x)
 }
 
 #[derive(Copy, Clone)]

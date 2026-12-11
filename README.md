@@ -137,11 +137,16 @@ batched variants (`stl_batch`, `loess_batch`, `seasonal_decompose_batch`)
 - **Detrending and seasonal adjustment** — `Detrender` / `detrend`
   remove a polynomial trend and `Deseasonalizer` / `deseasonalize`
   remove a fixed seasonal pattern. Both put it back onto forecasts.
-- **Moving average** — `sma`, a centred simple moving average that
-  uses the 2×m form for even windows.
+- **Gap filling** — `forward_fill`, `backward_fill`, and
+  `linear_interpolate` for missing values.
+- **Moving averages** — `sma`, a centred simple moving average that
+  uses the 2×m form for even windows, and `ewma`, the one-sided
+  exponentially weighted moving average.
 - **Theta** — `theta` and `dynamic_theta`, the Theta method and its
   dynamic variant (Fiorucci et al. 2016), with optional seasonal
   adjustment and prediction intervals.
+- **Croston** — `croston` for intermittent demand, in the classic,
+  Syntetos-Boylan (SBA), and Teunter-Syntetos-Babai (TSB) forms.
 - **STL forecasting** — `stl_forecast` pairs an STL decomposition with
   any forecaster (ARIMA, exponential smoothing, Theta, drift) and puts
   the seasonal pattern back onto its forecasts.
@@ -160,15 +165,21 @@ batched variants (`stl_batch`, `loess_batch`, `seasonal_decompose_batch`)
 - **Baselines** — `naive`, `seasonal_naive`, `drift`, and
   `historic_average`, with prediction intervals. The forecasts every
   other model has to beat.
+- **Backtesting** — `backtest` refits any forecaster on each
+  cross-validation fold and scores it, by fold or by horizon.
+  `coverage` and `winkler_score` check prediction intervals, and
+  `r2_score` scores regressions.
 - **Linear regression** — `linear_regression` (OLS, with standard
   errors and p-values), `ridge`, and `lasso`, all with `predict`.
   `lag_regression` regresses a series on its own lags, with optional
   rolling means, trend, seasonal dummies, Fourier terms, and outside
   regressors, and forecasts recursively with intervals.
-- **Transforms** — `center`, `standardize`, `min_max_scale`, `box_cox`,
-  `yeo_johnson`, `difference`, and `seasonal_difference`, each with a
-  fitted type (`StandardScaler`, `MinMaxScaler`, `BoxCox`, `YeoJohnson`,
-  `Differencer`, `SeasonalDifferencer`) that inverts the transform. The
+- **Transforms** — `center`, `standardize`, `min_max_scale`,
+  `robust_scale`, `quantile_transform`, `box_cox`, `yeo_johnson`,
+  `difference`, and `seasonal_difference`, each with a fitted type
+  (`StandardScaler`, `MinMaxScaler`, `RobustScaler`,
+  `QuantileTransformer`, `BoxCox`, `YeoJohnson`, `Differencer`,
+  `SeasonalDifferencer`) that inverts the transform. The
   three reductions go through hand-rolled `core::arch` SIMD with
   runtime ISA dispatch (AVX2 + FMA on x86_64, NEON on aarch64).
 - **catch22 / catch24** — the 22-feature canonical time-series feature

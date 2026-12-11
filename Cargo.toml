@@ -20,7 +20,7 @@ polars  = { version = "0.54", optional = true, default-features = false }
 
 [features]
 default = ["models", "catch22", "spectral"]
-# ARIMA, Holt-Winters, Theta, STL forecasting, baselines, and regression,
+# ARIMA, Holt-Winters, Theta, Croston, STL forecasting, baselines, and regression,
 # as `gannet::models`.
 models  = []
 # The catch22 / catch24 feature set, as `gannet::transforms::features::catch22`.

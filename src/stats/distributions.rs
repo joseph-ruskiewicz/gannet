@@ -54,9 +54,39 @@ pub(crate) fn inv_phi(p: f64) -> f64 {
     }
 }
 
+/// Upper tail of the standard normal, `P[Z > z]`, to full precision.
+pub(crate) fn norm_sf(z: f64) -> f64 {
+    if z.is_nan() {
+        return f64::NAN;
+    }
+    let tail = 0.5 * crate::diagnostics::dist::chi2_sf(z * z, 1.0);
+    if z >= 0.0 {
+        tail
+    } else {
+        1.0 - tail
+    }
+}
+
+/// Standard normal CDF, to full precision.
+pub(crate) fn norm_cdf(z: f64) -> f64 {
+    norm_sf(-z)
+}
+
+/// Standard normal quantile. Acklam's approximation, polished with one
+/// Halley step against [`norm_cdf`].
+pub(crate) fn norm_ppf(p: f64) -> f64 {
+    let x = inv_phi(p);
+    if !x.is_finite() {
+        return x;
+    }
+    let err = norm_cdf(x) - p;
+    let u = err * std::f64::consts::TAU.sqrt() * (x * x / 2.0).exp();
+    x - u / (1.0 + x * u / 2.0)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::inv_phi;
+    use super::*;
 
     #[test]
     fn known_quantiles() {
@@ -66,5 +96,17 @@ mod tests {
         assert!((inv_phi(0.025) + 1.959963984540054).abs() < 1e-7);
         // Both tails use the same branch, mirrored.
         assert!((inv_phi(0.001) + inv_phi(0.999)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cdf_and_polished_quantile_round_trip() {
+        assert!((norm_cdf(1.959963984540054) - 0.975).abs() < 1e-13);
+        assert!((norm_sf(-1.0) - 0.8413447460685429).abs() < 1e-14);
+        for p in [1e-7, 0.01, 0.3, 0.5, 0.8, 0.999] {
+            assert!(
+                (norm_cdf(norm_ppf(p)) - p).abs() < 1e-13 * p.max(1e-3),
+                "p={p}"
+            );
+        }
     }
 }
