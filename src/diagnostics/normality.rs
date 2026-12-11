@@ -22,6 +22,7 @@
 //! matter. Look at the statistic and a histogram as well as the p-value.
 
 use super::dist::chi2_sf;
+use crate::stats::distributions::{norm_cdf, norm_ppf, norm_sf};
 use crate::validation::has_non_finite;
 
 /// Result of a normality test.
@@ -443,36 +444,6 @@ fn mat_mul(a: &[f64], b: &[f64], m: usize) -> Vec<f64> {
 /// `c[0] + c[1]·x + c[2]·x² + …`
 fn poly(c: &[f64], x: f64) -> f64 {
     c.iter().rev().fold(0.0, |acc, &b| acc * x + b)
-}
-
-/// Upper tail of the standard normal, `P[Z > z]`, to full precision.
-fn norm_sf(z: f64) -> f64 {
-    if z.is_nan() {
-        return f64::NAN;
-    }
-    let tail = 0.5 * chi2_sf(z * z, 1.0);
-    if z >= 0.0 {
-        tail
-    } else {
-        1.0 - tail
-    }
-}
-
-/// Standard normal CDF, to full precision.
-fn norm_cdf(z: f64) -> f64 {
-    norm_sf(-z)
-}
-
-/// Standard normal quantile. Acklam's approximation, polished with one
-/// Halley step against [`norm_cdf`].
-pub(super) fn norm_ppf(p: f64) -> f64 {
-    let x = crate::stats::distributions::inv_phi(p);
-    if !x.is_finite() {
-        return x;
-    }
-    let err = norm_cdf(x) - p;
-    let u = err * std::f64::consts::TAU.sqrt() * (x * x / 2.0).exp();
-    x - u / (1.0 + x * u / 2.0)
 }
 
 #[cfg(test)]

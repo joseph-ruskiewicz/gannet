@@ -10,14 +10,17 @@
 //! # Modules
 //!
 //! - [`transforms`] — everything that reshapes a series:
-//!   - scaling and power transforms: standardize, min-max, Box-Cox,
-//!     and Yeo-Johnson, as stateless functions and as the sklearn-style
-//!     fit/transform types [`StandardScaler`], [`MinMaxScaler`],
+//!   - scaling and power transforms: standardize, min-max, robust,
+//!     quantile, Box-Cox, and Yeo-Johnson, as stateless functions and
+//!     as the sklearn-style fit/transform types [`StandardScaler`],
+//!     [`MinMaxScaler`], [`RobustScaler`], [`QuantileTransformer`],
 //!     [`BoxCox`], and [`YeoJohnson`].
 //!   - differencing: [`Differencer`] and [`SeasonalDifferencer`].
+//!   - gap filling: [`fn@forward_fill`], [`fn@backward_fill`], and
+//!     [`fn@linear_interpolate`].
 //!   - [`transforms::smoothing`] — the LOESS local-polynomial smoother
-//!     ([`fn@loess`], [`fn@loess_at`]) and the centred moving average
-//!     [`fn@sma`].
+//!     ([`fn@loess`], [`fn@loess_at`]), the centred moving average
+//!     [`fn@sma`], and the exponentially weighted [`fn@ewma`].
 //!   - [`transforms::decomposition`] — [`fn@stl`] (Cleveland 1990), the
 //!     multi-seasonal [`fn@mstl`], the classical
 //!     [`fn@seasonal_decompose`], and the [`Deseasonalizer`] and
@@ -37,8 +40,12 @@
 //!     [`HoltWintersFit::forecast`](models::holt_winters::HoltWintersFit::forecast).
 //!   - [`mod@models::theta`] — [`fn@theta`] and [`fn@dynamic_theta`], the
 //!     Theta method and its dynamic variant.
+//!   - [`mod@models::croston`] — [`fn@croston`] for intermittent demand,
+//!     in the classic, SBA, and TSB forms.
 //!   - [`models::composite`] — [`fn@stl_forecast`], which pairs an STL
 //!     decomposition with any [`Forecaster`].
+//!   - [`mod@models::backtest`] — [`fn@backtest`], which refits a model on
+//!     each cross-validation fold and scores the forecasts.
 //!   - [`models::baselines`] — the baselines [`fn@naive`],
 //!     [`fn@seasonal_naive`], [`fn@drift`], and [`fn@historic_average`].
 //!   - [`models::regressors`] — [`fn@linear_regression`] (OLS),
@@ -115,6 +122,7 @@ pub mod splitters;
 pub mod stats;
 pub mod transforms;
 
+mod linalg;
 mod validation;
 
 #[cfg(feature = "arrow")]
@@ -126,25 +134,27 @@ pub mod arrow_compat;
 pub mod polars_compat;
 
 pub use error::{
-    ArimaError, BaselineError, BoxCoxError, DescriptiveError, DetrendError, DifferenceError,
-    HoltWintersError, LoessError, MetricError, MstlError, RegressionError, SeasonalDecomposeError,
-    SplitError, StlError, StlForecastError, ThetaError, YeoJohnsonError,
+    ArimaError, BaselineError, BoxCoxError, CrostonError, DescriptiveError, DetrendError,
+    DifferenceError, HoltWintersError, LoessError, MetricError, MstlError, RegressionError,
+    SeasonalDecomposeError, SplitError, StlError, StlForecastError, ThetaError, YeoJohnsonError,
 };
 #[cfg(feature = "models")]
 pub use models::{
-    arima, arima_with_exog, auto_arima, auto_holt_winters, drift, dynamic_theta, historic_average,
-    holt_winters, lag_regression, lag_regression_with_exog, lasso, linear_regression, naive, ridge,
-    seasonal_naive, stl_forecast, theta, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts,
-    AutoHoltWintersOpts, Baseline, BaselineFit, ForecastResult, Forecaster, HoltWintersFit,
-    HoltWintersOpts, LagRegressionFit, LagRegressionOpts, Penalty, RegressionFit, RegressionOpts,
-    StlForecast, ThetaFit, ThetaOpts,
+    arima, arima_with_exog, auto_arima, auto_holt_winters, backtest, backtest_with_intervals,
+    croston, drift, dynamic_theta, historic_average, holt_winters, lag_regression,
+    lag_regression_with_exog, lasso, linear_regression, naive, ridge, seasonal_naive, stl_forecast,
+    theta, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts, AutoHoltWintersOpts, Backtest,
+    BacktestFold, Baseline, BaselineFit, CrostonFit, CrostonOpts, CrostonVariant, ForecastResult,
+    Forecaster, HoltWintersFit, HoltWintersOpts, LagRegressionFit, LagRegressionOpts, Penalty,
+    RegressionFit, RegressionOpts, StlForecast, ThetaFit, ThetaOpts,
 };
 pub use transforms::{
-    box_cox, center, deseasonalize, detrend, difference,
+    backward_fill, box_cox, center, deseasonalize, detrend, difference, ewma,
     features::{lag_matrix, LagMatrix},
-    inv_box_cox, inv_yeo_johnson, loess, loess_at, min_max_scale, mstl, seasonal_decompose,
-    seasonal_difference, sma, standardize, stl, yeo_johnson, BoxCox, BoxCoxOutput, DecomposeMode,
-    Decomposition, Deseasonalizer, Detrender, Differencer, Lambda, MinMaxScaler, Missing,
-    MstlDecomposition, MstlOpts, SeasonalDecomposeOpts, SeasonalDifferencer, SeasonalWindow,
-    StandardScaler, StlOpts, YeoJohnson, YeoJohnsonOutput,
+    forward_fill, inv_box_cox, inv_yeo_johnson, linear_interpolate, loess, loess_at, min_max_scale,
+    mstl, quantile_transform, robust_scale, seasonal_decompose, seasonal_difference, sma,
+    standardize, stl, yeo_johnson, BoxCox, BoxCoxOutput, DecomposeMode, Decomposition,
+    Deseasonalizer, Detrender, Differencer, Lambda, MinMaxScaler, Missing, MstlDecomposition,
+    MstlOpts, OutputDistribution, QuantileTransformer, RobustScaler, SeasonalDecomposeOpts,
+    SeasonalDifferencer, SeasonalWindow, StandardScaler, StlOpts, YeoJohnson, YeoJohnsonOutput,
 };

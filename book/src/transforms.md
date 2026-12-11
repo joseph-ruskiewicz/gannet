@@ -50,6 +50,59 @@ to `0` (or `min`) on `transform`. `inverse_transform` maps every
 finite value back to the fitted parameter — the forward step was
 lossy.
 
+## Robust scaling
+
+`RobustScaler` subtracts the median and divides by the interquartile
+range. A spike barely moves either, so it doesn't squash the rest of
+the series the way it does under `StandardScaler` or `MinMaxScaler`.
+The spike itself stays in the output, far from zero.
+
+```rust,no_run
+use gannet::transforms::{robust_scale, RobustScaler};
+
+let s = RobustScaler::fit(&y_train);
+let z_train = s.transform(&y_train);
+let y_hat = s.inverse_transform(&z_hat);
+
+let wide = RobustScaler::fit_with_range(&y_train, 0.05, 0.95);
+let once = robust_scale(&y);
+```
+
+`fit_with_range` scales by the distance between two other quantiles.
+Results match sklearn's `RobustScaler`.
+
+## Quantile transform
+
+`QuantileTransformer` maps each value to its quantile level in the
+training data, giving a uniform distribution on `[0, 1]`, or passes
+that level through the normal quantile function to give a standard
+normal. Order is kept and distances are not. Skew disappears and
+outliers land at the edge of the range.
+
+```rust,no_run
+use gannet::transforms::{quantile_transform, OutputDistribution, QuantileTransformer};
+
+let q = QuantileTransformer::fit(&y_train, OutputDistribution::Normal);
+let z_train = q.transform(&y_train);
+let y_hat = q.inverse_transform(&z_hat);
+
+let coarse = QuantileTransformer::fit_with_quantiles(&y_train, OutputDistribution::Uniform, 100);
+let once = quantile_transform(&y, OutputDistribution::Uniform);
+```
+
+`fit` keeps one landmark per observation, up to 1000.
+`fit_with_quantiles` sets the count. Fewer landmarks give a coarser map
+that follows the training sample less closely.
+
+The inverse can't leave the training range: a forecast above the
+largest training value comes back as that value. That makes this a poor
+choice for a trending series unless you difference or detrend first.
+With the normal output, levels are clipped to `[1e-7, 1 − 1e-7]`, so
+values stay within about ±5.2.
+
+Results match sklearn's `QuantileTransformer`, apart from a constant
+training series, which maps to the middle of the range here.
+
 ## Box-Cox
 
 `box_cox` stabilises variance — turns a series whose variance grows
@@ -122,6 +175,36 @@ let y_hat = sdiff.inverse_forecast(&diff.inverse_forecast(&w_hat));
 `inverse_transform` rebuilds the fitted series from its differences.
 `inverse_forecast` integrates forecasts, continuing from the end of the
 fitted series. When chaining, invert in the reverse order.
+
+## Filling gaps
+
+Most of the crate rejects a series with a `NaN` in it, or lets the
+`NaN` spread through the result. Fill the gaps first. All three
+functions return a series the same length as the input and treat `NaN`
+and infinities as missing.
+
+```rust,no_run
+use gannet::{backward_fill, forward_fill, linear_interpolate};
+
+let held = forward_fill(&y);          // repeat the last known value
+let pulled = backward_fill(&y);       // take the next known value
+let lined = linear_interpolate(&y);   // straight line across each gap
+```
+
+| Function | A gap at the start | A gap at the end | Looks ahead |
+| --- | --- | --- | --- |
+| `forward_fill` | left missing | filled | no |
+| `backward_fill` | filled | left missing | yes |
+| `linear_interpolate` | nearest value | nearest value | yes |
+
+`forward_fill` uses only the past, so it's the safe choice for data a
+forecast will be tested on. The other two borrow from the future. To
+cover a gap at the start as well, chain them:
+`backward_fill(&forward_fill(&y))`.
+
+`linear_interpolate` is the fill that `Missing::Interpolate` applies
+inside `stl` and `seasonal_decompose`. A series with no finite value
+comes back unchanged from all three.
 
 ## Detrending and seasonal adjustment
 

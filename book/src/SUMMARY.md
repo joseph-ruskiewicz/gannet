@@ -18,6 +18,7 @@
 - [auto_arima](./auto_arima.md)
 - [Holt-Winters](./holt_winters.md)
 - [Theta and Dynamic Theta](./theta.md)
+- [Croston: intermittent demand](./croston.md)
 - [STL forecasting](./stl_forecast.md)
 - [Baselines: naive, seasonal naive, drift, mean](./baselines.md)
 - [Linear regression: OLS, ridge, lasso, and lags](./regression.md)

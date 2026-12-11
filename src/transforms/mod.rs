@@ -4,11 +4,13 @@
 //!
 //! Each transform comes in two forms:
 //!
-//! - **Functions** ([`standardize`], [`min_max_scale`], [`center`],
-//!   [`box_cox`], [`yeo_johnson`] and their inverses) are stateless.
+//! - **Functions** ([`standardize`], [`min_max_scale`], [`robust_scale`],
+//!   [`quantile_transform`], [`center`], [`box_cox`], [`yeo_johnson`]
+//!   and their inverses) are stateless.
 //!   They consume a slice and produce a `Vec<f64>` of the same length,
 //!   computing what they need from their input and keeping nothing.
-//! - **Fitted types** ([`StandardScaler`], [`MinMaxScaler`], [`BoxCox`],
+//! - **Fitted types** ([`StandardScaler`], [`MinMaxScaler`],
+//!   [`RobustScaler`], [`QuantileTransformer`], [`BoxCox`],
 //!   [`YeoJohnson`]) learn their parameters from one series with `fit`,
 //!   apply them to others with `transform`, and undo them with
 //!   `inverse_transform`. Use these to scale train and test data alike,
@@ -18,7 +20,11 @@
 //! [`SeasonalDifferencer`]) follows the same two-form split, but its
 //! output is shorter than its input.
 //!
-//! [`smoothing`] holds [`loess()`] and the [`sma`] moving average.
+//! [`forward_fill`], [`backward_fill`], and [`linear_interpolate`] fill
+//! gaps before anything else runs.
+//!
+//! [`smoothing`] holds [`loess()`], the [`sma`] moving average, and the
+//! [`ewma`] exponentially weighted moving average.
 //! [`decomposition`] holds [`stl()`], [`mstl`], [`seasonal_decompose`],
 //! and the [`Deseasonalizer`] and [`Detrender`] built on them.
 //! [`features`] holds the catch22 feature set and the builders for
@@ -45,8 +51,9 @@
 //!   otherwise. `yeo_johnson` accepts any real value.
 
 pub mod decomposition;
-mod difference;
+mod differencer;
 pub mod features;
+pub(crate) mod impute;
 mod power;
 mod scaler;
 pub mod smoothing;
@@ -56,13 +63,17 @@ pub use decomposition::{
     Deseasonalizer, Detrender, Missing, MstlDecomposition, MstlOpts, SeasonalDecomposeOpts,
     SeasonalWindow, StlOpts,
 };
-pub use difference::{difference, seasonal_difference, Differencer, SeasonalDifferencer};
+pub use differencer::{difference, seasonal_difference, Differencer, SeasonalDifferencer};
+pub use impute::{backward_fill, forward_fill, linear_interpolate};
 pub use power::{
     box_cox, inv_box_cox, inv_yeo_johnson, yeo_johnson, BoxCox, BoxCoxOutput, Lambda, YeoJohnson,
     YeoJohnsonOutput,
 };
-pub use scaler::{min_max_scale, standardize, MinMaxScaler, StandardScaler};
-pub use smoothing::{loess, loess_at, sma};
+pub use scaler::{
+    min_max_scale, quantile_transform, robust_scale, standardize, MinMaxScaler, OutputDistribution,
+    QuantileTransformer, RobustScaler, StandardScaler,
+};
+pub use smoothing::{ewma, loess, loess_at, sma};
 
 /// Subtract the (finite-entry) mean from every value.
 ///

@@ -11,6 +11,7 @@
 //! No robustness iterations — this is single-pass (non-robust) LOESS.
 
 use crate::error::LoessError;
+use crate::linalg::gauss_solve_n;
 use crate::validation::check_finite;
 use rayon::prelude::*;
 
@@ -57,46 +58,6 @@ pub(crate) fn loess_window(n: usize, xq: f64, k: usize) -> (usize, usize) {
     let lo_unclamped = (xq_clamp - half as f64).floor();
     let lo = (lo_unclamped.max(0.0) as usize).min(n - k);
     (lo, lo + k)
-}
-
-/// Solve an `n x n` linear system `mat * x = rhs` via Gaussian elimination
-/// with partial pivoting. Returns `None` if the matrix is singular.
-pub(crate) fn gauss_solve_n(n: usize, mut mat: Vec<f64>, mut rhs: Vec<f64>) -> Option<Vec<f64>> {
-    for i in 0..n {
-        let mut pivot = i;
-        let mut best = mat[i * n + i].abs();
-        for r in (i + 1)..n {
-            if mat[r * n + i].abs() > best {
-                best = mat[r * n + i].abs();
-                pivot = r;
-            }
-        }
-        if best < 1e-12 {
-            return None;
-        }
-        if pivot != i {
-            for c in i..n {
-                mat.swap(i * n + c, pivot * n + c);
-            }
-            rhs.swap(i, pivot);
-        }
-        for j in (i + 1)..n {
-            let factor = mat[j * n + i] / mat[i * n + i];
-            rhs[j] -= factor * rhs[i];
-            for c in i..n {
-                mat[j * n + c] -= factor * mat[i * n + c];
-            }
-        }
-    }
-    let mut x = vec![0.0; n];
-    for i in (0..n).rev() {
-        let mut s = rhs[i];
-        for j in (i + 1)..n {
-            s -= mat[i * n + j] * x[j];
-        }
-        x[i] = s / mat[i * n + i];
-    }
-    Some(x)
 }
 
 fn validate_loess_args(y: &[f64], span: f64, degree: u8) -> Result<(), LoessError> {

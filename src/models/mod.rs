@@ -1,10 +1,12 @@
 //! Forecasting models. Currently: ARIMA,
-//! Holt-Winters exponential smoothing, Theta, STL forecasting, baseline forecasts, linear
+//! Holt-Winters exponential smoothing, Theta, Croston, STL forecasting, baseline forecasts, linear
 //! regression, and regression on lags.
 
 pub mod arima;
+pub mod backtest;
 pub mod baselines;
 pub mod composite;
+pub mod croston;
 pub mod forecaster;
 pub mod holt_winters;
 pub mod regressors;
@@ -16,8 +18,10 @@ pub use crate::transforms::decomposition::DecomposeMode;
 pub use arima::{
     arima, arima_with_exog, auto_arima, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts,
 };
+pub use backtest::{backtest, backtest_with_intervals, Backtest, BacktestFold};
 pub use baselines::{drift, historic_average, naive, seasonal_naive, Baseline, BaselineFit};
 pub use composite::{stl_forecast, StlForecast};
+pub use croston::{croston, CrostonFit, CrostonOpts, CrostonVariant};
 pub use forecaster::{ForecastResult, Forecaster};
 pub use holt_winters::{
     auto_holt_winters, holt_winters, AutoHoltWintersOpts, HoltWintersFit, HoltWintersOpts,

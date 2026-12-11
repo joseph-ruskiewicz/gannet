@@ -132,53 +132,6 @@ pub enum Missing {
     Interpolate,
 }
 
-/// Linearly interpolate non-finite values in `y`. Leading and trailing
-/// runs of non-finite values are filled with the nearest finite value;
-/// interior runs are filled by linear interpolation between the
-/// surrounding finite endpoints. Returns `None` if `y` has no finite
-/// values.
-pub(crate) fn interpolate_missing(y: &[f64]) -> Option<Vec<f64>> {
-    let n = y.len();
-    let first = y.iter().position(|v| v.is_finite())?;
-    let last = y
-        .iter()
-        .rposition(|v| v.is_finite())
-        .expect("first exists ⇒ last exists");
-
-    let mut out = y.to_vec();
-    let lead = out[first];
-    for slot in out.iter_mut().take(first) {
-        *slot = lead;
-    }
-    let tail = out[last];
-    for slot in out.iter_mut().take(n).skip(last + 1) {
-        *slot = tail;
-    }
-
-    let mut i = first + 1;
-    while i < last {
-        if out[i].is_finite() {
-            i += 1;
-            continue;
-        }
-        // Find next finite index j > i (must exist before `last` since
-        // out[last] is finite).
-        let mut j = i + 1;
-        while !out[j].is_finite() {
-            j += 1;
-        }
-        let lo = out[i - 1];
-        let hi = out[j];
-        let gap = (j - (i - 1)) as f64;
-        for k in i..j {
-            let alpha = (k - (i - 1)) as f64 / gap;
-            out[k] = lo + alpha * (hi - lo);
-        }
-        i = j + 1;
-    }
-    Some(out)
-}
-
 /// Options for `stl`. Construct via `StlOpts::new(period)` for Cleveland
 /// defaults and override values with the `with_*` methods.
 #[derive(Debug, Clone)]

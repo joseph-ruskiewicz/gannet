@@ -4,7 +4,7 @@
 //! 1 removes a straight-line trend; degree 0 removes the mean.
 
 use crate::error::DetrendError;
-use crate::transforms::smoothing::loess::gauss_solve_n;
+use crate::linalg::gauss_solve_n;
 
 /// Subtract a least-squares polynomial trend of the given `degree`
 /// from `y`. The one-shot form of [`Detrender`].

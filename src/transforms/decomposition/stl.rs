@@ -19,8 +19,9 @@
 
 use crate::error::StlError;
 use crate::transforms::decomposition::{
-    interpolate_missing, DecomposeMode, Decomposition, Missing, SeasonalWindow, StlOpts,
+    DecomposeMode, Decomposition, Missing, SeasonalWindow, StlOpts,
 };
+use crate::transforms::impute::try_linear_interpolate;
 use crate::transforms::smoothing::loess::{
     local_poly_fit_at_xf64_weighted, loess_compute_with_jump, loess_compute_with_jump_weighted,
 };
@@ -134,7 +135,7 @@ pub fn stl(y: &[f64], opts: StlOpts) -> Result<Decomposition, StlError> {
             let any_missing = has_non_finite(y);
             if any_missing {
                 let mask: Vec<bool> = y.iter().map(|v| !v.is_finite()).collect();
-                let filled = interpolate_missing(y).ok_or(StlError::NonFinite)?;
+                let filled = try_linear_interpolate(y).ok_or(StlError::NonFinite)?;
                 missing_mask = Some(mask);
                 filled
             } else {
