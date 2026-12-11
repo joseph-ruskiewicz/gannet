@@ -246,9 +246,14 @@ pub struct ArimaFit {
     /// (`β_0`); the inner ARIMA is fitted on the residuals with no
     /// additional constant.
     pub intercept: f64,
-    /// Innovation variance σ² = SSE / n_effective.
+    /// Innovation variance. For [`ArimaMethod::Css`], the sum of squared
+    /// innovations over the observations the recursion doesn't
+    /// condition on (all but the first `p + P·m` differences).
+    /// Otherwise the Kalman filter's estimate.
     pub sigma2: f64,
-    /// Gaussian conditional log-likelihood at the fitted parameters.
+    /// Gaussian log-likelihood at the fitted parameters: conditional
+    /// for [`ArimaMethod::Css`], exact for the other two. Matches the
+    /// `loglik` of R's `arima`.
     pub log_likelihood: f64,
     /// Akaike Information Criterion.
     pub aic: f64,
@@ -267,8 +272,8 @@ pub struct ArimaFit {
     /// Residuals `y - fitted`, same length as the input series: the
     /// one-step errors. The first `d + D·m` entries are zero.
     pub residuals: Vec<f64>,
-    /// Number of effective observations used in the CSS objective
-    /// (`n - d - max(p, q)`).
+    /// Observations left after differencing, `n - d - D·m`. The
+    /// likelihood and the information criteria count all of them.
     pub n_obs: usize,
     /// Options the model was fitted with.
     pub opts: ArimaOpts,
@@ -554,10 +559,10 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
     let w_e = full_difference(&e, d, big_d, mm);
     let n_w = w_e.len();
     let eps = compute_eps(&w_e, &total_ar, &total_ma);
-    let m_eff = n_w.saturating_sub(recursion_order);
+    let m_eff = n_w.saturating_sub(ar_order);
     let sigma2 = match opts.method {
         ArimaMethod::Css => {
-            let sse: f64 = eps.iter().skip(recursion_order).map(|e| e * e).sum();
+            let sse: f64 = eps.iter().skip(ar_order).map(|e| e * e).sum();
             if m_eff > 0 {
                 sse / m_eff as f64
             } else {
@@ -587,15 +592,8 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
 
     // ── 7. Information criteria. ───────────────────────────────────
     let k_ic = total_params as f64 + 1.0; // params + sigma2
-    let log_lik = -0.5 * (m_eff as f64) * ((2.0 * std::f64::consts::PI * sigma2).ln() + 1.0);
-    let aic = 2.0 * k_ic - 2.0 * log_lik;
-    let n_eff = m_eff as f64;
-    let aicc = if n_eff - k_ic - 1.0 > 0.0 {
-        aic + 2.0 * k_ic * (k_ic + 1.0) / (n_eff - k_ic - 1.0)
-    } else {
-        f64::INFINITY
-    };
-    let bic = n_eff.ln() * k_ic - 2.0 * log_lik;
+    let (log_lik, aic, aicc, bic) =
+        information_criteria(opts.method, &w_e, &total_ar, &total_ma, sigma2, k_ic);
 
     // ── 8. Tail state — forecasts integrate on the residual (e) scale
     //   and then add β₀ + β·x_future, so save e's tail not y's.
@@ -662,7 +660,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
         bic,
         fitted,
         residuals,
-        n_obs: m_eff,
+        n_obs: n_w,
         opts,
         last_obs,
         w_tail,
@@ -844,10 +842,10 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
     let total_ar = convolve_ar(&phi, &phi_s, mm);
     let total_ma = convolve_ma(&theta, &theta_s, mm);
     let eps = compute_eps(&w_centered, &total_ar, &total_ma);
-    let m_eff = n_w.saturating_sub(recursion_order);
+    let m_eff = n_w.saturating_sub(ar_order);
     let sigma2 = match opts.method {
         ArimaMethod::Css => {
-            let sse: f64 = eps.iter().skip(recursion_order).map(|e| e * e).sum();
+            let sse: f64 = eps.iter().skip(ar_order).map(|e| e * e).sum();
             if m_eff > 0 {
                 sse / m_eff as f64
             } else {
@@ -870,15 +868,8 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
 
     // 8. Information criteria.
     let k = pn as f64 + 1.0 + if opts.include_constant { 1.0 } else { 0.0 };
-    let log_lik = -0.5 * (m_eff as f64) * ((2.0 * std::f64::consts::PI * sigma2).ln() + 1.0);
-    let aic = 2.0 * k - 2.0 * log_lik;
-    let n_eff = m_eff as f64;
-    let aicc = if n_eff - k - 1.0 > 0.0 {
-        aic + 2.0 * k * (k + 1.0) / (n_eff - k - 1.0)
-    } else {
-        f64::INFINITY
-    };
-    let bic = n_eff.ln() * k - 2.0 * log_lik;
+    let (log_lik, aic, aicc, bic) =
+        information_criteria(opts.method, &w_centered, &total_ar, &total_ma, sigma2, k);
 
     // 9. Tail state for forecasting.
     let take_n = recursion_order.max(1);
@@ -942,7 +933,7 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
         bic,
         fitted,
         residuals,
-        n_obs: m_eff,
+        n_obs: n_w,
         opts,
         last_obs,
         w_tail,
@@ -1342,19 +1333,22 @@ fn integrate_psi_seasonal(psi: &[f64], d: usize, big_d: usize, m: usize) -> Vec<
 // ----------------------------------------------------------------------
 
 /// Compute the innovation sequence ε_t for an ARMA(p, q) on the centered
-/// series `w`, given (φ, θ). ε_t = 0 for t < max(p, q).
+/// series `w`, given (φ, θ). The recursion conditions on the first `p`
+/// values, so ε_t = 0 for t < p, and innovations before the start count
+/// as zero. R's `arima(method = "CSS")` does the same, which keeps
+/// every observation an MA term would otherwise use up.
 fn compute_eps(w: &[f64], phi: &[f64], theta: &[f64]) -> Vec<f64> {
     let n = w.len();
     let p = phi.len();
     let q = theta.len();
-    let m = p.max(q);
     let mut eps = vec![0.0f64; n];
-    for t in m..n {
+    for t in p..n {
         let mut e = w[t];
         for i in 0..p {
             e -= phi[i] * w[t - 1 - i];
         }
-        for i in 0..q {
+        // Innovations before the first one count as zero.
+        for i in 0..q.min(t) {
             e -= theta[i] * eps[t - 1 - i];
         }
         eps[t] = e;
@@ -1364,11 +1358,8 @@ fn compute_eps(w: &[f64], phi: &[f64], theta: &[f64]) -> Vec<f64> {
 
 /// Sum of squared innovations — the CSS objective.
 fn css_sse(w: &[f64], phi: &[f64], theta: &[f64]) -> f64 {
-    let p = phi.len();
-    let q = theta.len();
-    let m = p.max(q);
     let eps = compute_eps(w, phi, theta);
-    eps.iter().skip(m).map(|e| e * e).sum()
+    eps.iter().skip(phi.len()).map(|e| e * e).sum()
 }
 
 /// Unpack the unconstrained vector `x` into the four polynomial blocks
@@ -1430,6 +1421,41 @@ struct ArimaSes {
     seasonal_phi: Vec<f64>,
     theta: Vec<f64>,
     seasonal_theta: Vec<f64>,
+}
+
+/// The log-likelihood and the AIC, AICc and BIC built on it, for a
+/// fit with `k` estimated parameters (σ² included) on the differenced
+/// series `w`.
+///
+/// Every method counts all of `w`, as R's `arima` does, so fits of
+/// different orders on the same series can be compared. CSS uses the
+/// conditional Gaussian likelihood at its `sigma2`. The other two use
+/// the exact likelihood from the Kalman filter, which also carries the
+/// `Σ ln F` term for the start-up variances.
+fn information_criteria(
+    method: ArimaMethod,
+    w: &[f64],
+    total_ar: &[f64],
+    total_ma: &[f64],
+    sigma2: f64,
+    k: f64,
+) -> (f64, f64, f64, f64) {
+    let n = w.len() as f64;
+    let constant = n * ((2.0 * std::f64::consts::PI).ln() + 1.0);
+    let log_lik = match method {
+        ArimaMethod::Css => -0.5 * (constant + n * sigma2.ln()),
+        ArimaMethod::Mle | ArimaMethod::CssMle => {
+            -0.5 * (constant + kalman::concentrated_neg_loglik(w, total_ar, total_ma))
+        }
+    };
+    let aic = 2.0 * k - 2.0 * log_lik;
+    let aicc = if n - k - 1.0 > 0.0 {
+        aic + 2.0 * k * (k + 1.0) / (n - k - 1.0)
+    } else {
+        f64::INFINITY
+    };
+    let bic = n.ln() * k - 2.0 * log_lik;
+    (log_lik, aic, aicc, bic)
 }
 
 /// How the intercept enters the likelihood behind [`standard_errors`].
@@ -1530,7 +1556,7 @@ fn standard_errors(
         // likelihood has a non-zero gradient at a CSS optimum, and its
         // Hessian there need not be positive definite.
         if method == ArimaMethod::Css {
-            let used = w_e.len().saturating_sub(total_ar.len().max(total_ma.len()));
+            let used = w_e.len().saturating_sub(total_ar.len());
             let sse = css_sse(&w_e, &total_ar, &total_ma);
             // The conditional Gaussian negative log-likelihood with σ²
             // profiled out, up to a constant.
