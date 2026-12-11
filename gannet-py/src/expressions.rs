@@ -641,6 +641,54 @@ fn run_test(inputs: &[Series], kwargs: TestKwargs) -> PolarsResult<Series> {
 }
 
 #[derive(Deserialize)]
+struct FitKwargs {
+    every: Option<String>,
+    model: core::ModelSpec,
+}
+
+fn fit_fields(_input_fields: &[Field], kwargs: FitKwargs) -> PolarsResult<Field> {
+    let fields = kwargs
+        .model
+        .fit_schema()
+        .map_err(compute_error)?
+        .into_iter()
+        .map(|(name, kind)| Field::new(name.into(), dtype(kind)))
+        .collect();
+    Ok(Field::new("fit".into(), DataType::Struct(fields)))
+}
+
+/// A single row holding what a model estimated: its coefficients,
+/// smoothing weights, and fit statistics.
+#[polars_expr(output_type_func_with_kwargs=fit_fields)]
+fn model_fit(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
+    let Prepared { y, .. } = prepare(inputs, kwargs.every.as_deref())?;
+    let fit = kwargs.model.fit(&y).map_err(compute_error)?;
+    let fields: Vec<Series> = fit
+        .details()
+        .into_iter()
+        .map(|(name, value)| value_series(name, value))
+        .collect();
+    struct_series("fit", &fields)
+}
+
+/// A model's one-step-ahead fitted values, one per input row in the
+/// input's own order. Rows the model has no value for are null.
+#[polars_expr(output_type=Float64)]
+fn model_fitted(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
+    let Prepared { y, plan } = prepare(inputs, kwargs.every.as_deref())?;
+    let fit = kwargs.model.fit(&y).map_err(compute_error)?;
+    let fitted = fit.fitted(y.len());
+    let name = inputs[0].name().clone();
+    if fitted.iter().all(|v| !v.is_nan()) {
+        return Ok(Float64Chunked::from_vec(name, plan.restore(fitted)).into_series());
+    }
+    let valid: Vec<bool> = fitted.iter().map(|v| !v.is_nan()).collect();
+    let validity: pyo3_polars::export::polars_arrow::bitmap::Bitmap =
+        plan.restore(valid).into_iter().collect();
+    Ok(Float64Chunked::from_vec_validity(name, plan.restore(fitted), Some(validity)).into_series())
+}
+
+#[derive(Deserialize)]
 struct MetricKwargs {
     spec: core::MetricSpec,
 }

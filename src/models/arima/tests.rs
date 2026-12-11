@@ -900,3 +900,106 @@ fn exact_likelihood_does_not_stop_at_the_ma_unit_root() {
     assert!((mle.phi[0] - css_mle.phi[0]).abs() < 1e-3);
     assert!((mle.theta[0] - css_mle.theta[0]).abs() < 1e-3);
 }
+
+#[test]
+fn residuals_of_a_differenced_model_are_one_step_errors() {
+    // A random walk with drift, fitted as ARIMA(0, 1, 0) with a
+    // constant. The one-step forecast is the last value plus the
+    // drift, so each residual is that step's change minus the drift.
+    let mut s = 7u64;
+    let mut y = vec![10.0f64];
+    for _ in 1..200 {
+        s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let u = (s >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+        y.push(y[y.len() - 1] + 0.4 + u);
+    }
+    let fit = arima(&y, ArimaOpts::new(0, 1, 0)).unwrap();
+    assert_eq!(fit.residuals[0], 0.0);
+    for t in 1..y.len() {
+        let step = y[t] - y[t - 1] - fit.intercept;
+        assert!(
+            (fit.residuals[t] - step).abs() < 1e-9,
+            "t = {t}: {} vs {step}",
+            fit.residuals[t]
+        );
+    }
+
+    // With a seasonal difference too, the residuals still average
+    // to nothing and their spread is the innovation variance. Built
+    // from earlier fitted values, they would wander off instead.
+    let seasonal: Vec<f64> = y
+        .iter()
+        .enumerate()
+        .map(|(t, v)| v + 3.0 * (std::f64::consts::TAU * t as f64 / 12.0).sin())
+        .collect();
+    let fit = arima(&seasonal, ArimaOpts::seasonal(1, 1, 0, 0, 1, 1, 12)).unwrap();
+    let tail = &fit.residuals[40..];
+    let mean = tail.iter().sum::<f64>() / tail.len() as f64;
+    let var = tail.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / tail.len() as f64;
+    assert!(mean.abs() < 0.1, "mean {mean}");
+    assert!(var < 2.0 * fit.sigma2, "var {var} vs sigma2 {}", fit.sigma2);
+}
+
+#[test]
+fn standard_errors_match_statsmodels_on_a_differenced_model() {
+    // An ARMA(2, 1) series, integrated once with drift.
+    let mut state = 99u64;
+    let mut normal = || {
+        // Sum of twelve uniforms, centred: close to a standard normal.
+        let mut total = -6.0;
+        for _ in 0..12 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            total += (state >> 11) as f64 / (1u64 << 53) as f64;
+        }
+        total
+    };
+    let n = 600;
+    let e: Vec<f64> = (0..n).map(|_| normal()).collect();
+    let mut a = vec![0.0f64; n];
+    for t in 2..n {
+        a[t] = 0.6 * a[t - 1] - 0.2 * a[t - 2] + e[t] + 0.4 * e[t - 1];
+    }
+    let mut level = 0.0;
+    let y: Vec<f64> = a
+        .iter()
+        .map(|v| {
+            level += v + 0.2;
+            level
+        })
+        .collect();
+
+    let fit = arima(&y, ArimaOpts::new(2, 1, 1).with_method(ArimaMethod::Mle)).unwrap();
+    // For a correctly specified ARMA(2, 1) with these coefficients and
+    // 599 differences, the asymptotic standard errors are about 0.08,
+    // 0.065, and 0.08, which is what statsmodels reports (`oim`) on
+    // series like this one. Before, a differenced model gave NaN, and
+    // an undifferenced one gave values too small by a factor of √2.
+    for (name, se, want) in [
+        ("phi 1", fit.phi_se[0], 0.080),
+        ("phi 2", fit.phi_se[1], 0.065),
+        ("theta 1", fit.theta_se[0], 0.079),
+    ] {
+        assert!(
+            (se - want).abs() < 0.02,
+            "{name}: standard error {se}, expected about {want}"
+        );
+    }
+    // The drift's standard error is the long-run standard deviation of
+    // the differences over √n.
+    let long_run = (1.0 + fit.theta[0]) / (1.0 - fit.phi[0] - fit.phi[1]);
+    let want = fit.sigma2.sqrt() * long_run / (599.0f64).sqrt();
+    assert!(
+        (fit.intercept_se - want).abs() < 0.15 * want,
+        "drift: standard error {}, expected about {want}",
+        fit.intercept_se
+    );
+
+    // No constant: nothing to report for it, and the rest still come out.
+    let fixed = arima(&y, ArimaOpts::new(2, 1, 1).with_include_constant(false)).unwrap();
+    assert!(fixed.intercept_se.is_nan());
+    assert!(fixed.phi_se.iter().all(|v| v.is_finite() && *v > 0.0));
+}

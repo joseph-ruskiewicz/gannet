@@ -297,7 +297,7 @@ Installed sizes on macOS arm64.
 
 | Package | Installed size |
 | --- | ---: |
-| `gannet_ts` (one shared library plus Python wrappers) | 15.7 MB |
+| `gannet_ts` (one shared library plus Python wrappers) | 15.9 MB |
 | NumPy (needed by both sides) | 33 MB |
 | SciPy | 100 MB |
 | statsmodels | 55 MB |
@@ -309,7 +309,7 @@ Installed sizes on macOS arm64.
 
 The functions in the comparison tables above come from seven Python
 packages totalling about 250 MB on top of NumPy. `gannet_ts` covers
-them in 15.7 MB, and its wheel is a 4.6 MB download. About two thirds
+them in 15.9 MB, and its wheel is a 4.7 MB download. About two thirds
 of that is the Polars plugin runtime; the numerical code itself is
 small:
 
@@ -321,6 +321,6 @@ small:
 | catch22 example | 1.26 MB |
 
 The wheel is built with thin link-time optimisation and stripped
-symbols, which took the shared library from 23.3 MB to 15.8 MB with no
+symbols, which took the shared library from 23.3 MB to 15.9 MB with no
 change in speed. Fat LTO with one codegen unit gets it to 11.8 MB but
 measured 10 to 30% slower on several calls, so it isn't used.

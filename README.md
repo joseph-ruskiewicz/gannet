@@ -902,7 +902,7 @@ Installed sizes on macOS arm64.
 
 | Package | Installed size |
 | --- | ---: |
-| `gannet_ts` (one shared library plus Python wrappers) | 15.7 MB |
+| `gannet_ts` (one shared library plus Python wrappers) | 15.9 MB |
 | NumPy (needed by both sides) | 33 MB |
 | SciPy | 100 MB |
 | statsmodels | 55 MB |
@@ -914,7 +914,7 @@ Installed sizes on macOS arm64.
 
 The Python functions in the tables above come from seven packages
 totalling about 250 MB on top of NumPy. `gannet_ts` covers them in
-15.7 MB (a 4.6 MB wheel), most of which is the Polars plugin runtime.
+15.9 MB (a 4.7 MB wheel), most of which is the Polars plugin runtime.
 A static Rust binary that runs ADF and KPSS is 0.49 MB; one that runs
 catch22 is 1.26 MB.
 

@@ -36,6 +36,7 @@ Install with ``pip install "gannet-ts[polars]"``.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Union
@@ -49,6 +50,8 @@ from gannet_ts._spec import Model, ModelLike
 __all__ = [
     "Model",
     "acf",
+    "acf_confint",
+    "acovf",
     "adf",
     "arch_lm",
     "arima_forecast",
@@ -56,6 +59,7 @@ __all__ = [
     "backward_fill",
     "box_cox",
     "box_cox_lambda",
+    "breusch_pagan",
     "canova_hansen",
     "catch22",
     "catch24",
@@ -71,8 +75,11 @@ __all__ = [
     "engle_granger",
     "ewma",
     "find_periods",
+    "fit",
+    "fitted",
     "forecast",
     "forward_fill",
+    "fourier_terms",
     "friedman_test",
     "granger_causality",
     "historic_average_forecast",
@@ -80,6 +87,8 @@ __all__ = [
     "inv_box_cox",
     "inv_yeo_johnson",
     "jarque_bera",
+    "johansen",
+    "kolmogorov_smirnov",
     "kpss",
     "kruskal_wallis_test",
     "lag_regression",
@@ -88,6 +97,7 @@ __all__ = [
     "lilliefors",
     "linear_interpolate",
     "linear_regression",
+    "linear_trend",
     "ljung_box",
     "loess",
     "mae",
@@ -101,6 +111,7 @@ __all__ = [
     "nsdiffs",
     "ocsb",
     "pacf",
+    "periodogram",
     "phillips_perron",
     "pinball_loss",
     "qs_test",
@@ -112,6 +123,7 @@ __all__ = [
     "robust_scale",
     "seasonal_decompose",
     "seasonal_difference",
+    "seasonal_dummies",
     "seasonal_naive_forecast",
     "seasonal_strength",
     "shapiro_wilk",
@@ -121,6 +133,8 @@ __all__ = [
     "stl",
     "stl_forecast",
     "theta_forecast",
+    "welch",
+    "white",
     "winkler_score",
     "yeo_johnson",
     "yeo_johnson_lambda",
@@ -403,6 +417,67 @@ def forecast(
     """
     spec = _spec.model_spec(model, params)
     return _forecast("forecast", value, by, every, 0, steps, level, model=spec)
+
+
+def _fit(
+    function: str,
+    value: IntoExpr,
+    model: ModelLike,
+    params: dict[str, Any],
+    by: IntoExpr | None,
+    every: str | None,
+    scalar: bool,
+) -> pl.Expr:
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name=function,
+        args=_args(value, by, every),
+        kwargs={"every": every, "model": _spec.model_spec(model, params)},
+        returns_scalar=scalar,
+    )
+
+
+def fit(
+    value: IntoExpr,
+    model: ModelLike,
+    /,
+    *,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+    **params: Any,
+) -> pl.Expr:
+    """Fit ``model`` and return what it estimated, as one struct.
+
+    The fields are those of :class:`gannet_ts.Fit`'s ``params`` for the
+    model: for ``auto_arima``, the chosen ``order`` and
+    ``seasonal_order``, the coefficients with their standard errors,
+    and ``aicc``. In ``group_by(...).agg(...)`` follow it with
+    ``.unnest(...)`` for one row per group::
+
+        df.group_by("store").agg(
+            fit=gp.fit("sales", "auto_arima", period=12)
+        ).unnest("fit")
+    """
+    return _fit("model_fit", value, model, params, by, every, scalar=True)
+
+
+def fitted(
+    value: IntoExpr,
+    model: ModelLike,
+    /,
+    *,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+    **params: Any,
+) -> pl.Expr:
+    """Fit ``model`` and return its one-step-ahead fitted values, one
+    per input row. Subtract them from the column for the residuals.
+
+    Rows the model has no value for (the first row of ``naive``, the
+    first season of ``seasonal_naive``) are null. An ARIMA repeats
+    the observation over the rows its differencing uses up.
+    """
+    return _fit("model_fitted", value, model, params, by, every, scalar=False)
 
 
 def arima_forecast(
@@ -827,6 +902,68 @@ def ccf(
     return _test([x, y], _spec.test("ccf", lags=nlags), by, every)
 
 
+def acovf(
+    value: IntoExpr,
+    nlags: int | None = None,
+    *,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+) -> pl.Expr:
+    """Autocovariance at lags ``0..nlags``, as one list."""
+    return _test([value], _spec.test("acovf", lags=nlags), by, every)
+
+
+def acf_confint(
+    value: IntoExpr,
+    nlags: int | None = None,
+    *,
+    alpha: float = 0.05,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+) -> pl.Expr:
+    """Confidence band for :func:`acf` by Bartlett's formula. Returns
+    one struct with the lists ``lower`` and ``upper``. ``alpha`` is one
+    minus the coverage."""
+    return _test([value], _spec.test("acf_confint", lags=nlags, alpha=float(alpha)), by, every)
+
+
+def periodogram(
+    value: IntoExpr,
+    *,
+    fs: float = 1.0,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+) -> pl.Expr:
+    """The periodogram. Returns one struct with the lists ``freqs`` and
+    ``power``. ``fs`` is the number of samples per unit of time."""
+    return _test([value], _spec.test("periodogram", fs=float(fs)), by, every)
+
+
+def welch(
+    value: IntoExpr,
+    *,
+    fs: float = 1.0,
+    nperseg: int = 256,
+    noverlap: int | None = None,
+    window: str = "hann",
+    detrend: str = "constant",
+    by: IntoExpr | None = None,
+    every: str | None = None,
+) -> pl.Expr:
+    """Welch's power spectral density, as ``scipy.signal.welch``.
+    Returns one struct with the lists ``freqs`` and ``power``. The
+    settings are those of :func:`gannet_ts.welch`."""
+    spec = _spec.test(
+        "welch",
+        fs=float(fs),
+        nperseg=int(nperseg),
+        noverlap=noverlap,
+        window=window,
+        detrend=detrend,
+    )
+    return _test([value], spec, by, every)
+
+
 def kpss(
     value: IntoExpr,
     *,
@@ -932,6 +1069,53 @@ def lilliefors(value: IntoExpr) -> pl.Expr:
     return _test([value], _spec.test("lilliefors"))
 
 
+def kolmogorov_smirnov(
+    value: IntoExpr,
+    *,
+    mean: float = 0.0,
+    std: float = 1.0,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+) -> pl.Expr:
+    """Kolmogorov-Smirnov test against a normal distribution with a
+    known ``mean`` and ``std``. Returns one struct with ``statistic``,
+    ``p_value``, and ``reject_normality``. If the two were estimated
+    from the data, use :func:`lilliefors`."""
+    spec = _spec.test("kolmogorov_smirnov", mean=float(mean), std_dev=float(std))
+    return _test([value], spec, by, every)
+
+
+def breusch_pagan(
+    residuals: IntoExpr,
+    *regressors: IntoExpr,
+    form: str = "koenker",
+    by: IntoExpr | None = None,
+    every: str | None = None,
+) -> pl.Expr:
+    """Breusch-Pagan test: does the variance of ``residuals`` move with
+    the regressors? Returns one struct with ``statistic``, ``p_value``,
+    ``df``, and ``reject_homoskedasticity``. ``form`` is ``"koenker"``
+    or ``"original"``."""
+    if not regressors:
+        raise ValueError("give at least one regressor column")
+    spec = _spec.test("breusch_pagan", form=form, n_series=len(regressors) + 1)
+    return _test([residuals, *regressors], spec, by, every)
+
+
+def white(
+    residuals: IntoExpr,
+    *regressors: IntoExpr,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+) -> pl.Expr:
+    """White's test for heteroskedasticity. Returns the same struct as
+    :func:`breusch_pagan`."""
+    if not regressors:
+        raise ValueError("give at least one regressor column")
+    spec = _spec.test("white", n_series=len(regressors) + 1)
+    return _test([residuals, *regressors], spec, by, every)
+
+
 def arch_lm(
     value: IntoExpr,
     *,
@@ -1034,6 +1218,27 @@ def engle_granger(
     return _test([y, *x], spec, by, every)
 
 
+def johansen(
+    *columns: IntoExpr,
+    trend: str = "c",
+    lags: int = 1,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+) -> pl.Expr:
+    """Johansen's cointegration test on 2 to 12 columns.
+
+    Returns one struct: ``rank``, then lists with one entry per
+    eigenvalue: ``eigenvalues``, ``trace_statistics`` and
+    ``max_eigen_statistics``, and their critical values at the 90%,
+    95%, and 99% levels (``trace_critical_95pct`` and so on).
+    ``eigenvectors`` is one flat list, vector after vector.
+    """
+    if len(columns) < 2:
+        raise ValueError("give at least two columns")
+    spec = _spec.test("johansen", regression=trend, lags=int(lags), n_series=len(columns))
+    return _test(list(columns), spec, by, every)
+
+
 def box_cox_lambda(
     value: IntoExpr,
     method: str = "mle",
@@ -1056,13 +1261,21 @@ def catch22(
     value: IntoExpr,
     *,
     short_names: bool = False,
+    features: Iterable[str] | None = None,
     by: IntoExpr | None = None,
     every: str | None = None,
 ) -> pl.Expr:
     """The catch22 features. Returns one struct with a field per
     feature. In ``group_by(...).agg(...)`` follow it with
-    ``.unnest(...)`` for one row of features per group."""
-    return _test([value], _spec.test("catch22", short_names=bool(short_names)), by, every)
+    ``.unnest(...)`` for one row of features per group.
+
+    ``features`` computes only the ones named, by long or short name."""
+    spec = _spec.test(
+        "catch22",
+        short_names=bool(short_names),
+        features=None if features is None else [str(name) for name in features],
+    )
+    return _test([value], spec, by, every)
 
 
 def catch24(
@@ -1074,6 +1287,57 @@ def catch24(
 ) -> pl.Expr:
     """catch22 plus the mean and the standard deviation."""
     return _test([value], _spec.test("catch24", short_names=bool(short_names)), by, every)
+
+
+# ---- regressor columns -----------------------------------------------------
+
+
+def _time(start: int) -> pl.Expr:
+    return pl.int_range(pl.len(), dtype=pl.Int64) + int(start)
+
+
+def linear_trend(*, start: int = 0) -> pl.Expr:
+    """A straight-line trend: ``start + 1, start + 2, ...`` down the
+    rows, as they arrive. Sort by time first.
+
+    Use ``start=0`` on the rows you fit and ``start`` equal to their
+    count on the rows you forecast, and the two line up. The same goes
+    for :func:`seasonal_dummies` and :func:`fourier_terms`.
+    """
+    return (_time(start) + 1).cast(pl.Float64).alias("trend")
+
+
+def seasonal_dummies(period: int, *, start: int = 0) -> list[pl.Expr]:
+    """Seasonal dummy columns ``season_1`` to ``season_{period - 1}``:
+    1 where the row falls in that season and 0 elsewhere. The first
+    season is left out so the columns can sit beside an intercept."""
+    period = int(period)
+    if period < 2:
+        raise ValueError(f"period must be at least 2, got {period}")
+    season = _time(start) % period
+    return [
+        (season == i).cast(pl.Float64).alias(f"season_{i}") for i in range(1, period)
+    ]
+
+
+def fourier_terms(period: float, k: int, *, start: int = 0) -> list[pl.Expr]:
+    """Fourier columns ``sin_j`` and ``cos_j`` for ``j = 1..k``: a
+    smooth seasonal pattern in a few columns. ``period`` need not be
+    whole. At ``k = period / 2`` the last sine is zero everywhere and
+    is left out."""
+    period, k = float(period), int(k)
+    if not (math.isfinite(period) and period > 0):
+        raise ValueError(f"period must be finite and positive, got {period}")
+    if 2 * k > period:
+        raise ValueError(f"k must be at most period / 2, got {k} for period {period}")
+    t = _time(start).cast(pl.Float64)
+    columns: list[pl.Expr] = []
+    for j in range(1, k + 1):
+        angle = pl.lit(2.0 * math.pi * j) * t / period
+        if 2 * j != period:
+            columns.append(angle.sin().alias(f"sin_{j}"))
+        columns.append(angle.cos().alias(f"cos_{j}"))
+    return columns
 
 
 # ---- metrics ---------------------------------------------------------------

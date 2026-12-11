@@ -124,7 +124,7 @@ fn columns(flat: &[f64], k: usize) -> PyResult<Vec<&[f64]>> {
     if k == 0 {
         return Ok(Vec::new());
     }
-    if flat.len() % k != 0 {
+    if !flat.len().is_multiple_of(k) {
         return Err(value_error(
             "matrix size does not divide into its columns".into(),
         ));
@@ -308,6 +308,107 @@ fn forecast<'py>(
         f.lower.into_pyarray(py),
         f.upper.into_pyarray(py),
     ))
+}
+
+/// A model fitted to one series.
+#[pyclass(frozen)]
+struct FittedModel {
+    fit: core::Fit,
+    fitted: Vec<f64>,
+    residuals: Vec<f64>,
+}
+
+#[pymethods]
+impl FittedModel {
+    /// What was estimated, by name.
+    fn details<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        to_dict(py, self.fit.details())
+    }
+
+    /// One-step-ahead fitted values, one per observation.
+    fn fitted<'py>(&self, py: Python<'py>) -> Array<'py> {
+        self.fitted.clone().into_pyarray(py)
+    }
+
+    /// The observations minus the fitted values.
+    fn residuals<'py>(&self, py: Python<'py>) -> Array<'py> {
+        self.residuals.clone().into_pyarray(py)
+    }
+
+    /// `(mean, lower, upper)` forecasts. The bounds are NaN for a model
+    /// with no intervals.
+    fn forecast<'py>(
+        &self,
+        py: Python<'py>,
+        steps: usize,
+        level: f64,
+    ) -> PyResult<(Array<'py>, Array<'py>, Array<'py>)> {
+        let f = py
+            .detach(|| self.fit.forecast_at(steps, level))
+            .map_err(value_error)?;
+        Ok((
+            f.mean.into_pyarray(py),
+            f.lower.into_pyarray(py),
+            f.upper.into_pyarray(py),
+        ))
+    }
+}
+
+/// Fit the model a JSON spec names.
+#[pyfunction]
+fn fit_model(py: Python<'_>, y: PyReadonlyArray1<'_, f64>, model: &str) -> PyResult<FittedModel> {
+    let model: core::ModelSpec = spec(model)?;
+    let y = y.as_slice()?;
+    py.detach(|| {
+        let fit = model.fit(y)?;
+        let fitted = fit.fitted(y.len());
+        let residuals = fit.residuals(y);
+        Ok(FittedModel {
+            fit,
+            fitted,
+            residuals,
+        })
+    })
+    .map_err(value_error)
+}
+
+/// A trend column: `start + 1, start + 2, ...` for `n` rows.
+#[pyfunction]
+fn linear_trend(py: Python<'_>, n: usize, start: usize) -> Array<'_> {
+    gannet::transforms::features::linear_trend(n, start).into_pyarray(py)
+}
+
+/// Seasonal dummy columns, flattened one after another.
+#[pyfunction]
+fn seasonal_dummies(py: Python<'_>, n: usize, period: usize, start: usize) -> PyResult<Array<'_>> {
+    Ok(core::seasonal_dummies(n, period, start)
+        .map_err(value_error)?
+        .into_pyarray(py))
+}
+
+/// Fourier columns, flattened one after another, and their count.
+#[pyfunction]
+fn fourier_terms(
+    py: Python<'_>,
+    n: usize,
+    period: f64,
+    k: usize,
+    start: usize,
+) -> PyResult<(Array<'_>, usize)> {
+    let (flat, count) = core::fourier_terms(n, period, k, start).map_err(value_error)?;
+    Ok((flat.into_pyarray(py), count))
+}
+
+/// Lag columns flattened one after another, the target, and the index
+/// of the first row kept.
+#[pyfunction]
+fn lag_matrix<'py>(
+    py: Python<'py>,
+    y: PyReadonlyArray1<'py, f64>,
+    lags: Vec<usize>,
+) -> PyResult<(Array<'py>, Array<'py>, usize)> {
+    let (columns, target, start) = core::lag_matrix(y.as_slice()?, &lags).map_err(value_error)?;
+    Ok((columns.into_pyarray(py), target.into_pyarray(py), start))
 }
 
 type Fold = (usize, usize, usize, usize);
@@ -565,12 +666,14 @@ fn catch_names(catch24: bool, short_names: bool) -> Vec<&'static str> {
 }
 
 /// catch22 or catch24 for each row of a matrix. Returns the features
-/// flattened row after row.
+/// flattened row after row. With `features`, only those.
 #[pyfunction]
+#[pyo3(signature = (x, catch24, features=None))]
 fn catch_batch<'py>(
     py: Python<'py>,
     x: PyReadonlyArray2<'py, f64>,
     catch24: bool,
+    features: Option<Vec<String>>,
 ) -> PyResult<Array<'py>> {
     let columns = x.shape()[1];
     let flat = x.as_slice()?;
@@ -580,7 +683,7 @@ fn catch_batch<'py>(
         flat.chunks_exact(columns).collect()
     };
     let out = py
-        .detach(|| core::catch_batch(&rows, catch24))
+        .detach(|| core::catch_batch(&rows, catch24, features.as_deref()))
         .map_err(value_error)?;
     Ok(out.into_pyarray(py))
 }
@@ -597,6 +700,12 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lag_regression, m)?)?;
     m.add_class::<LagModel>()?;
     m.add_function(wrap_pyfunction!(forecast, m)?)?;
+    m.add_function(wrap_pyfunction!(fit_model, m)?)?;
+    m.add_class::<FittedModel>()?;
+    m.add_function(wrap_pyfunction!(linear_trend, m)?)?;
+    m.add_function(wrap_pyfunction!(seasonal_dummies, m)?)?;
+    m.add_function(wrap_pyfunction!(fourier_terms, m)?)?;
+    m.add_function(wrap_pyfunction!(lag_matrix, m)?)?;
     m.add_function(wrap_pyfunction!(splits, m)?)?;
     m.add_function(wrap_pyfunction!(backtest, m)?)?;
     m.add_function(wrap_pyfunction!(transform, m)?)?;
