@@ -4,7 +4,7 @@
 //! 1 removes a straight-line trend; degree 0 removes the mean.
 
 use crate::error::DetrendError;
-use crate::linalg::gauss_solve_n;
+use crate::linalg::least_squares;
 
 /// Subtract a least-squares polynomial trend of the given `degree`
 /// from `y`. The one-shot form of [`Detrender`].
@@ -62,30 +62,19 @@ impl Detrender {
         let centre = (n as f64 - 1.0) / 2.0;
         let scale = centre.max(1.0);
 
-        // Normal equations: Σ x^(i+j) · c_j = Σ x^i · y.
-        let mut power_sums = vec![0.0f64; 2 * degree + 1];
-        let mut rhs = vec![0.0f64; p];
-        for (t, &v) in y.iter().enumerate() {
-            if !v.is_finite() {
-                continue;
-            }
-            let x = (t as f64 - centre) / scale;
-            let mut xp = 1.0;
-            for (i, s) in power_sums.iter_mut().enumerate() {
-                *s += xp;
-                if i < p {
-                    rhs[i] += xp * v;
-                }
-                xp *= x;
-            }
-        }
-        let mut mat = vec![0.0f64; p * p];
-        for i in 0..p {
-            for j in 0..p {
-                mat[i * p + j] = power_sums[i + j];
-            }
-        }
-        let coeffs = gauss_solve_n(p, mat, rhs)
+        // One column per power of x, over the observed points.
+        let observed: Vec<(f64, f64)> = y
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.is_finite())
+            .map(|(t, &v)| ((t as f64 - centre) / scale, v))
+            .collect();
+        let columns = (0..p)
+            .map(|i| observed.iter().map(|(x, _)| x.powi(i as i32)).collect())
+            .collect();
+        let target = observed.iter().map(|&(_, v)| v).collect();
+        let coeffs = least_squares(columns, target)
+            .map(|fit| fit.beta)
             .filter(|c| c.iter().all(|v| v.is_finite()))
             .ok_or(DetrendError::IllConditioned { degree })?;
         Ok(Self {

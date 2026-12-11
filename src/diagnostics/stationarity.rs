@@ -821,9 +821,9 @@ impl Ols {
 ///
 /// The constant is handled by centring every column, which gives the
 /// same slopes and residuals and keeps a series far from zero from
-/// wrecking the conditioning. Columns are then scaled to unit length
-/// before the normal equations are solved. `None` if the regressors are
-/// collinear or there are no degrees of freedom left.
+/// wrecking the conditioning. The centred system is solved by QR.
+/// `None` if the regressors are collinear or there are no degrees of
+/// freedom left.
 fn ols(cols: &[Vec<f64>], y: &[f64], with_const: bool) -> Option<Ols> {
     let n = y.len();
     let p = cols.len();
@@ -838,79 +838,18 @@ fn ols(cols: &[Vec<f64>], y: &[f64], with_const: bool) -> Option<Ols> {
         let m = v.iter().sum::<f64>() / n as f64;
         v.iter().map(|x| x - m).collect()
     };
-    let yc = centre(y);
-    let mut x: Vec<Vec<f64>> = Vec::with_capacity(p);
-    let mut norms = Vec::with_capacity(p);
-    for c in cols {
-        let mut c = centre(c);
-        let norm = c.iter().map(|v| v * v).sum::<f64>().sqrt();
-        if !(norm > 0.0) {
-            return None;
-        }
-        for v in &mut c {
-            *v /= norm;
-        }
-        norms.push(norm);
-        x.push(c);
-    }
-
-    // Gauss-Jordan on [X'X | I] with partial pivoting.
-    let w = 2 * p;
-    let mut a = vec![0.0; p * w];
-    for i in 0..p {
-        for j in 0..=i {
-            let dot: f64 = x[i].iter().zip(&x[j]).map(|(a, b)| a * b).sum();
-            a[i * w + j] = dot;
-            a[j * w + i] = dot;
-        }
-        a[i * w + p + i] = 1.0;
-    }
-    for col in 0..p {
-        let pivot =
-            (col..p).max_by(|&r, &s| a[r * w + col].abs().total_cmp(&a[s * w + col].abs()))?;
-        if a[pivot * w + col].abs() < 1e-11 {
-            return None;
-        }
-        if pivot != col {
-            for j in 0..w {
-                a.swap(col * w + j, pivot * w + j);
-            }
-        }
-        let d = a[col * w + col];
-        for j in 0..w {
-            a[col * w + j] /= d;
-        }
-        for r in 0..p {
-            if r != col {
-                let factor = a[r * w + col];
-                if factor != 0.0 {
-                    for j in 0..w {
-                        a[r * w + j] -= factor * a[col * w + j];
-                    }
-                }
-            }
-        }
-    }
-
-    let xty: Vec<f64> = x
-        .iter()
-        .map(|c| c.iter().zip(&yc).map(|(a, b)| a * b).sum())
-        .collect();
-    let scaled: Vec<f64> = (0..p)
-        .map(|i| (0..p).map(|j| a[i * w + p + j] * xty[j]).sum())
-        .collect();
-    let mut resid = yc;
-    for (c, b) in x.iter().zip(&scaled) {
+    let mut resid = centre(y);
+    let x: Vec<Vec<f64>> = cols.iter().map(|c| centre(c)).collect();
+    let fit = crate::linalg::least_squares(x.clone(), resid.clone())?;
+    for (c, b) in x.iter().zip(&fit.beta) {
         for (r, v) in resid.iter_mut().zip(c) {
             *r -= b * v;
         }
     }
     let ssr = resid.iter().map(|r| r * r).sum();
     Some(Ols {
-        beta: scaled.iter().zip(&norms).map(|(b, s)| b / s).collect(),
-        inv_diag: (0..p)
-            .map(|i| a[i * w + p + i] / (norms[i] * norms[i]))
-            .collect(),
+        beta: fit.beta,
+        inv_diag: fit.inv_diag,
         resid,
         ssr,
         n,
