@@ -1,0 +1,1049 @@
+{
+ "date": "2026-12-11",
+ "notes": [
+  "Every row was measured on 2026-12-11 on the current source, with the machine otherwise idle (load1 per row).",
+  "Run as six invocations of speed.py with --only, listed in each row's 'run'. The random-walk inputs come from one generator seeded 0 and drawn in group order, so a subset run uses different random walks from a full run. Every implementation in a row group gets the same input.",
+  "The pair group was run with --repeats 21. A 5-repeat run just before it gave the same figures except gannet DTW pair n=100 unwindowed (0.069 ms on 12 threads, 0.027 ms on 1): see pair_5_repeats."
+ ],
+ "versions": {
+  "numpy": "2.3.5",
+  "tslearn": "0.10.0",
+  "dtaidistance": "2.5.1",
+  "aeon": "1.6.0",
+  "kshape": "1.0.6",
+  "kmedoids": "0.5.5",
+  "scikit-learn-extra": "0.3.1",
+  "numba": "0.63.1"
+ },
+ "cpu_count": 12,
+ "rows": [
+  {
+   "task": "DTW pair n=100",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 0.019834,
+   "note": "rayon threads=12",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=100",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 0.017625000000000002,
+   "note": "rayon threads=1",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=100",
+   "impl": "tslearn dtw",
+   "threads": "1",
+   "median_ms": 0.22412498947232962,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=100",
+   "impl": "dtaidistance distance_fast (C, no pruning)",
+   "threads": "1",
+   "median_ms": 0.05633290857076645,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=100",
+   "impl": "dtaidistance distance_fast (C, default pruning)",
+   "threads": "1",
+   "median_ms": 0.05625002086162567,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=100",
+   "impl": "aeon dtw_distance",
+   "threads": "1",
+   "median_ms": 0.03200001083314419,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=100 window r=10",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 0.0022919999999999998,
+   "note": "rayon threads=12",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=100 window r=10",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 0.0022919999999999998,
+   "note": "rayon threads=1",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=100 window r=10",
+   "impl": "tslearn dtw",
+   "threads": "1",
+   "median_ms": 0.19004195928573608,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=100 window r=10",
+   "impl": "dtaidistance distance_fast (C, no pruning)",
+   "threads": "1",
+   "median_ms": 0.010167015716433525,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=100 window r=10",
+   "impl": "dtaidistance distance_fast (C, default pruning)",
+   "threads": "1",
+   "median_ms": 0.010082963854074478,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=100 window r=10",
+   "impl": "aeon dtw_distance",
+   "threads": "1",
+   "median_ms": 0.004625064320862293,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=1000",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 1.1127909999999999,
+   "note": "rayon threads=12",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=1000",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 1.1135419999999998,
+   "note": "rayon threads=1",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=1000",
+   "impl": "tslearn dtw",
+   "threads": "1",
+   "median_ms": 7.2840830544009805,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=1000",
+   "impl": "dtaidistance distance_fast (C, no pruning)",
+   "threads": "1",
+   "median_ms": 5.5042499443516135,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=1000",
+   "impl": "dtaidistance distance_fast (C, default pruning)",
+   "threads": "1",
+   "median_ms": 4.856499959714711,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=1000",
+   "impl": "aeon dtw_distance",
+   "threads": "1",
+   "median_ms": 3.9245840162038803,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=1000 window r=100",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 0.21104199999999998,
+   "note": "rayon threads=12",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=1000 window r=100",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 0.21104199999999998,
+   "note": "rayon threads=1",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=1000 window r=100",
+   "impl": "tslearn dtw",
+   "threads": "1",
+   "median_ms": 3.045958001166582,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=1000 window r=100",
+   "impl": "dtaidistance distance_fast (C, no pruning)",
+   "threads": "1",
+   "median_ms": 1.046417048200965,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=1000 window r=100",
+   "impl": "dtaidistance distance_fast (C, default pruning)",
+   "threads": "1",
+   "median_ms": 1.0471249697729945,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=1000 window r=100",
+   "impl": "aeon dtw_distance",
+   "threads": "1",
+   "median_ms": 0.6798750255256891,
+   "note": "",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=5000",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 28.0350625,
+   "note": "rayon threads=12",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=5000",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 28.014,
+   "note": "rayon threads=1",
+   "load1": 2.40380859375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=5000",
+   "impl": "tslearn dtw",
+   "threads": "1",
+   "median_ms": 151.16033400408924,
+   "note": "",
+   "load1": 2.37109375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=5000",
+   "impl": "dtaidistance distance_fast (C, no pruning)",
+   "threads": "1",
+   "median_ms": 137.7584794536233,
+   "note": "",
+   "load1": 2.37109375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=5000",
+   "impl": "dtaidistance distance_fast (C, default pruning)",
+   "threads": "1",
+   "median_ms": 105.7144584483467,
+   "note": "",
+   "load1": 2.37109375,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=5000",
+   "impl": "aeon dtw_distance",
+   "threads": "1",
+   "median_ms": 100.0415210146457,
+   "note": "",
+   "load1": 2.42138671875,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=5000 window r=500",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 5.308875,
+   "note": "rayon threads=12",
+   "load1": 2.42138671875,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=5000 window r=500",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 5.320875,
+   "note": "rayon threads=1",
+   "load1": 2.42138671875,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=5000 window r=500",
+   "impl": "tslearn dtw",
+   "threads": "1",
+   "median_ms": 38.488375081215054,
+   "note": "",
+   "load1": 2.42138671875,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=5000 window r=500",
+   "impl": "dtaidistance distance_fast (C, no pruning)",
+   "threads": "1",
+   "median_ms": 26.20722900610417,
+   "note": "",
+   "load1": 2.42138671875,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=5000 window r=500",
+   "impl": "dtaidistance distance_fast (C, default pruning)",
+   "threads": "1",
+   "median_ms": 26.19931206572801,
+   "note": "",
+   "load1": 2.42138671875,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "DTW pair n=5000 window r=500",
+   "impl": "aeon dtw_distance",
+   "threads": "1",
+   "median_ms": 18.6670835246332,
+   "note": "",
+   "load1": 2.42138671875,
+   "run": "--only pair --repeats 21"
+  },
+  {
+   "task": "pairwise DTW 200x256",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 166.614083,
+   "note": "rayon threads=12",
+   "load1": 3.4033203125,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise DTW 200x256",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 1443.910334,
+   "note": "rayon threads=1",
+   "load1": 3.29052734375,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise DTW 200x256",
+   "impl": "tslearn cdist_dtw n_jobs=1",
+   "threads": "1",
+   "median_ms": 7182.30633350322,
+   "note": "",
+   "load1": 2.84912109375,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise DTW 200x256",
+   "impl": "tslearn cdist_dtw n_jobs=-1",
+   "threads": "12",
+   "median_ms": 985.834771010559,
+   "note": "",
+   "load1": 2.84912109375,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise DTW 200x256",
+   "impl": "dtaidistance distance_matrix_fast parallel=False",
+   "threads": "1",
+   "median_ms": 7172.559333965182,
+   "note": "",
+   "load1": 3.00146484375,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise DTW 200x256",
+   "impl": "dtaidistance distance_matrix_fast parallel=True (OpenMP)",
+   "threads": "12",
+   "median_ms": 697.0861250301823,
+   "note": "",
+   "load1": 4.2822265625,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise DTW 200x256",
+   "impl": "aeon dtw_pairwise_distance n_jobs=1",
+   "threads": "1",
+   "median_ms": 4798.549624974839,
+   "note": "",
+   "load1": 3.50244140625,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise DTW 200x256",
+   "impl": "aeon dtw_pairwise_distance n_jobs=-1",
+   "threads": "12",
+   "median_ms": 848.9804579876363,
+   "note": "",
+   "load1": 3.9423828125,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise DTW 200x256 window r=26 (10%)",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 32.445750000000004,
+   "note": "rayon threads=12",
+   "load1": 4.74755859375,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise DTW 200x256 window r=26 (10%)",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 268.138458,
+   "note": "rayon threads=1",
+   "load1": 4.74755859375,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise DTW 200x256 window r=26 (10%)",
+   "impl": "dtaidistance distance_matrix_fast parallel=False",
+   "threads": "1",
+   "median_ms": 978.7157090613618,
+   "note": "",
+   "load1": 4.52734375,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise DTW 200x256 window r=26 (10%)",
+   "impl": "dtaidistance distance_matrix_fast parallel=True (OpenMP)",
+   "threads": "12",
+   "median_ms": 103.87533402536064,
+   "note": "",
+   "load1": 4.52734375,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise DTW 200x256 window r=26 (10%)",
+   "impl": "aeon dtw_pairwise_distance n_jobs=1",
+   "threads": "1",
+   "median_ms": 586.4694169722497,
+   "note": "",
+   "load1": 4.32470703125,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise DTW 200x256 window r=26 (10%)",
+   "impl": "tslearn cdist_dtw n_jobs=1",
+   "threads": "1",
+   "median_ms": 2044.898645952344,
+   "note": "",
+   "load1": 4.21826171875,
+   "run": "--only pairwise_dtw"
+  },
+  {
+   "task": "pairwise SBD 200x256",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 5.970083,
+   "note": "rayon threads=12",
+   "load1": 4.20068359375,
+   "run": "--only pairwise_sbd"
+  },
+  {
+   "task": "pairwise SBD 200x256",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 29.743417,
+   "note": "rayon threads=1",
+   "load1": 4.20068359375,
+   "run": "--only pairwise_sbd"
+  },
+  {
+   "task": "pairwise SBD 200x256",
+   "impl": "tslearn 1 - cdist_normalized_cc",
+   "threads": "1",
+   "median_ms": 907.8860000008717,
+   "note": "",
+   "load1": 4.17578125,
+   "run": "--only pairwise_sbd"
+  },
+  {
+   "task": "pairwise SBD 200x256",
+   "impl": "aeon sbd_pairwise_distance n_jobs=1",
+   "threads": "1",
+   "median_ms": 670.4309169435874,
+   "note": "",
+   "load1": 4.00146484375,
+   "run": "--only pairwise_sbd"
+  },
+  {
+   "task": "pairwise SBD 200x256",
+   "impl": "aeon sbd_pairwise_distance n_jobs=-1",
+   "threads": "12",
+   "median_ms": 1197.654917021282,
+   "note": "",
+   "load1": 3.8408203125,
+   "run": "--only pairwise_sbd"
+  },
+  {
+   "task": "pairwise SBD 200x256",
+   "impl": "kshape _ncc_c_3dim, Python loop over pairs",
+   "threads": "1",
+   "median_ms": 490.1578125427477,
+   "note": "",
+   "load1": 3.8408203125,
+   "run": "--only pairwise_sbd"
+  },
+  {
+   "task": "pairwise SBD 1000x256",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 89.019125,
+   "note": "rayon threads=12",
+   "load1": 3.8408203125,
+   "run": "--only pairwise_sbd"
+  },
+  {
+   "task": "pairwise SBD 1000x256",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 743.747667,
+   "note": "rayon threads=1",
+   "load1": 3.693359375,
+   "run": "--only pairwise_sbd"
+  },
+  {
+   "task": "pairwise SBD 1000x256",
+   "impl": "tslearn 1 - cdist_normalized_cc",
+   "threads": "1",
+   "median_ms": 22860.8130000066,
+   "note": "",
+   "load1": 3.29150390625,
+   "run": "--only pairwise_sbd"
+  },
+  {
+   "task": "pairwise SBD 1000x256",
+   "impl": "aeon sbd_pairwise_distance n_jobs=1",
+   "threads": "1",
+   "median_ms": 17268.05587497074,
+   "note": "",
+   "load1": 2.59619140625,
+   "run": "--only pairwise_sbd"
+  },
+  {
+   "task": "pairwise SBD 1000x256",
+   "impl": "aeon sbd_pairwise_distance n_jobs=-1",
+   "threads": "12",
+   "median_ms": 30153.69325003121,
+   "note": "",
+   "load1": 2.93994140625,
+   "run": "--only pairwise_sbd"
+  },
+  {
+   "task": "DBA 100x256, 10 passes",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 15.422666999999999,
+   "note": "rayon threads=12",
+   "load1": 3.17578125,
+   "run": "--only dba kmedoids"
+  },
+  {
+   "task": "DBA 100x256, 10 passes",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 75.39825,
+   "note": "rayon threads=1",
+   "load1": 3.17578125,
+   "run": "--only dba kmedoids"
+  },
+  {
+   "task": "DBA 100x256, 10 passes",
+   "impl": "tslearn dtw_barycenter_averaging",
+   "threads": "1",
+   "median_ms": 460.2791670477018,
+   "note": "",
+   "load1": 3.48193359375,
+   "run": "--only dba kmedoids"
+  },
+  {
+   "task": "DBA 100x256, 10 passes",
+   "impl": "aeon petitjean_barycenter_average",
+   "threads": "1",
+   "median_ms": 492.5480419769883,
+   "note": "",
+   "load1": 3.48193359375,
+   "run": "--only dba kmedoids"
+  },
+  {
+   "task": "k-medoids precomputed 2000x2000 k=10",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 25.069875,
+   "note": "rayon threads=12; BUILD+SWAP, loss=5839.087422",
+   "load1": 3.48193359375,
+   "run": "--only dba kmedoids"
+  },
+  {
+   "task": "k-medoids precomputed 2000x2000 k=10",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 52.832375,
+   "note": "rayon threads=1; BUILD+SWAP, loss=5839.087422",
+   "load1": 3.48193359375,
+   "run": "--only dba kmedoids"
+  },
+  {
+   "task": "k-medoids precomputed 2000x2000 k=10",
+   "impl": "kmedoids.fasterpam init=build n_cpu=1",
+   "threads": "1",
+   "median_ms": 69.03495802544057,
+   "note": "loss=5839.087422",
+   "load1": 3.36279296875,
+   "run": "--only dba kmedoids"
+  },
+  {
+   "task": "k-medoids precomputed 2000x2000 k=10",
+   "impl": "kmedoids.fasterpam init=random n_cpu=1",
+   "threads": "1",
+   "median_ms": 27.769999927841127,
+   "note": "loss=5839.087422",
+   "load1": 3.36279296875,
+   "run": "--only dba kmedoids"
+  },
+  {
+   "task": "k-medoids precomputed 2000x2000 k=10",
+   "impl": "kmedoids.fasterpam init=random n_cpu=-1",
+   "threads": "12",
+   "median_ms": 150.89104208163917,
+   "note": "",
+   "load1": 3.36279296875,
+   "run": "--only dba kmedoids"
+  },
+  {
+   "task": "k-medoids precomputed 2000x2000 k=10",
+   "impl": "kmedoids.pam (BUILD + classic SWAP)",
+   "threads": "1",
+   "median_ms": 325.22895908914506,
+   "note": "loss=5839.087422",
+   "load1": 3.36279296875,
+   "run": "--only dba kmedoids"
+  },
+  {
+   "task": "k-medoids precomputed 2000x2000 k=10",
+   "impl": "sklearn-extra KMedoids method=pam init=build",
+   "threads": "1",
+   "median_ms": 606.3010409707204,
+   "note": "one run; loss=5839.087422",
+   "load1": 3.36279296875,
+   "run": "--only dba kmedoids"
+  },
+  {
+   "task": "k-means DTW 300x128 k=4 (TwoPatterns first 300), 1 start, max_iter 10, 10 barycenter passes",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 48.080375000000004,
+   "note": "rayon threads=12",
+   "load1": 3.0791015625,
+   "run": "--only kmeans"
+  },
+  {
+   "task": "k-means DTW 300x128 k=4 (TwoPatterns first 300), 1 start, max_iter 10, 10 barycenter passes",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 333.193083,
+   "note": "rayon threads=1; n_iter=7",
+   "load1": 3.0791015625,
+   "run": "--only kmeans"
+  },
+  {
+   "task": "k-means DTW 300x128 k=4 (TwoPatterns first 300), 1 start, max_iter 10, 10 barycenter passes",
+   "impl": "tslearn TimeSeriesKMeans n_jobs=1",
+   "threads": "1",
+   "median_ms": 3929.080709000118,
+   "note": "n_iter=6",
+   "load1": 2.8525390625,
+   "run": "--only kmeans"
+  },
+  {
+   "task": "k-means DTW 300x128 k=4 (TwoPatterns first 300), 1 start, max_iter 10, 10 barycenter passes",
+   "impl": "tslearn TimeSeriesKMeans n_jobs=-1",
+   "threads": "12",
+   "median_ms": 6170.249542105012,
+   "note": "",
+   "load1": 2.62939453125,
+   "run": "--only kmeans"
+  },
+  {
+   "task": "k-means DTW 300x128 k=4 (TwoPatterns first 300), 1 start, max_iter 10, 10 barycenter passes",
+   "impl": "aeon TimeSeriesKMeans dtw+ba",
+   "threads": "1",
+   "median_ms": 5033.0552499508485,
+   "note": "n_iter=7",
+   "load1": 3.89111328125,
+   "run": "--only kmeans"
+  },
+  {
+   "task": "k-Shape 1000x256 k=5, 1 start, max_iter 100",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 61.663708,
+   "note": "rayon threads=12",
+   "load1": 3.7392578125,
+   "run": "--only kshape"
+  },
+  {
+   "task": "k-Shape 1000x256 k=5, 1 start, max_iter 100",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 323.90225,
+   "note": "rayon threads=1; n_iter=26",
+   "load1": 3.599609375,
+   "run": "--only kshape"
+  },
+  {
+   "task": "k-Shape 1000x256 k=5, 1 start, max_iter 100",
+   "impl": "tslearn KShape",
+   "threads": "1",
+   "median_ms": 10161.39670892153,
+   "note": "n_iter=31",
+   "load1": 3.3203125,
+   "run": "--only kshape"
+  },
+  {
+   "task": "k-Shape 1000x256 k=5, 1 start, max_iter 100",
+   "impl": "aeon KShape",
+   "threads": "1",
+   "median_ms": 4415.9993750508875,
+   "note": "n_iter=20",
+   "load1": 3.02685546875,
+   "run": "--only kshape"
+  },
+  {
+   "task": "k-Shape 1000x256 k=5, 1 start, max_iter 100",
+   "impl": "kshape package KShapeClusteringCPU n_jobs=1",
+   "threads": "1",
+   "median_ms": 22115.995499887504,
+   "note": "one run",
+   "load1": 3.2216796875,
+   "run": "--only kshape"
+  }
+ ],
+ "pair_5_repeats": [
+  {
+   "task": "DTW pair n=100",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 0.069416,
+   "note": "rayon threads=12",
+   "load1": 2.31396484375
+  },
+  {
+   "task": "DTW pair n=100",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 0.027083000000000003,
+   "note": "rayon threads=1",
+   "load1": 2.31396484375
+  },
+  {
+   "task": "DTW pair n=100",
+   "impl": "tslearn dtw",
+   "threads": "1",
+   "median_ms": 0.23729202803224325,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=100",
+   "impl": "dtaidistance distance_fast (C, no pruning)",
+   "threads": "1",
+   "median_ms": 0.05708308890461922,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=100",
+   "impl": "dtaidistance distance_fast (C, default pruning)",
+   "threads": "1",
+   "median_ms": 0.05674990825355053,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=100",
+   "impl": "aeon dtw_distance",
+   "threads": "1",
+   "median_ms": 0.03204203676432371,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=100 window r=10",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 0.002542,
+   "note": "rayon threads=12",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=100 window r=10",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 0.002541,
+   "note": "rayon threads=1",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=100 window r=10",
+   "impl": "tslearn dtw",
+   "threads": "1",
+   "median_ms": 0.20395894534885883,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=100 window r=10",
+   "impl": "dtaidistance distance_fast (C, no pruning)",
+   "threads": "1",
+   "median_ms": 0.010499963536858559,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=100 window r=10",
+   "impl": "dtaidistance distance_fast (C, default pruning)",
+   "threads": "1",
+   "median_ms": 0.010375049896538258,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=100 window r=10",
+   "impl": "aeon dtw_distance",
+   "threads": "1",
+   "median_ms": 0.005541951395571232,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=1000",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 1.112708,
+   "note": "rayon threads=12",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=1000",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 1.119084,
+   "note": "rayon threads=1",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=1000",
+   "impl": "tslearn dtw",
+   "threads": "1",
+   "median_ms": 7.360959076322615,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=1000",
+   "impl": "dtaidistance distance_fast (C, no pruning)",
+   "threads": "1",
+   "median_ms": 5.50162501167506,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=1000",
+   "impl": "dtaidistance distance_fast (C, default pruning)",
+   "threads": "1",
+   "median_ms": 4.865042050369084,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=1000",
+   "impl": "aeon dtw_distance",
+   "threads": "1",
+   "median_ms": 3.924500080756843,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=1000 window r=100",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 0.211375,
+   "note": "rayon threads=12",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=1000 window r=100",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 0.211208,
+   "note": "rayon threads=1",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=1000 window r=100",
+   "impl": "tslearn dtw",
+   "threads": "1",
+   "median_ms": 3.098541055805981,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=1000 window r=100",
+   "impl": "dtaidistance distance_fast (C, no pruning)",
+   "threads": "1",
+   "median_ms": 1.049624988809228,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=1000 window r=100",
+   "impl": "dtaidistance distance_fast (C, default pruning)",
+   "threads": "1",
+   "median_ms": 1.0474580340087414,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=1000 window r=100",
+   "impl": "aeon dtw_distance",
+   "threads": "1",
+   "median_ms": 0.6801669951528311,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=5000",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 28.02275,
+   "note": "rayon threads=12",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=5000",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 28.001749999999998,
+   "note": "rayon threads=1",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=5000",
+   "impl": "tslearn dtw",
+   "threads": "1",
+   "median_ms": 147.15699991211295,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=5000",
+   "impl": "dtaidistance distance_fast (C, no pruning)",
+   "threads": "1",
+   "median_ms": 137.79958302620798,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=5000",
+   "impl": "dtaidistance distance_fast (C, default pruning)",
+   "threads": "1",
+   "median_ms": 105.86879192851484,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=5000",
+   "impl": "aeon dtw_distance",
+   "threads": "1",
+   "median_ms": 100.00945895444602,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=5000 window r=500",
+   "impl": "gannet",
+   "threads": "12 (rayon default)",
+   "median_ms": 5.313666,
+   "note": "rayon threads=12",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=5000 window r=500",
+   "impl": "gannet",
+   "threads": "1",
+   "median_ms": 5.306958,
+   "note": "rayon threads=1",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=5000 window r=500",
+   "impl": "tslearn dtw",
+   "threads": "1",
+   "median_ms": 38.400957942940295,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=5000 window r=500",
+   "impl": "dtaidistance distance_fast (C, no pruning)",
+   "threads": "1",
+   "median_ms": 26.18670801166445,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=5000 window r=500",
+   "impl": "dtaidistance distance_fast (C, default pruning)",
+   "threads": "1",
+   "median_ms": 26.202999986708164,
+   "note": "",
+   "load1": 2.28857421875
+  },
+  {
+   "task": "DTW pair n=5000 window r=500",
+   "impl": "aeon dtw_distance",
+   "threads": "1",
+   "median_ms": 18.72658298816532,
+   "note": "",
+   "load1": 2.28857421875
+  }
+ ]
+}

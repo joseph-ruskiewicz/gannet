@@ -23,6 +23,10 @@
 - [Baselines: naive, seasonal naive, drift, mean](./baselines.md)
 - [Linear regression: OLS, ridge, lasso, and lags](./regression.md)
 
+# Clustering
+
+- [k-means, k-Shape, and k-medoids](./clustering.md)
+
 # Features
 
 - [catch22 / catch24](./catch22.md)
@@ -36,6 +40,7 @@
 - [Moments, quantiles, rolling windows](./descriptive.md)
 - [ACF, PACF, and cross-correlation](./stats.md)
 - [Periodogram and Welch PSD](./spectral.md)
+- [Distances: DTW, soft-DTW, shape-based](./distances.md)
 
 # Evaluation
 
