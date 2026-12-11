@@ -70,6 +70,29 @@ The names are `arima`, `auto_arima`, `holt_winters`, `theta`, `stl`,
 `lag_regression`, `naive`, `seasonal_naive`, `drift`,
 `historic_average`, and `croston`.
 
+### What a model estimated
+
+`fit` takes the same arguments and keeps the fitted model, so you can
+see what it estimated, check its residuals, and forecast more than
+once without refitting:
+
+```python
+f = gt.fit(y, "auto_arima", period=12)
+f.params["order"], f.params["seasonal_order"]   # [1, 0, 3], [1, 1, 2]
+f.params["ar"], f.params["ar_se"]               # coefficients, standard errors
+f.params["aicc"]
+f.fitted, f.residuals                           # one value per observation
+gt.ljung_box(f.residuals, 24, fitted_params=7).p_value
+f.forecast(12), f.forecast(24, level=80)
+```
+
+`params` is a dict whose keys depend on the model. ARIMA gives its
+orders, coefficients with standard errors, `sigma2`,
+`log_likelihood`, `aic`, `aicc`, and `bic`. Holt-Winters gives its
+weights and final states, Theta its `alpha`, `intercept`, and
+`slope`, Croston its demand size, interval, and rate. An STL model
+reports its inner model.
+
 ### Backtesting
 
 `backtest` refits a model on each cross-validation fold and keeps the
@@ -178,9 +201,10 @@ p-value, and a boolean for the decision at the 5% level.
 |----------|-----------|
 | Is it stationary? | `adf`, `kpss`, `phillips_perron`, `zivot_andrews`, `ndiffs` |
 | Is it seasonal? | `detect_period`, `find_periods`, `seasonal_strength`, `qs_test`, `friedman_test`, `kruskal_wallis_test`, `ocsb`, `canova_hansen`, `nsdiffs` |
-| Are the residuals clean? | `ljung_box`, `arch_lm`, `jarque_bera`, `shapiro_wilk`, `lilliefors` |
-| Are two series related? | `granger_causality`, `engle_granger`, `ccf` |
-| Correlation | `acf`, `pacf`, `ccf` |
+| Are the residuals clean? | `ljung_box`, `arch_lm`, `breusch_pagan`, `white`, `jarque_bera`, `shapiro_wilk`, `lilliefors`, `kolmogorov_smirnov` |
+| Are two series related? | `granger_causality`, `engle_granger`, `johansen`, `ccf` |
+| Correlation | `acf`, `acf_confint`, `acovf`, `pacf`, `ccf` |
+| Which frequencies carry the power? | `periodogram`, `welch` |
 
 ```python
 gt.kpss(y).reject_stationarity
@@ -188,7 +212,10 @@ gt.ndiffs(y), gt.nsdiffs(y, 12)            # how many differences to take
 gt.ljung_box(residuals, 10, fitted_params=2).p_value
 gt.granger_causality(y, x, lags=2).causes  # does x help predict y?
 gt.engle_granger(y, x).cointegrated
+gt.johansen(np.column_stack([y, x, z])).rank   # how many long-run relationships
+gt.breusch_pagan(residuals, regressors).reject_homoskedasticity
 gt.acf(y, 24)                              # lags 0 to 24
+freqs, power = gt.welch(y, nperseg=256)    # as scipy.signal.welch
 
 m = gt.detect_period(y)                    # 12, or None when nothing repeats
 gt.ocsb(y, 12).seasonal_unit_root          # True: take a seasonal difference
@@ -221,6 +248,21 @@ gt.winkler_score(actual, fc.lower, fc.upper, level=95)
 gt.catch22(y)                      # {"DN_HistogramMode_5": ..., ...}
 gt.catch24(y, short_names=True)    # plus mean and standard deviation
 gt.catch22_batch(matrix)           # one row per series in, 22 columns out
+gt.catch22(y, features=["dfa", "trev"])                # only these two
+gt.catch22_batch(matrix, features=["dfa", "trev"])     # 2 columns out
+```
+
+Naming `features` skips the work the others need. Long and short
+names both work.
+
+Regressor columns for `linear_regression`, built from the time index:
+
+```python
+n = len(y)
+X = np.column_stack([gt.linear_trend(n), gt.fourier_terms(n, 12, 2)])
+X_next = np.column_stack([gt.linear_trend(6, start=n), gt.fourier_terms(6, 12, 2, start=n)])
+gt.seasonal_dummies(n, 12)         # 11 columns of 0 and 1
+gt.lag_matrix(y, [1, 12])          # .lags, .target, .start
 ```
 
 ### Regression
@@ -374,8 +416,36 @@ become fields of their own (`critical_1pct`, `critical_5pct`,
 `acf`. `period` from `gp.detect_period` is null for a group with no
 repeating pattern.
 
+`gp.welch`, `gp.periodogram`, and `gp.acf_confint` return a struct of
+two lists. `gp.johansen` takes the columns to test and returns `rank`
+plus lists with one entry per eigenvalue.
+
+`gp.fit` returns what a model estimated as one struct, with the keys of
+`gt.fit(...).params`. `gp.fitted` returns the one-step-ahead fitted
+values, one per row:
+
+```python
+df.group_by("store").agg(
+    gp.fit("sales", "auto_arima", period=12, by="month").alias("fit")
+).unnest("fit")
+# store | order | seasonal_order | period | ar | ma | ... | aicc | bic | n_obs
+
+df.with_columns(
+    residual=pl.col("sales") - gp.fitted("sales", "theta", period=12, by="month").over("store")
+)
+```
+
+`gp.linear_trend`, `gp.seasonal_dummies`, and `gp.fourier_terms` build
+regressor columns from the row index. They take no `by`, so sort by
+time first:
+
+```python
+df.sort("month").with_columns(gp.linear_trend(), *gp.fourier_terms(12, 2))
+# adds trend | sin_1 | cos_1 | sin_2 | cos_2
+```
+
 `gp.catch22` and `gp.catch24` return a struct with one field per
-feature:
+feature. `features=[...]` keeps only the ones named:
 
 ```python
 df.group_by("store").agg(gp.catch22("sales", by="month", short_names=True).alias("f")).unnest("f")
@@ -462,8 +532,8 @@ a fill can't reach stays as it was.
 
 ### Only on arrays
 
-The fitted transform classes, `backtest`, the split functions, and
-`catch22_batch` have no expression. To backtest per group, call
+The fitted transform classes, `backtest`, the split functions,
+`lag_matrix`, and `catch22_batch` have no expression. To backtest per group, call
 `gt.backtest` on each group's array, for example from
 `DataFrame.partition_by`.
 

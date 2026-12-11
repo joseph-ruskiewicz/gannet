@@ -221,8 +221,10 @@ pub struct ArimaFit {
     /// order they were passed). Empty when the model was fitted without
     /// exogenous inputs.
     pub beta: Vec<f64>,
-    /// Standard error of the intercept. `NaN` when the Hessian
-    /// inversion failed (rare; near a stationarity boundary). All
+    /// Standard error of the intercept. `NaN` when the model has no
+    /// constant, when an exog fit is differenced (differencing removes
+    /// the level), or when the Hessian inversion failed (rare; near a
+    /// stationarity boundary). All
     /// `*_se` fields are computed in the natural parameter space via
     /// the numerical Hessian of the Kalman concentrated log-likelihood
     /// at the optimum — same convention as R's `var.coef`.
@@ -255,13 +257,14 @@ pub struct ArimaFit {
     pub aicc: f64,
     /// Bayesian Information Criterion.
     pub bic: f64,
-    /// In-sample fitted values on the *original* (un-differenced) scale,
-    /// same length as the input series. The first `d + max(p, q)`
-    /// entries are start-up zeros.
+    /// In-sample one-step-ahead fitted values on the *original*
+    /// (un-differenced) scale, same length as the input series. Each is
+    /// the forecast of `y[t]` from the observations before it. The
+    /// first `d + D·m` entries, which differencing consumes, are the
+    /// observations themselves.
     pub fitted: Vec<f64>,
-    /// Residuals `y - fitted`, same length as the input series. The
-    /// first `d + max(p, q)` entries are start-up zeros (no model output
-    /// yet).
+    /// Residuals `y - fitted`, same length as the input series: the
+    /// one-step errors. The first `d + D·m` entries are zero.
     pub residuals: Vec<f64>,
     /// Number of effective observations used in the CSS objective
     /// (`n - d - max(p, q)`).
@@ -616,9 +619,17 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
         .collect();
     let last_obs: Vec<f64> = e[n.saturating_sub(total_diff)..].to_vec();
 
+    // Differencing removes a level, so it can't be estimated from the
+    // differenced likelihood.
+    let role = if total_diff == 0 {
+        InterceptRole::Level
+    } else {
+        InterceptRole::Fixed
+    };
     let ses = standard_errors(
         y,
         exog,
+        role,
         beta0_final,
         &beta_final,
         &phi,
@@ -889,9 +900,15 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
         .collect();
     let last_obs: Vec<f64> = y[n.saturating_sub(total_diff)..].to_vec();
 
+    let role = if opts.include_constant {
+        InterceptRole::DifferencedMean
+    } else {
+        InterceptRole::Fixed
+    };
     let ses = standard_errors(
         y,
         &[],
+        role,
         intercept,
         &[],
         &phi,
@@ -1183,11 +1200,15 @@ fn full_diff_polynomial(d: usize, big_d: usize, m: usize) -> Vec<f64> {
     poly
 }
 
-/// In-sample integration: reconstruct y from its full differencing.
-/// Given the original `y` (length n) and the centered + differenced
-/// fitted values `w` (length n - d - D·m), return a fitted-on-y-scale
-/// sequence (length n). The first `d + D·m` entries are populated from
-/// `y` itself (we have no model for them).
+/// In-sample integration: one-step-ahead fitted values on the scale of
+/// `y`. Given the original `y` (length n) and the fitted values `w` of
+/// its fully differenced series (length n - d - D·m), return a sequence
+/// of length n. The first `d + D·m` entries are `y` itself (there is no
+/// model for them).
+///
+/// Each fitted value is built from the observations before it, not from
+/// earlier fitted values, so `y − fitted` is the one-step error of the
+/// differenced series and errors don't pile up along the series.
 fn full_integrate_in_sample(y: &[f64], w: &[f64], d: usize, big_d: usize, m: usize) -> Vec<f64> {
     let total_diff = d + big_d * m;
     if total_diff == 0 {
@@ -1196,11 +1217,12 @@ fn full_integrate_in_sample(y: &[f64], w: &[f64], d: usize, big_d: usize, m: usi
     let n = y.len();
     let p_coeffs = full_diff_polynomial(d, big_d, m);
     let mut out = y[..total_diff].to_vec();
-    for i in 0..w.len() {
-        // y_t = w_t − Σ_{k=1..total_diff} p_k · y_{t-k}.
-        let mut y_t = w[i];
+    for (i, &w_t) in w.iter().enumerate() {
+        // ŷ_t = ŵ_t − Σ_{k=1..total_diff} p_k · y_{t-k}.
+        let t = total_diff + i;
+        let mut y_t = w_t;
         for k in 1..=total_diff {
-            y_t -= p_coeffs[k] * out[out.len() - k];
+            y_t -= p_coeffs[k] * y[t - k];
         }
         out.push(y_t);
     }
@@ -1407,6 +1429,19 @@ struct ArimaSes {
     seasonal_theta: Vec<f64>,
 }
 
+/// How the intercept enters the likelihood behind [`standard_errors`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InterceptRole {
+    /// The mean of the differenced series: a level when nothing is
+    /// differenced, a drift otherwise.
+    DifferencedMean,
+    /// A level under the regressors, with nothing differenced.
+    Level,
+    /// Not estimated, or wiped out by differencing. It gets no standard
+    /// error and stays out of the Hessian.
+    Fixed,
+}
+
 /// Compute coefficient standard errors via the numerical Hessian of
 /// the Kalman concentrated log-likelihood at the optimum, evaluated in
 /// the *natural* parameter space (no PACF reparameterisation). The
@@ -1420,10 +1455,15 @@ struct ArimaSes {
 /// — typically when the optimum sits near a stationarity boundary,
 /// where the likelihood surface is flat and the finite-difference
 /// Hessian is ill-conditioned.
+///
+/// `role` says how the intercept enters the likelihood. Getting it
+/// wrong makes the likelihood flat in the intercept, which leaves the
+/// Hessian singular and every standard error NaN.
 #[allow(clippy::too_many_arguments)]
 fn standard_errors(
     y: &[f64],
     exog: &[&[f64]],
+    role: InterceptRole,
     beta0: f64,
     beta: &[f64],
     phi: &[f64],
@@ -1461,32 +1501,62 @@ fn standard_errors(
         let phi_s = &v[1 + k + p..1 + k + p + big_p];
         let theta = &v[1 + k + p + big_p..1 + k + p + big_p + q];
         let theta_s = &v[1 + k + p + big_p + q..];
+        let level = if role == InterceptRole::DifferencedMean {
+            0.0
+        } else {
+            beta0
+        };
         let mut e = vec![0.0f64; n];
         for i in 0..n {
-            e[i] = y[i] - beta0;
+            e[i] = y[i] - level;
             for j in 0..k {
                 e[i] -= beta[j] * exog[j][i];
             }
         }
-        let w_e = full_difference(&e, d, big_d, mm);
+        let mut w_e = full_difference(&e, d, big_d, mm);
+        if role == InterceptRole::DifferencedMean {
+            for w in &mut w_e {
+                *w -= beta0;
+            }
+        }
         let total_ar = convolve_ar(phi, phi_s, mm);
         let total_ma = convolve_ma(theta, theta_s, mm);
-        kalman::concentrated_neg_loglik(&w_e, &total_ar, &total_ma)
+        // The objective is −2 × the log-likelihood up to a constant.
+        // Halve it, or every variance comes out half its size.
+        0.5 * kalman::concentrated_neg_loglik(&w_e, &total_ar, &total_ma)
     };
 
-    let hessian = numerical_hessian(&nat_nll, &x);
-    let ses_flat = match crate::linalg::invert_spd(&hessian, total, 0.0) {
-        Some(cov) => (0..total)
-            .map(|i| {
-                let v = cov[i * total + i];
-                if v.is_finite() && v > 0.0 {
-                    v.sqrt()
-                } else {
-                    f64::NAN
-                }
-            })
-            .collect::<Vec<f64>>(),
-        None => vec![f64::NAN; total],
+    let spread = |cov: Option<Vec<f64>>, size: usize| -> Vec<f64> {
+        match cov {
+            Some(cov) => (0..size)
+                .map(|i| {
+                    let v = cov[i * size + i];
+                    if v.is_finite() && v > 0.0 {
+                        v.sqrt()
+                    } else {
+                        f64::NAN
+                    }
+                })
+                .collect(),
+            None => vec![f64::NAN; size],
+        }
+    };
+    let ses_flat = if role == InterceptRole::Fixed {
+        // Hold the intercept where it is and differentiate the rest.
+        let rest = total - 1;
+        let held = |v: &[f64]| -> f64 {
+            let mut full = Vec::with_capacity(total);
+            full.push(x[0]);
+            full.extend_from_slice(v);
+            nat_nll(&full)
+        };
+        let hessian = numerical_hessian(&held, &x[1..]);
+        let mut ses = vec![f64::NAN];
+        ses.extend(spread(crate::linalg::invert_spd(&hessian, rest, 0.0), rest));
+        ses
+    } else {
+        let hessian = numerical_hessian(&nat_nll, &x);
+        spread(crate::linalg::invert_spd(&hessian, total, 0.0), total)
     };
 
     let mut idx = 0;

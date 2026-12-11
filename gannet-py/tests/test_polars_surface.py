@@ -649,8 +649,12 @@ def test_both_surfaces_cover_the_same_functions():
         "catch22_batch", "CATCH22_NAMES", "CATCH24_NAMES",
         # Result types.
         "Forecast", "Decomposition", "MstlDecomposition", "Regression", "LagRegression",
+        "Fit", "Spectrum", "LagMatrix",
+        # Drops rows, and a lag is `pl.col(...).shift(k)` already.
+        "lag_matrix",
     }
-    polars_only = {"box_cox_lambda", "yeo_johnson_lambda"}
+    # The fitted values are an attribute of `Fit` on the NumPy side.
+    polars_only = {"box_cox_lambda", "yeo_johnson_lambda", "fitted"}
     results = {name for name in gt.__all__ if name.endswith("Result")} | {"PeriodCandidate"}
     assert set(gt.__all__) - set(gp.__all__) - results == numpy_only
     assert set(gp.__all__) - set(gt.__all__) == polars_only

@@ -37,6 +37,75 @@ def forecast(
     return _forecast(y, _spec.model_spec(model, params), steps, level)
 
 
+class Fit:
+    """A model fitted to one series: what it estimated, how it tracked
+    the data, and forecasts from it.
+
+    ``params`` holds what was estimated, by name. Which names depends
+    on the model:
+
+    - ``arima`` and ``auto_arima``: ``order`` as ``[p, d, q]``,
+      ``seasonal_order`` as ``[P, D, Q]``, ``period``, the coefficients
+      ``ar``, ``ma``, ``seasonal_ar``, ``seasonal_ma``, and
+      ``intercept``, each with standard errors under ``*_se``, then
+      ``sigma2``, ``log_likelihood``, ``aic``, ``aicc``, ``bic``, and
+      ``n_obs``.
+    - ``holt_winters``: the weights ``alpha``, ``beta``, ``gamma``, and
+      ``phi``, the final ``level``, ``trend``, and ``seasonal`` states,
+      and ``sse``.
+    - ``theta``: ``theta``, ``alpha``, ``initial_level``,
+      ``intercept``, ``slope``, and ``sigma``.
+    - ``naive``, ``seasonal_naive``, ``drift``, ``historic_average``:
+      ``sigma`` and ``slope``.
+    - ``croston``: ``alpha``, ``interval_alpha``, ``demand_size``,
+      ``interval``, ``probability``, and ``rate``.
+    - ``lag_regression``: ``intercept``, ``coefficients``,
+      ``std_errors``, ``r_squared``, ``adj_r_squared``, and ``sigma2``.
+    - ``stl``: those of its inner model.
+    """
+
+    def __init__(self, model: str, inner: _internal.FittedModel) -> None:
+        self._inner = inner
+        #: The model's name.
+        self.model: str = model
+        #: What was estimated, by name.
+        self.params: dict[str, Any] = inner.details()
+        #: One-step-ahead fitted values, one per observation. NaN where
+        #: the model has no value yet. An ARIMA repeats the observation
+        #: over the rows its differencing uses up, so the residual
+        #: there is zero.
+        self.fitted: np.ndarray = inner.fitted()
+        #: The observations minus ``fitted``.
+        self.residuals: np.ndarray = inner.residuals()
+
+    def forecast(self, steps: int, *, level: float = 95.0) -> Forecast:
+        """Forecast ``steps`` ahead without refitting. Croston has no
+        interval, so its ``lower`` and ``upper`` are NaN."""
+        return Forecast(*self._inner.forecast(int(steps), float(level)))
+
+    def __repr__(self) -> str:
+        return f"Fit(model={self.model!r}, n={len(self.fitted)})"
+
+
+def fit(y: ArrayLike, model: ModelLike, /, **params: Any) -> Fit:
+    """Fit ``model`` and keep the result.
+
+    Use this in place of :func:`forecast` to see what a model
+    estimated, to check its residuals, or to forecast several horizons
+    from one fit::
+
+        f = fit(y, "auto_arima", period=12)
+        f.params["order"], f.params["aicc"]
+        ljung_box(f.residuals, lags=24)
+        f.forecast(12)
+
+    ``model`` is a name with its settings as keyword arguments, or a
+    :class:`Model`. See :class:`Fit` for what each model reports.
+    """
+    spec = _spec.model_spec(model, params)
+    return Fit(spec["model"], _internal.fit_model(_series(y), json.dumps(spec)))
+
+
 def arima_forecast(
     y: ArrayLike,
     steps: int,
@@ -425,12 +494,14 @@ def backtest(
 __all__ = [
     "Backtest",
     "BacktestFold",
+    "Fit",
     "Model",
     "arima_forecast",
     "backtest",
     "croston_forecast",
     "drift_forecast",
     "expanding_window_split",
+    "fit",
     "forecast",
     "historic_average_forecast",
     "holt_winters_forecast",

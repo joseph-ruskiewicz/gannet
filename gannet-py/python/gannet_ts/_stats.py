@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -57,6 +58,80 @@ def ccf(x: ArrayLike, y: ArrayLike, nlags: int | None = None) -> Array:
     ``k = 0..nlags``. Matches statsmodels' ``ccf(x, y,
     adjusted=False)``. For negative lags, swap the arguments."""
     return _run2("ccf", x, y, lags=nlags)["value"]
+
+
+def acovf(y: ArrayLike, nlags: int | None = None) -> Array:
+    """Autocovariance at lags ``0..nlags``, dividing by ``n`` at every
+    lag. Matches statsmodels' ``acovf``. ``nlags`` defaults as in
+    :func:`acf`."""
+    return _run("acovf", y, lags=nlags)["value"]
+
+
+def acf_confint(y: ArrayLike, nlags: int | None = None, *, alpha: float = 0.05) -> Array:
+    """Confidence band for :func:`acf` by Bartlett's formula.
+
+    Returns ``nlags + 1`` rows of ``(lower, upper)``, matching the
+    second value of statsmodels' ``acf(y, alpha=alpha)``. ``alpha`` is
+    one minus the coverage: 0.05 for a 95% band. Lag 0 is ``(1, 1)``.
+    """
+    band = _run("acf_confint", y, lags=nlags, alpha=float(alpha))
+    return np.column_stack([band["lower"], band["upper"]])
+
+
+# ---- spectra ---------------------------------------------------------------
+
+
+class Spectrum(NamedTuple):
+    """A one-sided power spectral density. Unpacks as ``freqs,
+    power``."""
+
+    #: Frequency of each bin, from 0 to ``fs / 2``.
+    freqs: np.ndarray
+    #: Power density at each frequency.
+    power: np.ndarray
+
+
+def periodogram(y: ArrayLike, *, fs: float = 1.0) -> Spectrum:
+    """The periodogram: power at each frequency from one transform of
+    the whole series, with the mean removed. Matches
+    ``scipy.signal.periodogram``.
+
+    ``fs`` is the number of samples per unit of time. At 1 the
+    frequencies are in cycles per observation, so a peak at 1/12 is a
+    12-step cycle. For a smoother estimate, use :func:`welch`.
+    """
+    return Spectrum(**_run("periodogram", y, fs=float(fs)))
+
+
+def welch(
+    y: ArrayLike,
+    *,
+    fs: float = 1.0,
+    nperseg: int = 256,
+    noverlap: int | None = None,
+    window: str = "hann",
+    detrend: str = "constant",
+) -> Spectrum:
+    """Welch's power spectral density: the average periodogram of
+    overlapping segments. Matches ``scipy.signal.welch``.
+
+    Longer segments (``nperseg``) separate nearby frequencies better
+    and leave fewer segments to average. ``noverlap`` defaults to half
+    a segment. ``window`` is ``"hann"``, ``"hamming"``, ``"blackman"``,
+    or ``"boxcar"``. ``detrend`` is ``"constant"`` (remove each
+    segment's mean), ``"linear"``, or ``"none"``.
+    """
+    return Spectrum(
+        **_run(
+            "welch",
+            y,
+            fs=float(fs),
+            nperseg=int(nperseg),
+            noverlap=noverlap,
+            window=window,
+            detrend=detrend,
+        )
+    )
 
 
 # ---- decomposition ---------------------------------------------------------
@@ -282,6 +357,60 @@ def lilliefors(x: ArrayLike) -> NormalityResult:
     return NormalityResult(**_run("lilliefors", x))
 
 
+def kolmogorov_smirnov(x: ArrayLike, *, mean: float = 0.0, std: float = 1.0) -> NormalityResult:
+    """Kolmogorov-Smirnov test against a normal distribution with a
+    known ``mean`` and ``std``. Matches ``scipy.stats.kstest(x, "norm",
+    args=(mean, std))``.
+
+    The mean and the standard deviation must come from outside the
+    data. If you estimated them from ``x``, use :func:`lilliefors`,
+    which corrects for that.
+    """
+    return NormalityResult(**_run("kolmogorov_smirnov", x, mean=float(mean), std_dev=float(std)))
+
+
+@dataclass(frozen=True)
+class HeteroskedasticityResult:
+    """Result of a Breusch-Pagan or White test. The null hypothesis is
+    a constant variance."""
+
+    statistic: float
+    p_value: float
+    df: int
+    #: True when a constant variance is rejected at the 5% level.
+    reject_homoskedasticity: bool
+
+
+def _against(name: str, residuals: ArrayLike, exog: ArrayLike, **fields: Any) -> dict[str, Any]:
+    residuals, exog = _series(residuals), _matrix(exog)
+    if exog.shape[0] != len(residuals):
+        raise ValueError(f"exog has {exog.shape[0]} rows but there are {len(residuals)} residuals")
+    spec = _spec.test(name, n_series=exog.shape[1] + 1, **fields)
+    return _internal.run_test(json.dumps(spec), residuals, _flat(exog), exog.shape[1])
+
+
+def breusch_pagan(
+    residuals: ArrayLike, exog: ArrayLike, *, form: str = "koenker"
+) -> HeteroskedasticityResult:
+    """Breusch-Pagan test: does the variance of the residuals move with
+    the regressors?
+
+    ``exog`` holds the regressors, one per column, without a constant.
+    ``form`` is ``"koenker"`` (the studentized version, the default in
+    statsmodels' ``het_breuschpagan`` and R's ``bptest``) or
+    ``"original"``, which is right only for normal errors.
+    """
+    return HeteroskedasticityResult(**_against("breusch_pagan", residuals, exog, form=form))
+
+
+def white(residuals: ArrayLike, exog: ArrayLike) -> HeteroskedasticityResult:
+    """White's test for heteroskedasticity. Like :func:`breusch_pagan`,
+    with the squares and cross-products of the regressors added, so it
+    also catches a variance that depends on them in a curved way.
+    Matches statsmodels' ``het_white``."""
+    return HeteroskedasticityResult(**_against("white", residuals, exog))
+
+
 def arch_lm(residuals: ArrayLike, *, lags: int | None = None) -> ArchLmResult:
     """Engle's ARCH-LM test for a variance that clusters over time.
     ``lags`` defaults to ``min(10, n // 5)``."""
@@ -432,6 +561,60 @@ def engle_granger(
     return CointegrationResult(critical_values=_critical(fields), **fields)
 
 
+@dataclass(frozen=True)
+class JohansenResult:
+    """Result of a Johansen cointegration test on ``k`` series."""
+
+    #: The number of cointegrating relationships, by the trace test at
+    #: the 95% level.
+    rank: int
+    #: Eigenvalues, largest first.
+    eigenvalues: np.ndarray
+    #: Entry ``r`` tests "at most ``r`` relationships".
+    trace_statistics: np.ndarray
+    #: One row per statistic, with the 90%, 95%, and 99% values.
+    trace_critical_values: np.ndarray
+    #: Entry ``r`` tests "exactly ``r``" against "exactly ``r + 1``".
+    max_eigen_statistics: np.ndarray
+    max_eigen_critical_values: np.ndarray
+    #: One row per eigenvalue. The first ``rank`` rows are the
+    #: cointegrating vectors.
+    eigenvectors: np.ndarray
+
+
+def johansen(series: ArrayLike, *, trend: str = "c", lags: int = 1) -> JohansenResult:
+    """Johansen's test for cointegration among several series. Matches
+    statsmodels' ``coint_johansen``.
+
+    ``series`` has one column per series, 2 to 12 of them. ``lags`` is
+    the number of lagged differences in the model. ``trend`` is ``"n"``
+    (nothing), ``"c"`` (a constant, the usual choice), or ``"ct"`` (a
+    constant and a trend).
+
+    A ``rank`` of 0 means no cointegration. A rank of ``k`` means the
+    series were stationary to begin with.
+    """
+    columns = _matrix(series)
+    k = columns.shape[1]
+    spec = _spec.test("johansen", regression=trend, lags=int(lags), n_series=k)
+    flat = _flat(columns)
+    n = columns.shape[0]
+    f = _internal.run_test(json.dumps(spec), flat[:n], flat[n:], k - 1)
+
+    def table(prefix: str) -> np.ndarray:
+        return np.column_stack([f[f"{prefix}_critical_{level}pct"] for level in (90, 95, 99)])
+
+    return JohansenResult(
+        rank=f["rank"],
+        eigenvalues=f["eigenvalues"],
+        trace_statistics=f["trace_statistics"],
+        trace_critical_values=table("trace"),
+        max_eigen_statistics=f["max_eigen_statistics"],
+        max_eigen_critical_values=table("max_eigen"),
+        eigenvectors=f["eigenvectors"].reshape(k, k),
+    )
+
+
 # ---- features --------------------------------------------------------------
 
 #: The catch22 feature names, in the order of the values.
@@ -441,11 +624,22 @@ CATCH22_NAMES: tuple[str, ...] = tuple(_internal.catch_names(False, False))
 CATCH24_NAMES: tuple[str, ...] = tuple(_internal.catch_names(True, False))
 
 
-def catch22(y: ArrayLike, *, short_names: bool = False) -> dict[str, float]:
+def _names(features: Iterable[str] | None) -> list[str] | None:
+    return None if features is None else [str(name) for name in features]
+
+
+def catch22(
+    y: ArrayLike, *, short_names: bool = False, features: Iterable[str] | None = None
+) -> dict[str, float]:
     """The 22 canonical time-series features of Lubba et al. (2019), by
     name. Matches ``pycatch22``. ``short_names`` uses its short
-    names."""
-    return _run("catch22", y, short_names=bool(short_names))
+    names.
+
+    ``features`` computes only the ones named, by long or short name,
+    and skips the work the others need. The names of the two catch24
+    extras are accepted too.
+    """
+    return _run("catch22", y, short_names=bool(short_names), features=_names(features))
 
 
 def catch24(y: ArrayLike, *, short_names: bool = False) -> dict[str, float]:
@@ -453,18 +647,25 @@ def catch24(y: ArrayLike, *, short_names: bool = False) -> dict[str, float]:
     return _run("catch24", y, short_names=bool(short_names))
 
 
-def catch22_batch(x: ArrayLike, *, catch24: bool = False) -> Array:
+def catch22_batch(
+    x: ArrayLike, *, catch24: bool = False, features: Iterable[str] | None = None
+) -> Array:
     """catch22 for many series at once, in parallel.
 
     ``x`` has one series per row. The result has one row per series and
     one column per feature, in the order of ``CATCH22_NAMES`` (or
     ``CATCH24_NAMES`` with ``catch24=True``).
+
+    ``features`` computes only the ones named, by long or short name,
+    with one column each in the order given.
     """
     rows = np.ascontiguousarray(x, dtype=np.float64)
     if rows.ndim != 2:
         raise ValueError(f"expected a two-dimensional matrix, got shape {rows.shape}")
-    flat = _internal.catch_batch(rows, bool(catch24))
-    return flat.reshape(rows.shape[0], 24 if catch24 else 22)
+    names = _names(features)
+    flat = _internal.catch_batch(rows, bool(catch24), names)
+    columns = len(names) if names is not None else 24 if catch24 else 22
+    return flat.reshape(rows.shape[0], columns)
 
 
 __all__ = [
@@ -474,6 +675,8 @@ __all__ = [
     "CanovaHansenResult",
     "CointegrationResult",
     "GrangerResult",
+    "HeteroskedasticityResult",
+    "JohansenResult",
     "KpssResult",
     "LjungBoxResult",
     "MstlDecomposition",
@@ -481,9 +684,13 @@ __all__ = [
     "PeriodCandidate",
     "PhillipsPerronResult",
     "SeasonalityResult",
+    "Spectrum",
     "ZivotAndrewsResult",
     "acf",
+    "acf_confint",
+    "acovf",
     "arch_lm",
+    "breusch_pagan",
     "canova_hansen",
     "catch22",
     "catch22_batch",
@@ -494,6 +701,8 @@ __all__ = [
     "friedman_test",
     "granger_causality",
     "jarque_bera",
+    "johansen",
+    "kolmogorov_smirnov",
     "kpss",
     "kruskal_wallis_test",
     "lilliefors",
@@ -502,10 +711,13 @@ __all__ = [
     "ndiffs",
     "nsdiffs",
     "pacf",
+    "periodogram",
     "phillips_perron",
     "qs_test",
     "seasonal_decompose",
     "seasonal_strength",
     "shapiro_wilk",
+    "welch",
+    "white",
     "zivot_andrews",
 ]
