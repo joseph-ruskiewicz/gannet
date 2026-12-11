@@ -2,7 +2,7 @@
 name = "gannet-py"
 version = "0.1.1"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 description = "Python bindings for gannet, published on PyPI as gannet-ts"
 repository = "https://github.com/joseph-ruskiewicz/gannet"
