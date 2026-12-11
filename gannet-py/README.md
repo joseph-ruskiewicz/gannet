@@ -661,7 +661,7 @@ cd gannet-py
 python -m venv .venv && source .venv/bin/activate
 pip install maturin polars pytest
 # the tests compare against these
-pip install pandas scipy scikit-learn statsmodels statsforecast arch pycatch22
+pip install -r tests/requirements.txt
 maturin develop --release
 pytest tests
 ```
