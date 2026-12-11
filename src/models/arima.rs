@@ -30,7 +30,7 @@ use crate::validation::check_finite;
 
 mod auto;
 mod kalman;
-mod lbfgs;
+pub(crate) mod lbfgs;
 pub(crate) mod nelder_mead;
 mod transform;
 

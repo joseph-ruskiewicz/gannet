@@ -460,3 +460,71 @@ pub enum RegressionError {
     #[error("lambda must be finite and >= 0; got {0}")]
     InvalidLambda(f64),
 }
+
+/// Errors returned by the distances in [`crate::stats`].
+#[derive(Debug, Error, PartialEq)]
+pub enum DistanceError {
+    /// A series had no observations.
+    #[error("series is empty")]
+    Empty,
+    /// The input contained NaN or infinite values.
+    #[error("input contains non-finite values")]
+    NonFinite,
+    /// Two series had to be the same length and were not.
+    #[error("series length mismatch: expected {expected}, got {got}")]
+    LengthMismatch {
+        /// Length of the first series.
+        expected: usize,
+        /// Length of the series that differed.
+        got: usize,
+    },
+    /// A value was so large that squaring it could overflow.
+    #[error("input values must not exceed 1e140 in magnitude")]
+    TooLarge,
+    /// The soft-DTW smoothing was zero, negative, not finite, or so
+    /// small that its reciprocal overflows.
+    #[error("gamma must be finite and > 0; got {0}")]
+    InvalidGamma(f64),
+}
+
+/// Errors returned by the models in [`crate::models::clustering`].
+#[derive(Debug, Error, PartialEq)]
+pub enum ClusteringError {
+    /// A series was empty, non-finite, or the wrong length, or the
+    /// metric's parameters were invalid.
+    #[error(transparent)]
+    Distance(#[from] DistanceError),
+    /// `k` was zero.
+    #[error("k must be >= 1")]
+    InvalidK,
+    /// There were fewer series than clusters.
+    #[error("too few series: needs >= {k}, got {n}")]
+    TooFewSeries {
+        /// Number of series supplied.
+        n: usize,
+        /// Number of clusters requested.
+        k: usize,
+    },
+    /// Fewer than `k` of the series were distinct, so `k` clusters
+    /// cannot each hold something different.
+    #[error("fewer than {k} distinct series; lower k or drop the duplicates")]
+    TooFewDistinctSeries {
+        /// Number of clusters requested.
+        k: usize,
+    },
+    /// The model cannot use this metric.
+    #[error("{0}")]
+    UnsupportedMetric(&'static str),
+    /// A distance matrix was not square, was not symmetric where it has
+    /// to be, held a negative or non-finite entry, or had a non-zero
+    /// diagonal.
+    #[error("distance matrix must be square and symmetric, with finite, non-negative entries and a zero diagonal")]
+    InvalidMatrix,
+    /// Labels and data disagreed in length, or the labels did not form
+    /// at least two clusters where two are needed.
+    #[error("{0}")]
+    InvalidLabels(&'static str),
+    /// Weights were the wrong length, negative, non-finite, or all zero.
+    #[error("weights must match the series in number, be finite and >= 0, and not all be zero")]
+    InvalidWeights,
+}
