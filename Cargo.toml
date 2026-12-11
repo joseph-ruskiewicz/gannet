@@ -87,6 +87,10 @@ name = "catch22_features"
 required-features = ["catch22"]
 
 [[example]]
+name = "catch22_fingerprint"
+required-features = ["catch22"]
+
+[[example]]
 name = "decomposition"
 required-features = ["models"]
 
