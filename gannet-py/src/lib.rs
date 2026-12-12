@@ -7,6 +7,7 @@
 
 mod clustering;
 mod core;
+mod datasets;
 mod expressions;
 
 // No `pyo3_polars::PolarsAllocator` here yet. In pyo3-polars 0.28.0 its
@@ -719,6 +720,7 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(catch_batch, m)?)?;
     m.add_function(wrap_pyfunction!(catch_names, m)?)?;
     clustering::register(m)?;
+    datasets::register(m)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

@@ -25,6 +25,7 @@ functions in `gannet::stats`, the forecast metrics in
 | `spectral` | yes | `realfft` | The [periodogram, Welch PSD, and FFT helpers](./spectral.md) in `gannet::stats`. |
 | `arrow` | no | `arrow ^59` | The [`arrow_compat`](./arrow.md) adapters (`Float64Array` / `RecordBatch` in, same out) and the SIMD batched-LOESS kernel used by `loess_batch`. Turns on `models`. |
 | `polars` | no | `polars ^0.54` | The [`polars_compat`](./polars.md) adapters (`Series` / `DataFrame` in, same out). Turns on `models`. |
+| `datasets` | no | nothing | [`gannet::datasets`](./datasets.md): small classic series and a labeled generator, compiled into the crate. |
 
 To build only one part, switch the defaults off:
 
