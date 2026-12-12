@@ -651,7 +651,8 @@ It covers `standardize`, `min_max_scale`, `robust_scale`,
 ### Backtesting
 
 `gp.backtest` takes the settings of `gt.backtest` and returns one row
-per fold and step ahead: `fold`, `step`, `actual`, `forecast`, the
+per test observation: `fold`, `step` (1-based position in the test window),
+`lead` (steps from the training cutoff, including the gap), `actual`, `forecast`, the
 timestamp with `by`, and `lower` and `upper` with `level`. Score it
 with the metric expressions.
 
@@ -663,7 +664,7 @@ bt = (
     .unnest("bt")
 )
 bt.group_by("store").agg(smape=gp.smape("actual", "forecast"))   # one score per store
-bt.group_by("step").agg(mae=gp.mae("actual", "forecast"))        # accuracy by horizon
+bt.group_by("lead").agg(mae=gp.mae("actual", "forecast"))        # accuracy by horizon
 ```
 
 ### Only on arrays

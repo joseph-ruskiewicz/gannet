@@ -149,14 +149,15 @@ pub use error::{
 };
 #[cfg(feature = "models")]
 pub use models::{
-    arima, arima_with_exog, auto_arima, auto_holt_winters, backtest, backtest_with_intervals,
-    croston, drift, dynamic_theta, historic_average, holt_winters, kmeans, kmedoids, kshape,
-    lag_regression, lag_regression_with_exog, lasso, linear_regression, naive, ridge,
-    seasonal_naive, stl_forecast, theta, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts,
-    AutoHoltWintersOpts, Backtest, BacktestFold, Baseline, BaselineFit, CrostonFit, CrostonOpts,
-    CrostonVariant, ForecastResult, Forecaster, HoltWintersFit, HoltWintersOpts, KMeansFit,
-    KMeansOpts, KMedoidsFit, KMedoidsInit, KMedoidsOpts, KShapeFit, KShapeOpts, LagRegressionFit,
-    LagRegressionOpts, Penalty, RegressionFit, RegressionOpts, StlForecast, ThetaFit, ThetaOpts,
+    arima, arima_with_exog, auto_arima, auto_holt_winters, backtest, backtest_with_exog,
+    backtest_with_intervals, croston, drift, dynamic_theta, historic_average, holt_winters, kmeans,
+    kmedoids, kshape, lag_regression, lag_regression_with_exog, lasso, linear_regression, naive,
+    ridge, seasonal_naive, stl_forecast, theta, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts,
+    AutoHoltWintersOpts, Backtest, BacktestError, BacktestFold, Baseline, BaselineFit, CrostonFit,
+    CrostonOpts, CrostonVariant, ForecastInputError, ForecastResult, Forecaster, HoltWintersFit,
+    HoltWintersOpts, KMeansFit, KMeansOpts, KMedoidsFit, KMedoidsInit, KMedoidsOpts, KShapeFit,
+    KShapeOpts, LagRegressionFit, LagRegressionOpts, Penalty, RegressionFit, RegressionOpts,
+    StlForecast, ThetaFit, ThetaOpts,
 };
 pub use transforms::{
     backward_fill, box_cox, center, deseasonalize, detrend, difference, ewma,

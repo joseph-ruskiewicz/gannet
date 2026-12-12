@@ -112,20 +112,21 @@ let cv = ExpandingWindowSplit::new(48, 12);
 let bt = backtest(&y, cv.split_iter(y.len()), |train| theta(train, ThetaOpts::new()))?;
 let per_fold = bt.scores(mae);              // one score per fold
 let overall = bt.mean_score(rmse);
-let by_lead = bt.scores_by_horizon(mae);    // entry h: h + 1 steps ahead
+let by_lead = bt.scores_by_lead(mae);       // (steps from training cutoff, score)
 
 let bt = backtest_with_intervals(&y, cv.split_iter(y.len()), 0.05, |train| {
     theta(train, ThetaOpts::new())
 })?;
 let hit_rate = bt.coverage();               // want about 0.95
 let interval_score = bt.winkler_score();
-# Ok::<(), gannet::ThetaError>(())
+# Ok::<(), gannet::BacktestError<gannet::ThetaError>>(())
 ```
 
 The closure takes the training slice and returns any fitted model that
 implements `Forecaster`: ARIMA, Holt-Winters, Theta, a baseline, or an
 `stl_forecast`. A plain function such as `drift` works too. The first
-fit error ends the run and is returned.
+fit error ends the run as `BacktestError::Fit`. Invalid predictors return
+`BacktestError::Predictors`.
 
 `scores` and `mean_score` take any metric of `(actual, forecast)`. For
 one with more arguments, pass a closure:
@@ -136,6 +137,23 @@ another way.
 With a gap, the model still forecasts from the end of its training
 data. The forecasts that land in the gap are dropped, so each kept
 forecast is the right number of steps ahead.
+
+For ARIMAX, pass predictors aligned to the full series. The fitting closure
+receives each fold’s training rows. Forecasting uses future columns from the
+training cutoff through the test end, including any gap.
+
+```rust,no_run
+use gannet::{arima_with_exog, backtest_with_exog, ArimaOpts};
+# use gannet::splitters::ExpandingWindowSplit;
+# let (y, x) = (vec![0.0; 120], vec![0.0; 120]);
+let cv = ExpandingWindowSplit::new(48, 12).with_gap(2);
+let bt = backtest_with_exog(&y, &[&x], cv.split_iter(y.len()), Some(0.05),
+    |train, columns| arima_with_exog(train, columns, ArimaOpts::new(1, 0, 0)))?;
+# Ok::<(), gannet::BacktestError<gannet::ArimaError>>(())
+```
+
+`scores_by_horizon` groups by test-window position. Use `scores_by_lead`
+to pool by distance from training when folds have gaps.
 
 ## What `split` returns
 

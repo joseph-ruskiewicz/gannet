@@ -1,9 +1,8 @@
 # ARIMA / SARIMA / ARIMAX
 
-[`arima`] fits an ARIMA(p, d, q) model by Conditional Sum of Squares,
-exact Gaussian MLE via Kalman filter, or CSS-ML (CSS for initial values
-then MLE refinement). Seasonal SARIMA(p, d, q)(P, D, Q)[m] and
-exogenous regressors (ARIMAX) work through the same entry point.
+Use [`arima`] to fit a series from its own history. Use [`arima_with_exog`]
+to include external predictors. Both accept seasonal orders through
+`ArimaOpts::seasonal` and support the three estimation methods below.
 
 ```rust,no_run
 use gannet::{arima, ArimaOpts};
@@ -58,17 +57,26 @@ faster. Use `Css` unless you have a specific reason to want MLE.
 
 ## Forecasting
 
-```rust,no_run
-# use gannet::{arima, ArimaOpts};
-# let fit = arima(&y, ArimaOpts::new(1, 1, 1)).unwrap();
-let point = fit.forecast(24);                              // 24 points ahead
-let bands = fit.forecast_intervals_exog(&[], 0.05);        // 95% PI, no exog
-// bands.mean / variance / lower / upper are length-24 vectors.
+```rust
+use gannet::{arima, ArimaOpts};
+
+let y = [10., 12., 11., 13., 12., 15., 14., 13., 15., 17., 16., 18.];
+let fit = arima(&y, ArimaOpts::new(0, 1, 0))?;
+let bands = fit.forecast_with_intervals(24, 0.05);
+assert_eq!(bands.mean.len(), 24);
+assert_eq!(bands.variance.len(), 24);
+assert_eq!(bands.lower.len(), 24);
+assert_eq!(bands.upper.len(), 24);
+# Ok::<(), gannet::error::ArimaError>(())
 ```
 
-For ARIMAX you call [`arima_with_exog`] to fit and `forecast_exog` /
-`forecast_intervals_exog` to forecast — each takes a slice of regressor
-columns of length `steps`.
+For ARIMAX, pass one training column per predictor, each of length `y.len()`.
+Use `forecast_exog` or `forecast_intervals_exog` with future columns in
+the same order. Each future column must contain one value per forecast step.
+Use `try_forecast(steps, future)` or `try_forecast_with_intervals(steps, future, alpha)`
+to handle missing columns, incorrect lengths, or non-finite values as errors.
+The convenience methods panic on invalid predictor inputs. Pass explicit
+zero-filled columns to forecast a scenario with zero predictor values.
 
 ## What's in `ArimaFit`
 
@@ -77,7 +85,7 @@ columns of length `steps`.
 | `phi`, `theta` | AR / MA coefficients. |
 | `seasonal_phi`, `seasonal_theta` | Seasonal AR / MA coefficients. |
 | `beta` | Exogenous-regressor coefficients (empty for `arima`). |
-| `intercept` | Mean of the differenced series (or OLS intercept for ARIMAX). |
+| `intercept` | Mean of the differenced series when a constant is included. For ARIMAX, the level intercept from the joint fit. Differencing makes that intercept unidentifiable. |
 | `*_se` | Standard errors from the numerical Hessian of the objective the fit minimised: the conditional sum of squares for CSS, the Kalman likelihood otherwise. |
 | `sigma2` | Innovation variance. For CSS, the sum of squared innovations over the observations the recursion doesn't condition on. Otherwise the Kalman filter's estimate. |
 | `log_likelihood`, `aic`, `aicc`, `bic` | Gaussian log-likelihood and the criteria built on it. Conditional for CSS, exact for MLE and CSS-ML. They match R's `arima`. |
@@ -103,13 +111,14 @@ let fit = arima_with_exog(&y, exog, ArimaOpts::new(1, 1, 1))?;
 
 let temp_future:     Vec<f64> = vec![/* ... */];
 let humidity_future: Vec<f64> = vec![/* ... */];
-let fcst = fit.forecast_exog(&[&temp_future, &humidity_future]);
-# Ok::<(), gannet::ArimaError>(())
+let fcst = fit.try_forecast(temp_future.len(), &[&temp_future, &humidity_future])?;
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Fitting is joint MLE: `(β₀, β, φ, Φ, θ, Θ)` are estimated against the
-same likelihood, matching R's `arima(xreg = ...)` and statsmodels'
-`SARIMAX`.
+Ordinary least squares initializes the regression coefficients. The optimizer
+then fits the regression and ARIMA coefficients jointly using the selected
+method. This example uses the default, `Css`. Select `Mle` for Gaussian
+maximum likelihood or `CssMle` to initialize the likelihood fit with CSS.
 
 ## Errors
 
