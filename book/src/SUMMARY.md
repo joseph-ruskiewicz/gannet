@@ -59,6 +59,10 @@
 - [Apache Arrow](./arrow.md)
 - [Polars](./polars.md)
 
+# Data
+
+- [Bundled datasets](./datasets.md)
+
 # Reference
 
 - [statsmodels parity](./parity.md)

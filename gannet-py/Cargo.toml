@@ -12,7 +12,7 @@ name = "_internal"
 crate-type = ["cdylib"]
 
 [dependencies]
-gannet = { path = "..", default-features = false, features = ["models", "catch22", "spectral"] }
+gannet = { path = "..", default-features = false, features = ["models", "catch22", "spectral", "datasets"] }
 pyo3 = { version = "0.29", features = ["abi3-py310"] }
 numpy = "0.29"
 pyo3-polars = { version = "0.28", features = ["derive", "dtype-struct"] }

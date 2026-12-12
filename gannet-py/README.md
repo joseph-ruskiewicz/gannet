@@ -352,6 +352,27 @@ gt.silhouette_score(D, fit.labels)         # higher is better
 gt.adjusted_rand_index(fit.labels, classes)
 ```
 
+### Datasets
+
+A few classic series ship inside the package, so examples run with no
+file and no network. Each comes with its seasonal period, frequency,
+start date, and source.
+
+```python
+import gannet_ts.datasets as gd
+
+air = gd.air_passengers()        # 144 monthly values, air.period == 12
+gt.stl(air.values, air.period)
+gt.auto_arima_forecast(air.values, 12, period=air.period)
+
+gd.co2(); gd.sunspots(); gd.lynx(); gd.nile()
+gd.load("nile")                  # by name
+[d.name for d in gd.list_datasets()]
+
+d = gd.cbf(30, seed=0)           # Cylinder-Bell-Funnel: d.x is (90, 128), d.y the classes
+gt.kmeans(d.x, 3)
+```
+
 ## In Polars
 
 The same functions as expressions, under the same names. They run
