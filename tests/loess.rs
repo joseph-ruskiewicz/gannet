@@ -1,8 +1,8 @@
-//! Unit tests for `gannet::smoothing::loess`.
+//! Unit tests for `gannet::transforms::smoothing::loess`.
 
 use approx::assert_relative_eq;
 use gannet::error::LoessError;
-use gannet::smoothing::{loess, loess_at};
+use gannet::transforms::smoothing::{loess, loess_at};
 
 #[test]
 fn constant_signal_returns_constant() {

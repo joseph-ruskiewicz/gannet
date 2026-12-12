@@ -88,3 +88,49 @@ enabled, `arrow_compat::loess_batch` routes through a hand-rolled
 - `NonFinite` — `y` contains a `NaN` or `±Inf`. Clean the input first
   (see [transforms](./transforms.md)) or use the [Polars adapter](./polars.md)
   with `Missing::Interpolate`.
+
+## Simple moving average
+
+`sma(y, window)` is a centred moving average the same length as `y`,
+with `NaN` at the first and last `window / 2` positions. An even
+`window` uses the 2×m form, which weights the two end points by half so
+the average stays centred. It matches R
+`forecast::ma(y, order = window, centre = TRUE)` and is the trend
+estimate inside [`seasonal_decompose`](./seasonal_decompose.md).
+
+```rust,no_run
+use gannet::sma;
+
+let trend = sma(&y, 12);
+```
+
+For a trailing window, use `gannet::stats::rolling_mean`.
+
+## Exponentially weighted moving average
+
+`ewma(y, alpha)` starts at the first observation and then moves a
+fraction `alpha` of the way toward each new value:
+
+```text
+s[0] = y[0]
+s[t] = alpha · y[t] + (1 − alpha) · s[t−1]
+```
+
+The output is the same length as `y` with no missing edges. It is
+one-sided: `s[t]` uses only the past, so it never looks ahead, and it
+lags a trend. `sma` is centred and does the opposite on both counts.
+Use `ewma` when the smoothed value has to be available at time `t`,
+such as a feature for a forecast.
+
+```rust,no_run
+use gannet::ewma;
+use gannet::transforms::smoothing::{alpha_from_half_life, alpha_from_span};
+
+let fast = ewma(&y, 0.5);
+let ema12 = ewma(&y, alpha_from_span(12.0));        // alpha = 2 / 13
+let slow = ewma(&y, alpha_from_half_life(30.0));
+```
+
+`alpha` must lie in `(0, 1]`. Anything else returns all `NaN`. A `NaN`
+in the input makes that value and every later one `NaN`. The result
+matches pandas `Series.ewm(alpha=alpha, adjust=False).mean()`.

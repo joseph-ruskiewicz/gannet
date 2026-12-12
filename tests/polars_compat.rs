@@ -4,10 +4,14 @@
 
 use polars::prelude::*;
 
+use gannet::models::clustering::{kmeans, kmedoids, kshape, KMeansOpts, KMedoidsOpts, KShapeOpts};
 use gannet::polars_compat::{
-    self, loess, loess_batch, seasonal_decompose, seasonal_decompose_batch, stl, stl_batch,
+    self, centroids_frame, kmeans_columns, kmeans_series, kmedoids_columns, kmedoids_series,
+    kshape_columns, kshape_series, labels_series, loess, loess_batch, pairwise_distances_columns,
+    pairwise_distances_series, seasonal_decompose, seasonal_decompose_batch, stl, stl_batch,
     PolarsCompatError,
 };
+use gannet::stats::{pairwise_distances, Metric};
 use gannet::{DecomposeMode, Missing, SeasonalDecomposeOpts, StlOpts};
 
 fn series_with_seasonality(n: usize, period: usize, seed: u64) -> Vec<f64> {
@@ -44,7 +48,7 @@ fn loess_matches_slice_api() {
     let s = Series::new("y".into(), y.clone());
 
     let out = loess(&s, 0.5, 1, Missing::Error).unwrap();
-    let scalar = gannet::smoothing::loess(&y, 0.5, 1).unwrap();
+    let scalar = gannet::transforms::smoothing::loess(&y, 0.5, 1).unwrap();
 
     assert_eq!(out.name().as_str(), "y");
     let ca = out.f64().unwrap();
@@ -149,7 +153,7 @@ fn loess_batch_matches_scalar_column_by_column() {
     let out_df = loess_batch(&df, 0.3, 1, Missing::Error).unwrap();
     assert_eq!(out_df.height(), n);
     for (j, name) in names.iter().enumerate() {
-        let scalar = gannet::smoothing::loess(&series[j], 0.3, 1).unwrap();
+        let scalar = gannet::transforms::smoothing::loess(&series[j], 0.3, 1).unwrap();
         let ca = float_col(&out_df, name);
         for (i, v) in ca.into_no_null_iter().enumerate() {
             assert!(
@@ -173,7 +177,7 @@ fn stl_batch_matches_scalar_column_by_column() {
 
     let res = stl_batch(&df, StlOpts::new(period)).unwrap();
     for (j, name) in names.iter().enumerate() {
-        let d = gannet::models::stl(&series[j], StlOpts::new(period)).unwrap();
+        let d = gannet::transforms::stl(&series[j], StlOpts::new(period)).unwrap();
         let t = float_col(&res.trend, name);
         let s = float_col(&res.seasonal, name);
         let r = float_col(&res.residual, name);
@@ -404,4 +408,403 @@ fn stl_batch_interpolate_handles_polars_nulls() {
             assert!(r_gappy.get(i).unwrap().is_finite(), "i={i}");
         }
     }
+}
+
+// ── Same-length transforms ──────────────────────────────────────────────
+
+fn close(a: &Series, b: &[f64]) {
+    let a = f64s(a);
+    assert_eq!(a.len(), b.len());
+    for (got, want) in a.iter().zip(b) {
+        match got {
+            Some(v) if want.is_nan() => assert!(v.is_nan()),
+            Some(v) => assert!((v - want).abs() < 1e-12, "{v} != {want}"),
+            None => panic!("unexpected null"),
+        }
+    }
+}
+
+#[test]
+fn transforms_match_the_slice_api_and_keep_the_name() {
+    use gannet::transforms as t;
+    let y = series_with_seasonality(60, 12, 5);
+    let s = Series::new("sales".into(), y.clone());
+
+    let cases: Vec<(Series, Vec<f64>)> = vec![
+        (polars_compat::center(&s).unwrap(), t::center(&y)),
+        (polars_compat::standardize(&s).unwrap(), t::standardize(&y)),
+        (
+            polars_compat::min_max_scale(&s).unwrap(),
+            t::min_max_scale(&y),
+        ),
+        (
+            polars_compat::robust_scale(&s).unwrap(),
+            t::robust_scale(&y),
+        ),
+        (
+            polars_compat::quantile_transform(&s, gannet::OutputDistribution::Normal).unwrap(),
+            t::quantile_transform(&y, gannet::OutputDistribution::Normal),
+        ),
+        (polars_compat::sma(&s, 12).unwrap(), t::sma(&y, 12)),
+        (polars_compat::ewma(&s, 0.3).unwrap(), t::ewma(&y, 0.3)),
+        (
+            polars_compat::detrend(&s, 1).unwrap(),
+            t::detrend(&y, 1).unwrap(),
+        ),
+        (
+            polars_compat::deseasonalize(&s, 12, DecomposeMode::Additive).unwrap(),
+            t::deseasonalize(&y, 12, DecomposeMode::Additive).unwrap(),
+        ),
+    ];
+    for (got, want) in &cases {
+        assert_eq!(got.name().as_str(), "sales");
+        assert_eq!(got.null_count(), 0);
+        close(got, want);
+    }
+}
+
+#[test]
+fn power_transforms_round_trip() {
+    let y = series_with_seasonality(60, 12, 9);
+    let s = Series::new("y".into(), y.clone());
+
+    let bc = polars_compat::box_cox(&s, gannet::Lambda::Mle).unwrap();
+    let want = gannet::box_cox(&y, gannet::Lambda::Mle).unwrap();
+    assert_eq!(bc.lambda, want.lambda);
+    close(&bc.transformed, &want.transformed);
+    let back = polars_compat::inv_box_cox(&bc.transformed, bc.lambda).unwrap();
+    for (b, v) in f64s(&back).into_no_null_iter().zip(&y) {
+        assert!((b - v).abs() < 1e-9);
+    }
+
+    let shifted: Vec<f64> = y.iter().map(|v| v - 12.0).collect();
+    let s = Series::new("y".into(), shifted.clone());
+    let yj = polars_compat::yeo_johnson(&s, 0.5).unwrap();
+    assert_eq!(yj.lambda, 0.5);
+    let back = polars_compat::inv_yeo_johnson(&yj.transformed, 0.5).unwrap();
+    for (b, v) in f64s(&back).into_no_null_iter().zip(&shifted) {
+        assert!((b - v).abs() < 1e-9);
+    }
+
+    // Box-Cox needs positive data, and the core error comes through.
+    let err = polars_compat::box_cox(&s, 0.5).unwrap_err();
+    assert!(matches!(err, PolarsCompatError::BoxCox(_)));
+}
+
+#[test]
+fn transforms_reject_nulls_and_other_types() {
+    let s = Series::new("y".into(), [Some(1.0), None, Some(3.0)]);
+    assert!(matches!(
+        polars_compat::standardize(&s).unwrap_err(),
+        PolarsCompatError::HasNulls { nulls: 1, .. }
+    ));
+    assert!(matches!(
+        polars_compat::ewma(&s, 0.5).unwrap_err(),
+        PolarsCompatError::HasNulls { .. }
+    ));
+    let ints = Series::new("y".into(), [1i64, 2, 3]);
+    assert!(matches!(
+        polars_compat::detrend(&ints, 1).unwrap_err(),
+        PolarsCompatError::NotFloat64(_)
+    ));
+    assert!(matches!(
+        polars_compat::forward_fill(&ints).unwrap_err(),
+        PolarsCompatError::NotFloat64(_)
+    ));
+}
+
+#[test]
+fn transforms_read_a_multi_chunk_series() {
+    let y = series_with_seasonality(40, 4, 2);
+    let mut s = Series::new("y".into(), y[..25].to_vec());
+    s.append(&Series::new("y".into(), y[25..].to_vec()))
+        .unwrap();
+    assert!(s.n_chunks() > 1);
+    close(
+        &polars_compat::center(&s).unwrap(),
+        &gannet::transforms::center(&y),
+    );
+}
+
+#[test]
+fn fills_take_nulls_and_leave_what_they_cannot_reach() {
+    let nan = f64::NAN;
+    let s = Series::new(
+        "y".into(),
+        [None, Some(1.0), None, Some(nan), Some(4.0), None],
+    );
+    let ff = polars_compat::forward_fill(&s).unwrap();
+    assert_eq!(ff.name().as_str(), "y");
+    assert_eq!(
+        f64s(&ff).iter().collect::<Vec<_>>(),
+        [None, Some(1.0), Some(1.0), Some(1.0), Some(4.0), Some(4.0)]
+    );
+    let bf = polars_compat::backward_fill(&s).unwrap();
+    assert_eq!(
+        f64s(&bf).iter().collect::<Vec<_>>(),
+        [Some(1.0), Some(1.0), Some(4.0), Some(4.0), Some(4.0), None]
+    );
+    let li = polars_compat::linear_interpolate(&s).unwrap();
+    assert_eq!(
+        f64s(&li).iter().collect::<Vec<_>>(),
+        [
+            Some(1.0),
+            Some(1.0),
+            Some(2.0),
+            Some(3.0),
+            Some(4.0),
+            Some(4.0)
+        ]
+    );
+
+    // An unreachable NaN stays a NaN, not a null.
+    let s = Series::new("y".into(), [Some(nan), None, Some(2.0)]);
+    let ff = polars_compat::forward_fill(&s).unwrap();
+    let got: Vec<Option<f64>> = f64s(&ff).iter().collect();
+    assert!(got[0].unwrap().is_nan());
+    assert_eq!(got[1..], [None, Some(2.0)]);
+
+    // With no nulls the fill is the core function.
+    let s = Series::new("y".into(), [nan, 1.0, nan, 3.0]);
+    close(
+        &polars_compat::linear_interpolate(&s).unwrap(),
+        &[1.0, 1.0, 2.0, 3.0],
+    );
+}
+
+// ── Clustering ──────────────────────────────────────────────────────────
+
+/// Two shapes (a rise and a peak), `per` of each, with lengths
+/// `len, len + step, ...` and a little noise.
+fn two_shapes(per: usize, len: usize, step: usize) -> Vec<Vec<f64>> {
+    let mut out = Vec::new();
+    for i in 0..per {
+        let n = len + i * step;
+        let noise = series_with_seasonality(n, 4, i as u64);
+        out.push(
+            (0..n)
+                .map(|t| t as f64 / n as f64 + 0.02 * noise[t])
+                .collect(),
+        );
+        out.push(
+            (0..n)
+                .map(|t| 1.0 - (2.0 * t as f64 / n as f64 - 1.0).abs() + 0.02 * noise[t])
+                .collect(),
+        );
+    }
+    out
+}
+
+fn wide_df(series: &[Vec<f64>]) -> DataFrame {
+    let names: Vec<String> = (0..series.len()).map(|j| format!("s{j}")).collect();
+    let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+    df_of_series(&refs, series.to_vec())
+}
+
+fn list_series(series: &[Vec<f64>]) -> Series {
+    let rows: Vec<Series> = series
+        .iter()
+        .map(|s| Series::new("".into(), s.clone()))
+        .collect();
+    Series::new("curves".into(), rows)
+}
+
+#[test]
+fn clustering_columns_match_core() {
+    let series = two_shapes(4, 30, 0);
+    let df = wide_df(&series);
+
+    let opts = KMeansOpts::new(2).with_seed(3);
+    assert_eq!(
+        kmeans_columns(&df, opts).unwrap().labels,
+        kmeans(&series, opts).unwrap().labels
+    );
+
+    let opts = KShapeOpts::new(2).with_seed(3);
+    assert_eq!(
+        kshape_columns(&df, opts).unwrap().labels,
+        kshape(&series, opts).unwrap().labels
+    );
+
+    let opts = KMedoidsOpts::new(2).with_seed(3);
+    let fit = kmedoids_columns(&df, opts).unwrap();
+    let core = kmedoids(&series, opts).unwrap();
+    assert_eq!(fit.labels, core.labels);
+    assert_eq!(fit.medoid_indices, core.medoid_indices);
+}
+
+#[test]
+fn clustering_series_match_core() {
+    let series = two_shapes(4, 20, 3);
+    let s = list_series(&series);
+    let metric = Metric::Dtw { window: Some(5) };
+
+    let opts = KMeansOpts::new(2).with_metric(metric).with_seed(1);
+    let fit = kmeans_series(&s, opts).unwrap();
+    assert_eq!(fit.labels, kmeans(&series, opts).unwrap().labels);
+    // Unequal lengths: the shapes still separate.
+    for i in (0..series.len()).step_by(2) {
+        assert_eq!(fit.labels[i], fit.labels[0]);
+        assert_eq!(fit.labels[i + 1], fit.labels[1]);
+    }
+    assert_ne!(fit.labels[0], fit.labels[1]);
+
+    let opts = KMedoidsOpts::new(2).with_metric(metric).with_seed(1);
+    assert_eq!(
+        kmedoids_series(&s, opts).unwrap().labels,
+        kmedoids(&series, opts).unwrap().labels
+    );
+
+    // k-Shape on a list of equal-length rows.
+    let equal = two_shapes(3, 24, 0);
+    let opts = KShapeOpts::new(2).with_seed(1);
+    assert_eq!(
+        kshape_series(&list_series(&equal), opts).unwrap().labels,
+        kshape(&equal, opts).unwrap().labels
+    );
+}
+
+#[test]
+fn clustering_same_seed_same_labels() {
+    let series = two_shapes(5, 18, 2);
+    let s = list_series(&series);
+    let opts = KMeansOpts::new(3).with_metric(Metric::dtw()).with_seed(42);
+    let a = kmeans_series(&s, opts).unwrap();
+    let b = kmeans_series(&s, opts).unwrap();
+    assert_eq!(a.labels, b.labels);
+}
+
+#[test]
+fn clustering_rejects_nulls() {
+    let n = 20;
+    let good: Vec<f64> = (0..n).map(|i| i as f64).collect();
+    let mut maybe: Vec<Option<f64>> = good.iter().map(|v| Some(*v)).collect();
+    maybe[3] = None;
+    let df = DataFrame::new(
+        n,
+        vec![
+            Series::new("good".into(), good.clone()).into_column(),
+            Series::new("hasnull".into(), maybe.clone()).into_column(),
+        ],
+    )
+    .unwrap();
+    assert!(matches!(
+        kmeans_columns(&df, KMeansOpts::new(1)),
+        Err(PolarsCompatError::HasNulls { col, nulls: 1 }) if col == "hasnull"
+    ));
+
+    // A null inside a row.
+    let rows = vec![
+        Series::new("".into(), good.clone()),
+        Series::new("".into(), maybe),
+    ];
+    let s = Series::new("curves".into(), rows);
+    assert!(matches!(
+        kmedoids_series(&s, KMedoidsOpts::new(1)),
+        Err(PolarsCompatError::HasNulls { col, nulls: 1 }) if col == "curves"
+    ));
+
+    // A null row.
+    let rows = vec![Some(Series::new("".into(), good)), None];
+    let s = Series::new("curves".into(), rows);
+    assert!(matches!(
+        kmeans_series(&s, KMeansOpts::new(1)),
+        Err(PolarsCompatError::HasNulls { nulls: 1, .. })
+    ));
+}
+
+#[test]
+fn clustering_rejects_wrong_dtypes() {
+    let df = DataFrame::new(
+        3,
+        vec![
+            Series::new("a".into(), vec![1.0, 2.0, 3.0]).into_column(),
+            Series::new("ints".into(), vec![1i64, 2, 3]).into_column(),
+        ],
+    )
+    .unwrap();
+    assert!(matches!(
+        kshape_columns(&df, KShapeOpts::new(1)),
+        Err(PolarsCompatError::NotFloat64(name)) if name == "ints"
+    ));
+
+    // A flat Float64 series is not a list.
+    let flat = Series::new("flat".into(), vec![1.0, 2.0, 3.0]);
+    assert!(matches!(
+        kmeans_series(&flat, KMeansOpts::new(1)),
+        Err(PolarsCompatError::NotFloat64List(name)) if name == "flat"
+    ));
+
+    // A list of integers.
+    let rows = vec![Series::new("".into(), vec![1i64, 2, 3])];
+    let ints = Series::new("ints".into(), rows);
+    assert!(matches!(
+        kmedoids_series(&ints, KMedoidsOpts::new(1)),
+        Err(PolarsCompatError::NotFloat64List(name)) if name == "ints"
+    ));
+}
+
+#[test]
+fn clustering_core_errors_pass_through() {
+    // Euclidean k-means on rows of different lengths.
+    let s = list_series(&two_shapes(2, 10, 1));
+    assert!(matches!(
+        kmeans_series(&s, KMeansOpts::new(2)),
+        Err(PolarsCompatError::Clustering(_))
+    ));
+}
+
+#[test]
+fn pairwise_distances_frames_match_core() {
+    let series = two_shapes(2, 16, 0);
+    let df = wide_df(&series);
+    let core = pairwise_distances(&series, Metric::Euclidean).unwrap();
+
+    let out = pairwise_distances_columns(&df, Metric::Euclidean).unwrap();
+    assert_eq!(out.shape(), (4, 4));
+    assert_eq!(out.get_column_names(), df.get_column_names());
+    for (j, name) in ["s0", "s1", "s2", "s3"].iter().enumerate() {
+        let got: Vec<f64> = float_col(&out, name).into_no_null_iter().collect();
+        let want: Vec<f64> = core.iter().map(|row| row[j]).collect();
+        assert_eq!(got, want);
+    }
+
+    let ragged = two_shapes(2, 16, 3);
+    let core = pairwise_distances(&ragged, Metric::dtw()).unwrap();
+    let out = pairwise_distances_series(&list_series(&ragged), Metric::dtw()).unwrap();
+    assert_eq!(out.shape(), (4, 4));
+    let got: Vec<f64> = float_col(&out, "2").into_no_null_iter().collect();
+    let want: Vec<f64> = core.iter().map(|row| row[2]).collect();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn labels_and_centroids_convert() {
+    let series = two_shapes(3, 20, 0);
+    let fit = kmeans_columns(&wide_df(&series), KMeansOpts::new(2)).unwrap();
+
+    let labels = labels_series(&fit.labels);
+    assert_eq!(labels.name().as_str(), "cluster");
+    assert_eq!(labels.dtype(), &DataType::UInt32);
+    let got: Vec<usize> = labels
+        .u32()
+        .unwrap()
+        .into_no_null_iter()
+        .map(|l| l as usize)
+        .collect();
+    assert_eq!(got, fit.labels);
+
+    let cents = centroids_frame(&fit.centroids).unwrap();
+    assert_eq!(cents.shape(), (20, 2));
+    let c1 = float_col(&cents, "cluster_1");
+    for (i, v) in c1.into_no_null_iter().enumerate() {
+        assert_eq!(v, fit.centroids[1][i]);
+    }
+
+    // Centroids of different lengths cannot share a frame.
+    let ragged = vec![vec![0.0; 3], vec![0.0; 4]];
+    assert!(matches!(
+        centroids_frame(&ragged),
+        Err(PolarsCompatError::Distance(_))
+    ));
 }

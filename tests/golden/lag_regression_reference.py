@@ -1,4 +1,4 @@
-"""Reference values for gannet::models::lag_regression, from statsmodels
+"""Reference values for gannet::models::regressors, from statsmodels
 AutoReg (conditional least squares on the lagged series).
 
 Interval widths are reported relative to the one-step width, which

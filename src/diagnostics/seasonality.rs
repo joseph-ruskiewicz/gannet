@@ -25,13 +25,12 @@
 //! needs seasonal differencing.
 //!
 //! `seasonal_strength` is a measure, not a test: Hyndman's
-//! strength of seasonality, from 0 (none) to 1 (strong). It decomposes
-//! the series, so it needs the `models` Cargo feature.
+//! strength of seasonality, from 0 (none) to 1 (strong).
 
 use super::dist::chi2_sf;
 use super::stationarity::LagSelection;
-#[cfg(feature = "models")]
-use crate::models::seasonal;
+use crate::linalg::{dot, invert_spd, least_squares, PIVOT_TOL};
+use crate::transforms::decomposition;
 use crate::validation::has_non_finite;
 
 /// Result of a test for the presence of seasonality ([`qs_test`],
@@ -440,26 +439,10 @@ fn ocsb_fit(x: &[f64], m: usize, lag: usize, max_lag: usize) -> Option<OcsbFit> 
     let lambda = if lag == 0 {
         Vec::new()
     } else {
-        let mut xtx = vec![0.0; lag * lag];
-        let mut xty = vec![0.0; lag];
-        for t in start..n {
-            for i in 0..lag {
-                let wi = w(t - 1 - i);
-                xty[i] += wi * w(t);
-                for j in 0..=i {
-                    xtx[i * lag + j] += wi * w(t - 1 - j);
-                }
-            }
-        }
-        for i in 0..lag {
-            for j in 0..i {
-                xtx[j * lag + i] = xtx[i * lag + j];
-            }
-        }
-        let inv = invert_spd(&xtx, lag)?;
-        (0..lag)
-            .map(|i| (0..lag).map(|j| inv[i * lag + j] * xty[j]).sum())
-            .collect::<Vec<f64>>()
+        let lags: Vec<Vec<f64>> = (0..lag)
+            .map(|i| (start..n).map(|t| w(t - 1 - i)).collect())
+            .collect();
+        least_squares(lags, (start..n).map(w).collect())?.beta
     };
 
     // Design: the lags, then the two filtered terms.
@@ -480,26 +463,11 @@ fn ocsb_fit(x: &[f64], m: usize, lag: usize, max_lag: usize) -> Option<OcsbFit> 
         row[lag] = z4;
         row[lag + 1] = z5;
     }
-    let mut xtx = vec![0.0; p * p];
-    let mut xty = vec![0.0; p];
-    for r in 0..rows {
-        let row = &design[r * p..(r + 1) * p];
-        for i in 0..p {
-            xty[i] += row[i] * target[r];
-            for j in 0..=i {
-                xtx[i * p + j] += row[i] * row[j];
-            }
-        }
-    }
-    for i in 0..p {
-        for j in 0..i {
-            xtx[j * p + i] = xtx[i * p + j];
-        }
-    }
-    let inv = invert_spd(&xtx, p)?;
-    let beta: Vec<f64> = (0..p)
-        .map(|i| (0..p).map(|j| inv[i * p + j] * xty[j]).sum())
+    let columns = (0..p)
+        .map(|c| (0..rows).map(|r| design[r * p + c]).collect())
         .collect();
+    let fit = least_squares(columns, target.clone())?;
+    let beta = &fit.beta;
     let ssr: f64 = (0..rows)
         .map(|r| {
             let fitted: f64 = (0..p).map(|i| design[r * p + i] * beta[i]).sum();
@@ -507,7 +475,7 @@ fn ocsb_fit(x: &[f64], m: usize, lag: usize, max_lag: usize) -> Option<OcsbFit> 
         })
         .sum();
     let s2 = ssr / (rows - p) as f64;
-    let se = (s2 * inv[(p - 1) * p + (p - 1)]).sqrt();
+    let se = (s2 * fit.inv_diag[p - 1]).sqrt();
     Some(OcsbFit {
         t_seasonal: beta[p - 1] / se,
         ssr,
@@ -642,35 +610,38 @@ fn ch_statistic(y: &[f64], m: usize) -> f64 {
     let ltrunc = (m as f64 * (nf / 100.0).powf(0.25)).round_ties_even() as usize;
     let ltrunc = ltrunc.min(n - 1);
 
+    // Both matrices are symmetric, so fill the upper half and mirror.
+    let running: Vec<Vec<f64>> = scores
+        .iter()
+        .map(|f| {
+            f.iter()
+                .scan(0.0, |acc, v| {
+                    *acc += v;
+                    Some(*acc)
+                })
+                .collect()
+        })
+        .collect();
     let mut omega = vec![0.0; q * q];
     let mut cum = vec![0.0; q * q];
     for i in 0..q {
-        for j in 0..q {
+        for j in i..q {
             let (fi, fj) = (&scores[i], &scores[j]);
-            let mut o: f64 = fi.iter().zip(fj).map(|(a, b)| a * b).sum();
+            let mut o = dot(fi, fj);
             for k in 1..=ltrunc {
                 let w = 1.0 - k as f64 / (ltrunc + 1) as f64;
-                let a: f64 = fi[k..].iter().zip(fj).map(|(a, b)| a * b).sum();
-                let b: f64 = fj[k..].iter().zip(fi).map(|(a, b)| a * b).sum();
-                o += w * (a + b);
+                o += w * (dot(&fi[k..], fj) + dot(&fj[k..], fi));
             }
             omega[i * q + j] = o / nf;
-
-            if j >= i {
-                let (mut si, mut sj, mut acc) = (0.0, 0.0, 0.0);
-                for t in 0..n {
-                    si += fi[t];
-                    sj += fj[t];
-                    acc += si * sj;
-                }
-                cum[i * q + j] = acc;
-                cum[j * q + i] = acc;
-            }
+            omega[j * q + i] = o / nf;
+            let acc = dot(&running[i], &running[j]);
+            cum[i * q + j] = acc;
+            cum[j * q + i] = acc;
         }
     }
 
     // trace(Ω⁻¹ · ΣF_t F_t') / n².
-    let Some(inv) = invert_spd(&omega, q) else {
+    let Some(inv) = invert_spd(&omega, q, PIVOT_TOL) else {
         return 0.0;
     };
     let trace: f64 = (0..q)
@@ -683,86 +654,21 @@ fn ch_statistic(y: &[f64], m: usize) -> f64 {
 /// regressors are collinear.
 fn residuals_with_const(cols: &[Vec<f64>], y: &[f64]) -> Option<Vec<f64>> {
     let n = y.len() as f64;
-    let p = cols.len();
     let centre = |v: &[f64]| -> Vec<f64> {
         let m = v.iter().sum::<f64>() / n;
         v.iter().map(|x| x - m).collect()
     };
     let mut resid = centre(y);
     let x: Vec<Vec<f64>> = cols.iter().map(|c| centre(c)).collect();
-    let mut gram = vec![0.0; p * p];
-    for i in 0..p {
-        for j in 0..=i {
-            let dot: f64 = x[i].iter().zip(&x[j]).map(|(a, b)| a * b).sum();
-            gram[i * p + j] = dot;
-            gram[j * p + i] = dot;
-        }
-    }
-    let inv = invert_spd(&gram, p)?;
-    let xty: Vec<f64> = x
-        .iter()
-        .map(|c| c.iter().zip(&resid).map(|(a, b)| a * b).sum())
-        .collect();
-    for i in 0..p {
-        let beta: f64 = (0..p).map(|j| inv[i * p + j] * xty[j]).sum();
-        for (r, v) in resid.iter_mut().zip(&x[i]) {
+    let fit = least_squares(x.clone(), resid.clone())?;
+    for (beta, column) in fit.beta.iter().zip(&x) {
+        for (r, v) in resid.iter_mut().zip(column) {
             *r -= beta * v;
         }
     }
     Some(resid)
 }
 
-/// Inverse of a symmetric positive-definite `p × p` matrix by Cholesky.
-/// `None` if it isn't positive definite to working precision.
-fn invert_spd(a: &[f64], p: usize) -> Option<Vec<f64>> {
-    let scale = (0..p).map(|i| a[i * p + i]).fold(0.0, f64::max);
-    if !(scale > 0.0) {
-        return None;
-    }
-    // Lower-triangular L with a = L·L'.
-    let mut l = vec![0.0; p * p];
-    for i in 0..p {
-        for j in 0..=i {
-            let mut s = a[i * p + j];
-            for k in 0..j {
-                s -= l[i * p + k] * l[j * p + k];
-            }
-            if i == j {
-                if !(s > scale * 1e-13) {
-                    return None;
-                }
-                l[i * p + i] = s.sqrt();
-            } else {
-                l[i * p + j] = s / l[j * p + j];
-            }
-        }
-    }
-    // Solve L·L'·X = I one column at a time.
-    let mut inv = vec![0.0; p * p];
-    let mut col = vec![0.0; p];
-    for c in 0..p {
-        for i in 0..p {
-            let mut s = if i == c { 1.0 } else { 0.0 };
-            for k in 0..i {
-                s -= l[i * p + k] * col[k];
-            }
-            col[i] = s / l[i * p + i];
-        }
-        for i in (0..p).rev() {
-            let mut s = col[i];
-            for k in i + 1..p {
-                s -= l[k * p + i] * col[k];
-            }
-            col[i] = s / l[i * p + i];
-        }
-        for i in 0..p {
-            inv[i * p + c] = col[i];
-        }
-    }
-    Some(inv)
-}
-
-#[cfg(feature = "models")]
 /// Hyndman's strength-of-seasonality measure (Forecasting: Principles
 /// and Practice, §6.7). Decomposes `y` into trend + seasonal + remainder
 /// via classical additive decomposition, then returns
@@ -780,8 +686,8 @@ pub fn seasonal_strength(y: &[f64], period: u32) -> f64 {
     if period < 2 {
         return 0.0;
     }
-    let opts = seasonal::SeasonalDecomposeOpts::new(period);
-    let dec = match seasonal::seasonal_decompose(y, opts) {
+    let opts = decomposition::SeasonalDecomposeOpts::new(period);
+    let dec = match decomposition::seasonal_decompose(y, opts) {
         Ok(d) => d,
         Err(_) => return 0.0,
     };
@@ -1157,7 +1063,6 @@ mod tests {
         2.0547333970524218,
     ];
 
-    #[cfg(feature = "models")]
     #[test]
     fn seasonal_strength_high_for_seasonal_series() {
         let period = 12;
@@ -1174,7 +1079,6 @@ mod tests {
         assert!(s > 0.6, "expected strong seasonality (>0.6), got {s}");
     }
 
-    #[cfg(feature = "models")]
     #[test]
     fn seasonal_strength_low_for_noise() {
         let mut s_rng = 1u64;

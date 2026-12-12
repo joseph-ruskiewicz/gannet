@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-/// Errors returned by [`loess`](crate::smoothing::loess()) and related smoothers.
+/// Errors returned by [`loess`](crate::transforms::smoothing::loess()) and related smoothers.
 #[derive(Debug, Error, PartialEq)]
 pub enum LoessError {
     /// The smoothing span fell outside the valid `(0, 1]` range.
@@ -62,6 +62,52 @@ pub enum StlError {
     Loess(#[from] LoessError),
 }
 
+/// Errors returned by MSTL, the multi-seasonal STL decomposition.
+#[derive(Debug, Error, PartialEq)]
+pub enum MstlError {
+    /// No seasonal period was supplied.
+    #[error("MSTL needs at least one seasonal period")]
+    NoPeriods,
+    /// The same seasonal period was supplied twice.
+    #[error("MSTL periods must be distinct; got {0} more than once")]
+    DuplicatePeriod(u32),
+    /// The number of seasonal windows differed from the number of periods.
+    #[error(
+        "MSTL needs one seasonal window per period; got {windows} windows for {periods} periods"
+    )]
+    WindowCountMismatch {
+        /// Number of seasonal periods supplied.
+        periods: usize,
+        /// Number of seasonal windows supplied.
+        windows: usize,
+    },
+    /// The number of refinement iterations was zero.
+    #[error("MSTL iterations must be >= 1; got 0")]
+    InvalidIterations,
+    /// One of the underlying STL fits failed.
+    #[error(transparent)]
+    Stl(#[from] StlError),
+}
+
+/// Errors returned by polynomial detrending.
+#[derive(Debug, Error, PartialEq)]
+pub enum DetrendError {
+    /// Too few finite observations to fit a polynomial of this degree.
+    #[error("detrending needs at least {min} finite observations; got {n}")]
+    TooFewObservations {
+        /// Number of finite observations supplied.
+        n: usize,
+        /// Minimum number required (`degree + 1`).
+        min: usize,
+    },
+    /// The polynomial fit could not be solved in double precision.
+    #[error("polynomial trend of degree {degree} is too ill-conditioned to fit")]
+    IllConditioned {
+        /// The requested polynomial degree.
+        degree: usize,
+    },
+}
+
 /// Errors returned by classical (moving-average) seasonal decomposition.
 #[derive(Debug, Error, PartialEq)]
 pub enum SeasonalDecomposeError {
@@ -115,6 +161,48 @@ pub enum BoxCoxError {
     /// The Guerrero estimator received a period below 2 or lacked a full cycle.
     #[error("Guerrero λ estimation needs period >= 2 and a full cycle; got period={0}")]
     InvalidPeriod(usize),
+}
+
+/// Errors returned by the Yeo-Johnson transform and its lambda estimators.
+#[derive(Debug, Error, PartialEq)]
+pub enum YeoJohnsonError {
+    /// The inverse transform was undefined: the value lies outside the
+    /// range the forward transform can produce for this lambda.
+    #[error("inverse Yeo-Johnson is undefined: y={value} is outside the transform's range for λ={lambda}")]
+    NonInvertible {
+        /// Value being inverted.
+        value: f64,
+        /// Lambda used for the inverse transform.
+        lambda: f64,
+    },
+    /// Too few finite observations were supplied to estimate lambda.
+    #[error("Yeo-Johnson λ estimation needs at least {min} observations; got {n}")]
+    TooFewObservations {
+        /// Number of finite observations supplied.
+        n: usize,
+        /// Minimum number of observations required.
+        min: usize,
+    },
+    /// The requested estimator is not defined for Yeo-Johnson
+    /// (`Lambda::Guerrero` assumes positive data).
+    #[error("Yeo-Johnson λ estimation supports Lambda::Mle and Lambda::Pearsonr, not Guerrero")]
+    UnsupportedLambda,
+}
+
+/// Errors returned by the differencing transforms.
+#[derive(Debug, Error, PartialEq)]
+pub enum DifferenceError {
+    /// The seasonal period was 0.
+    #[error("seasonal differencing needs period >= 1")]
+    InvalidPeriod,
+    /// The series was too short to store the state the inverse needs.
+    #[error("differencing needs at least {min} observations to fit; got {n}")]
+    TooShort {
+        /// Number of observations supplied.
+        n: usize,
+        /// Minimum number of observations required.
+        min: usize,
+    },
 }
 
 /// Errors returned by ARIMA model fitting and forecasting.
@@ -211,6 +299,59 @@ pub enum BaselineError {
     NonFinite,
 }
 
+/// Errors returned by `stl_forecast`: either half of the pairing can fail.
+///
+/// `E` is the error type of the model fitted to the seasonally
+/// adjusted series.
+#[derive(Debug, Error, PartialEq)]
+pub enum StlForecastError<E: std::error::Error> {
+    /// The STL decomposition failed.
+    #[error("STL decomposition failed: {0}")]
+    Stl(StlError),
+    /// Fitting the model to the seasonally adjusted series failed.
+    #[error("fitting the seasonally adjusted series failed: {0}")]
+    Model(E),
+}
+
+/// Errors returned by the Theta models.
+#[derive(Debug, Error, PartialEq)]
+pub enum ThetaError {
+    /// The series had too few samples.
+    #[error("series too short: needs >= {min} samples, got {n}")]
+    SeriesTooShort {
+        /// Number of observations supplied.
+        n: usize,
+        /// Minimum number of observations required.
+        min: usize,
+    },
+    /// The input contained NaN or infinite values.
+    #[error("input contains non-finite values")]
+    NonFinite,
+    /// θ was below 1 or not finite.
+    #[error("theta must be finite and >= 1; got {0}")]
+    InvalidTheta(f64),
+    /// The fixed smoothing weight fell outside `(0, 1]`.
+    #[error("alpha must be in (0, 1]; got {0}")]
+    InvalidAlpha(f64),
+}
+
+/// Errors returned by Croston's method.
+#[derive(Debug, Error, PartialEq)]
+pub enum CrostonError {
+    /// The series was empty.
+    #[error("series is empty")]
+    Empty,
+    /// The input contained NaN or infinite values.
+    #[error("input contains non-finite values")]
+    NonFinite,
+    /// The input contained a negative value.
+    #[error("demand must be non-negative")]
+    Negative,
+    /// A smoothing weight fell outside `(0, 1]`.
+    #[error("alpha must be in (0, 1]; got {0}")]
+    InvalidAlpha(f64),
+}
+
 /// Errors returned by checked forecast accuracy metrics.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum MetricError {
@@ -266,7 +407,7 @@ pub enum DescriptiveError {
     NonFiniteResult,
 }
 
-/// Errors returned by the regressions in [`crate::models::regression`].
+/// Errors returned by the regressions in [`crate::models::regressors`].
 #[derive(Debug, Error, PartialEq)]
 pub enum RegressionError {
     /// A regressor column's length differed from the others.
@@ -318,4 +459,72 @@ pub enum RegressionError {
     /// The ridge or lasso penalty was negative or not finite.
     #[error("lambda must be finite and >= 0; got {0}")]
     InvalidLambda(f64),
+}
+
+/// Errors returned by the distances in [`crate::stats`].
+#[derive(Debug, Error, PartialEq)]
+pub enum DistanceError {
+    /// A series had no observations.
+    #[error("series is empty")]
+    Empty,
+    /// The input contained NaN or infinite values.
+    #[error("input contains non-finite values")]
+    NonFinite,
+    /// Two series had to be the same length and were not.
+    #[error("series length mismatch: expected {expected}, got {got}")]
+    LengthMismatch {
+        /// Length of the first series.
+        expected: usize,
+        /// Length of the series that differed.
+        got: usize,
+    },
+    /// A value was so large that squaring it could overflow.
+    #[error("input values must not exceed 1e140 in magnitude")]
+    TooLarge,
+    /// The soft-DTW smoothing was zero, negative, not finite, or so
+    /// small that its reciprocal overflows.
+    #[error("gamma must be finite and > 0; got {0}")]
+    InvalidGamma(f64),
+}
+
+/// Errors returned by the models in [`crate::models::clustering`].
+#[derive(Debug, Error, PartialEq)]
+pub enum ClusteringError {
+    /// A series was empty, non-finite, or the wrong length, or the
+    /// metric's parameters were invalid.
+    #[error(transparent)]
+    Distance(#[from] DistanceError),
+    /// `k` was zero.
+    #[error("k must be >= 1")]
+    InvalidK,
+    /// There were fewer series than clusters.
+    #[error("too few series: needs >= {k}, got {n}")]
+    TooFewSeries {
+        /// Number of series supplied.
+        n: usize,
+        /// Number of clusters requested.
+        k: usize,
+    },
+    /// Fewer than `k` of the series were distinct, so `k` clusters
+    /// cannot each hold something different.
+    #[error("fewer than {k} distinct series; lower k or drop the duplicates")]
+    TooFewDistinctSeries {
+        /// Number of clusters requested.
+        k: usize,
+    },
+    /// The model cannot use this metric.
+    #[error("{0}")]
+    UnsupportedMetric(&'static str),
+    /// A distance matrix was not square, was not symmetric where it has
+    /// to be, held a negative or non-finite entry, or had a non-zero
+    /// diagonal.
+    #[error("distance matrix must be square and symmetric, with finite, non-negative entries and a zero diagonal")]
+    InvalidMatrix,
+    /// Labels and data disagreed in length, or the labels did not form
+    /// at least two clusters where two are needed.
+    #[error("{0}")]
+    InvalidLabels(&'static str),
+    /// Weights were the wrong length, negative, non-finite, or all zero.
+    #[error("weights must match the series in number, be finite and >= 0, and not all be zero")]
+    InvalidWeights,
 }

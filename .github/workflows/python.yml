@@ -34,6 +34,8 @@ jobs:
           python-version: "3.12"
       - name: Build and install
         run: pip install "./gannet-py[polars]" pytest
+      - name: Install reference libraries
+        run: pip install -r gannet-py/tests/requirements.txt
       - name: Test
         working-directory: gannet-py
         run: pytest -q tests

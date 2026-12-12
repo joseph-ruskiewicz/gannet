@@ -2,7 +2,7 @@
 //! scaling to held-out test data, train a downstream model on the
 //! transformed scale, then invert the result back to original units.
 //!
-//! The free [`z_score`] function recomputes mean/std on every call, so
+//! The free [`standardize`] function recomputes mean/std on every call, so
 //! it can't be re-applied to a different series. The struct path
 //! captures the fitted parameters and lets you replay the transform.
 //!
@@ -10,7 +10,7 @@
 //!
 //!   cargo run --release --example standard_scaler
 
-use gannet::{z_score, StandardScaler};
+use gannet::{standardize, StandardScaler};
 
 fn main() {
     // ── Train and test on the same generating process. ──────────────
@@ -42,12 +42,12 @@ fn main() {
     println!("\nTest mean after scaling is NOT zero — the test data is shifted up.");
     println!("  mean(z_test)  = {:.3}", mean(&z_test));
 
-    // ── 3. The free `z_score` function recomputes its own params on
+    // ── 3. The free `standardize` function recomputes its own params on
     //    every call, so it cannot enforce "same scaling on test".
     //    Comparing it side-by-side:
-    let z_test_free = z_score(&y_test);
+    let z_test_free = standardize(&y_test);
     println!(
-        "\nz_score(y_test) is centered on the *test's own* mean → mean = {:.6}",
+        "\nstandardize(y_test) is centered on the *test's own* mean → mean = {:.6}",
         mean(&z_test_free),
     );
     println!("(That's why we use the struct path for train/test workflows.)");

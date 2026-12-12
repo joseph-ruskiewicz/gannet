@@ -8,16 +8,39 @@
 //! Null policy: any null in an input column returns
 //! `PolarsCompatError::HasNulls`. Use `Series::drop_nulls` upstream or
 //! the `Missing::Interpolate` option for STL / `seasonal_decompose` if
-//! you want imputation.
+//! you want imputation. The gap fills ([`forward_fill`],
+//! [`backward_fill`], [`linear_interpolate`]) are the exception: nulls
+//! are what they fill.
+//!
+//! The same-length transforms ([`standardize`], [`ewma`], [`detrend`],
+//! and the rest) read a single-chunk, no-null `Series` in place and
+//! hand their output buffer to Polars without a copy.
+//!
+//! Clustering takes a collection of series in one of two layouts. The
+//! `*_columns` functions read a `DataFrame` where each Float64 column is
+//! one series, so every series has the same length. The `*_series`
+//! functions read one `List(Float64)` `Series` where each row is one
+//! series, so lengths may differ (useful with DTW and k-medoids).
+
+use std::borrow::Cow;
 
 use polars::prelude::*;
 
-use crate::error::{LoessError, SeasonalDecomposeError, StlError};
-use crate::models::seasonal::interpolate_missing;
-use crate::models::{
-    seasonal_decompose as core_sd, stl as core_stl, Missing, SeasonalDecomposeOpts, StlOpts,
+use crate::error::{
+    BoxCoxError, DetrendError, LoessError, SeasonalDecomposeError, StlError, YeoJohnsonError,
 };
-use crate::smoothing::loess as core_loess;
+use crate::error::{ClusteringError, DistanceError};
+use crate::models::clustering::{
+    kmeans as core_kmeans, kmedoids as core_kmedoids, kshape as core_kshape, KMeansFit, KMeansOpts,
+    KMedoidsFit, KMedoidsOpts, KShapeFit, KShapeOpts,
+};
+use crate::stats::{pairwise_distances as core_pairwise, Metric};
+use crate::transforms::impute::try_linear_interpolate as interpolate_missing;
+use crate::transforms::smoothing::loess as core_loess;
+use crate::transforms::{
+    self as core, seasonal_decompose as core_sd, stl as core_stl, DecomposeMode, Lambda, Missing,
+    OutputDistribution, SeasonalDecomposeOpts, StlOpts,
+};
 
 /// Errors returned by the Polars adapters.
 #[derive(Debug, thiserror::Error)]
@@ -25,6 +48,9 @@ pub enum PolarsCompatError {
     /// The named column is not a Float64 series.
     #[error("column '{0}' is not Float64")]
     NotFloat64(String),
+    /// The named column is not a `List(Float64)` series.
+    #[error("column '{0}' is not List(Float64)")]
+    NotFloat64List(String),
     /// The named column contains nulls, which gannet does not accept.
     #[error("column '{col}' has {nulls} null(s); gannet requires non-null inputs")]
     HasNulls {
@@ -45,6 +71,22 @@ pub enum PolarsCompatError {
     /// An error propagated from the core seasonal-decompose routine.
     #[error(transparent)]
     SeasonalDecompose(#[from] SeasonalDecomposeError),
+    /// An error propagated from the core Box-Cox transform.
+    #[error(transparent)]
+    BoxCox(#[from] BoxCoxError),
+    /// An error propagated from the core Yeo-Johnson transform.
+    #[error(transparent)]
+    YeoJohnson(#[from] YeoJohnsonError),
+    /// An error propagated from the core detrending routine.
+    #[error(transparent)]
+    Detrend(#[from] DetrendError),
+    /// An error propagated from the core clustering models.
+    #[error(transparent)]
+    Clustering(#[from] ClusteringError),
+    /// An error propagated from the core distances, or centroids of
+    /// different lengths passed to `centroids_frame`.
+    #[error(transparent)]
+    Distance(#[from] DistanceError),
 }
 
 /// Pull a `Series`' values into a `Vec<f64>`. Errors if the series
@@ -115,7 +157,7 @@ pub struct PolarsDecomposition {
     pub residual: Series,
 }
 
-fn decomp_to_struct(d: crate::models::Decomposition) -> PolarsDecomposition {
+fn decomp_to_struct(d: crate::transforms::Decomposition) -> PolarsDecomposition {
     PolarsDecomposition {
         trend: Series::new("trend".into(), d.trend),
         seasonal: Series::new("seasonal".into(), d.seasonal),
@@ -215,7 +257,9 @@ fn run_loess_batch(
     let n = cols.first().map(|c| c.len()).unwrap_or(0);
     let mut outs: Vec<Vec<f64>> = (0..cols.len()).map(|_| vec![0.0; n]).collect();
     let col_refs: Vec<&[f64]> = cols.iter().map(|c| c.as_slice()).collect();
-    crate::smoothing::loess_batch::loess_batch_simd(&col_refs, span, degree, &mut outs)?;
+    crate::transforms::smoothing::loess_batch::loess_batch_simd(
+        &col_refs, span, degree, &mut outs,
+    )?;
     Ok(outs)
 }
 
@@ -245,7 +289,7 @@ pub fn stl_batch(
 ) -> Result<PolarsDecompositionBatch, PolarsCompatError> {
     use rayon::prelude::*;
     let cols = validated_columns(df, opts.missing())?;
-    let parts: Result<Vec<crate::models::Decomposition>, StlError> =
+    let parts: Result<Vec<crate::transforms::Decomposition>, StlError> =
         cols.par_iter().map(|c| core_stl(c, opts.clone())).collect();
     let parts = parts?;
     let n = if cols.is_empty() { 0 } else { cols[0].len() };
@@ -272,7 +316,7 @@ pub fn seasonal_decompose_batch(
 ) -> Result<PolarsDecompositionBatch, PolarsCompatError> {
     use rayon::prelude::*;
     let cols = validated_columns(df, opts.missing())?;
-    let parts: Result<Vec<crate::models::Decomposition>, SeasonalDecomposeError> =
+    let parts: Result<Vec<crate::transforms::Decomposition>, SeasonalDecomposeError> =
         cols.par_iter().map(|c| core_sd(c, opts.clone())).collect();
     let parts = parts?;
     let n = if cols.is_empty() { 0 } else { cols[0].len() };
@@ -290,4 +334,336 @@ pub fn seasonal_decompose_batch(
         seasonal: rebuild_df(df, seasonal)?,
         residual: rebuild_df(df, residual)?,
     })
+}
+
+// ── Same-length transforms ──────────────────────────────────────────────
+//
+// Each takes a Float64 `Series` and returns one of the same length and
+// name. `NaN` values are handled as the core functions handle them.
+
+/// Borrow a `Series`' values when it is one chunk with no nulls, and
+/// copy them out otherwise. Nulls are an error.
+fn values(s: &Series) -> Result<Cow<'_, [f64]>, PolarsCompatError> {
+    let ca = s
+        .f64()
+        .map_err(|_| PolarsCompatError::NotFloat64(s.name().to_string()))?;
+    if ca.null_count() > 0 {
+        return Err(PolarsCompatError::HasNulls {
+            col: s.name().to_string(),
+            nulls: ca.null_count(),
+        });
+    }
+    Ok(match ca.cont_slice() {
+        Ok(slice) => Cow::Borrowed(slice),
+        Err(_) => Cow::Owned(ca.into_no_null_iter().collect()),
+    })
+}
+
+/// A `Series` named after `like` that takes over `out` without a copy.
+fn same_name(like: &Series, out: Vec<f64>) -> Series {
+    Float64Chunked::from_vec(like.name().clone(), out).into_series()
+}
+
+/// Subtract the mean. See [`center`](crate::transforms::center).
+pub fn center(s: &Series) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::center(&values(s)?)))
+}
+
+/// Subtract the mean and divide by the sample standard deviation. See
+/// [`standardize`](crate::transforms::standardize).
+pub fn standardize(s: &Series) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::standardize(&values(s)?)))
+}
+
+/// Rescale into `[0, 1]`. See
+/// [`min_max_scale`](crate::transforms::min_max_scale).
+pub fn min_max_scale(s: &Series) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::min_max_scale(&values(s)?)))
+}
+
+/// Subtract the median and divide by the interquartile range. See
+/// [`robust_scale`](crate::transforms::robust_scale).
+pub fn robust_scale(s: &Series) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::robust_scale(&values(s)?)))
+}
+
+/// Map a `Series` onto a uniform or normal distribution by its own
+/// quantiles. See
+/// [`quantile_transform`](crate::transforms::quantile_transform).
+pub fn quantile_transform(
+    s: &Series,
+    output: OutputDistribution,
+) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::quantile_transform(&values(s)?, output)))
+}
+
+/// Output of a power transform on a `Series`: the transformed values
+/// and the λ that was used.
+#[derive(Debug, Clone)]
+pub struct PolarsPowerTransform {
+    /// The transformed series, named after the input.
+    pub transformed: Series,
+    /// The λ applied: the caller's, or the estimate.
+    pub lambda: f64,
+}
+
+/// Box-Cox transform of a strictly positive `Series`. `lambda` is a
+/// number or a [`Lambda`] estimator. See
+/// [`box_cox`](crate::transforms::box_cox).
+pub fn box_cox(
+    s: &Series,
+    lambda: impl Into<Lambda>,
+) -> Result<PolarsPowerTransform, PolarsCompatError> {
+    let out = core::box_cox(&values(s)?, lambda)?;
+    Ok(PolarsPowerTransform {
+        transformed: same_name(s, out.transformed),
+        lambda: out.lambda,
+    })
+}
+
+/// Undo [`box_cox`] for a given λ.
+pub fn inv_box_cox(s: &Series, lambda: f64) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::inv_box_cox(&values(s)?, lambda)?))
+}
+
+/// Yeo-Johnson transform of a `Series`. `lambda` is a number or a
+/// [`Lambda`] estimator. See
+/// [`yeo_johnson`](crate::transforms::yeo_johnson).
+pub fn yeo_johnson(
+    s: &Series,
+    lambda: impl Into<Lambda>,
+) -> Result<PolarsPowerTransform, PolarsCompatError> {
+    let out = core::yeo_johnson(&values(s)?, lambda)?;
+    Ok(PolarsPowerTransform {
+        transformed: same_name(s, out.transformed),
+        lambda: out.lambda,
+    })
+}
+
+/// Undo [`yeo_johnson`] for a given λ.
+pub fn inv_yeo_johnson(s: &Series, lambda: f64) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::inv_yeo_johnson(&values(s)?, lambda)?))
+}
+
+/// Centred moving average. The first and last `window / 2` values are
+/// `NaN`. See [`sma`](crate::transforms::sma).
+pub fn sma(s: &Series, window: usize) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::sma(&values(s)?, window)))
+}
+
+/// Exponentially weighted moving average with smoothing factor `alpha`
+/// in `(0, 1]`. See [`ewma`](crate::transforms::ewma).
+pub fn ewma(s: &Series, alpha: f64) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::ewma(&values(s)?, alpha)))
+}
+
+/// Subtract a least-squares polynomial trend of the given `degree`.
+/// See [`detrend`](crate::transforms::detrend).
+pub fn detrend(s: &Series, degree: usize) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(s, core::detrend(&values(s)?, degree)?))
+}
+
+/// Remove the seasonal pattern of the given `period`. See
+/// [`deseasonalize`](crate::transforms::deseasonalize).
+pub fn deseasonalize(
+    s: &Series,
+    period: u32,
+    mode: DecomposeMode,
+) -> Result<Series, PolarsCompatError> {
+    Ok(same_name(
+        s,
+        core::deseasonalize(&values(s)?, period, mode)?,
+    ))
+}
+
+/// Run a gap fill. Nulls and non-finite values both count as missing.
+/// A row the fill can't reach keeps what it had: a null stays null and
+/// a `NaN` stays `NaN`.
+fn fill(s: &Series, fill: fn(&[f64]) -> Vec<f64>) -> Result<Series, PolarsCompatError> {
+    let ca = s
+        .f64()
+        .map_err(|_| PolarsCompatError::NotFloat64(s.name().to_string()))?;
+    if ca.null_count() == 0 {
+        return Ok(same_name(s, fill(&values(s)?)));
+    }
+    let input: Vec<f64> = ca.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
+    let out: Float64Chunked = fill(&input)
+        .into_iter()
+        .zip(ca.iter())
+        .map(|(filled, was)| (filled.is_finite() || was.is_some()).then_some(filled))
+        .collect();
+    Ok(out.with_name(s.name().clone()).into_series())
+}
+
+/// Replace each missing value (null or non-finite) with the last value
+/// before it. See [`forward_fill`](crate::transforms::forward_fill).
+pub fn forward_fill(s: &Series) -> Result<Series, PolarsCompatError> {
+    fill(s, core::forward_fill)
+}
+
+/// Replace each missing value (null or non-finite) with the next value
+/// after it. See [`backward_fill`](crate::transforms::backward_fill).
+pub fn backward_fill(s: &Series) -> Result<Series, PolarsCompatError> {
+    fill(s, core::backward_fill)
+}
+
+/// Fill each gap (nulls or non-finite values) with a straight line
+/// between its neighbours. See
+/// [`linear_interpolate`](crate::transforms::linear_interpolate).
+pub fn linear_interpolate(s: &Series) -> Result<Series, PolarsCompatError> {
+    fill(s, core::linear_interpolate)
+}
+
+// ── Clustering ──────────────────────────────────────────────────────────
+//
+// Two layouts. Wide: each Float64 column of a `DataFrame` is one series,
+// and labels come back in column order. List: each row of a
+// `List(Float64)` `Series` is one series, lengths may differ, and labels
+// come back in row order. The fits are the core fit types unchanged;
+// use `labels_series` and `centroids_frame` to turn them into Polars.
+
+/// Validate a `List(Float64)` series and convert each row to `Vec<f64>`.
+/// A null row or a null inside a row returns `HasNulls`, counting both.
+fn list_rows(s: &Series) -> Result<Vec<Vec<f64>>, PolarsCompatError> {
+    let not_list = || PolarsCompatError::NotFloat64List(s.name().to_string());
+    let ca = s.list().map_err(|_| not_list())?;
+    if ca.inner_dtype() != &DataType::Float64 {
+        return Err(not_list());
+    }
+    let mut nulls = ca.null_count();
+    let mut out = Vec::with_capacity(ca.len());
+    for i in 0..ca.len() {
+        let Some(row) = ca.get_as_series(i) else {
+            continue;
+        };
+        let row = row.f64().map_err(|_| not_list())?;
+        nulls += row.null_count();
+        out.push(row.into_no_null_iter().collect());
+    }
+    if nulls > 0 {
+        return Err(PolarsCompatError::HasNulls {
+            col: s.name().to_string(),
+            nulls,
+        });
+    }
+    Ok(out)
+}
+
+/// k-means over the columns of `df`, one series per Float64 column.
+/// `fit.labels[j]` is the cluster of column `j`. See
+/// [`kmeans`](crate::models::clustering::kmeans) for the options.
+pub fn kmeans_columns(df: &DataFrame, opts: KMeansOpts) -> Result<KMeansFit, PolarsCompatError> {
+    let cols = validated_columns(df, Missing::Error)?;
+    Ok(core_kmeans(&cols, opts)?)
+}
+
+/// k-means over the rows of a `List(Float64)` series, one series per
+/// row. Rows may differ in length under DTW and soft-DTW; Euclidean
+/// needs them equal. `fit.labels[i]` is the cluster of row `i`.
+pub fn kmeans_series(s: &Series, opts: KMeansOpts) -> Result<KMeansFit, PolarsCompatError> {
+    let rows = list_rows(s)?;
+    Ok(core_kmeans(&rows, opts)?)
+}
+
+/// k-Shape over the columns of `df`, one series per Float64 column.
+/// See [`kshape`](crate::models::clustering::kshape).
+pub fn kshape_columns(df: &DataFrame, opts: KShapeOpts) -> Result<KShapeFit, PolarsCompatError> {
+    let cols = validated_columns(df, Missing::Error)?;
+    Ok(core_kshape(&cols, opts)?)
+}
+
+/// k-Shape over the rows of a `List(Float64)` series. k-Shape needs
+/// every row to have the same length.
+pub fn kshape_series(s: &Series, opts: KShapeOpts) -> Result<KShapeFit, PolarsCompatError> {
+    let rows = list_rows(s)?;
+    Ok(core_kshape(&rows, opts)?)
+}
+
+/// k-medoids over the columns of `df`, one series per Float64 column.
+/// `fit.medoid_indices` are column positions. See
+/// [`kmedoids`](crate::models::clustering::kmedoids).
+pub fn kmedoids_columns(
+    df: &DataFrame,
+    opts: KMedoidsOpts,
+) -> Result<KMedoidsFit, PolarsCompatError> {
+    let cols = validated_columns(df, Missing::Error)?;
+    Ok(core_kmedoids(&cols, opts)?)
+}
+
+/// k-medoids over the rows of a `List(Float64)` series. Rows may differ
+/// in length under any metric but Euclidean. `fit.medoid_indices` are
+/// row positions.
+pub fn kmedoids_series(s: &Series, opts: KMedoidsOpts) -> Result<KMedoidsFit, PolarsCompatError> {
+    let rows = list_rows(s)?;
+    Ok(core_kmedoids(&rows, opts)?)
+}
+
+fn square_frame(
+    names: Vec<PlSmallStr>,
+    dist: Vec<Vec<f64>>,
+) -> Result<DataFrame, PolarsCompatError> {
+    // The matrix is symmetric, so row j read as a column is column j.
+    let height = dist.len();
+    let columns: Vec<Column> = names
+        .into_iter()
+        .zip(dist)
+        .map(|(name, vals)| Series::new(name, vals).into_column())
+        .collect();
+    DataFrame::new(height, columns).map_err(PolarsCompatError::Polars)
+}
+
+/// Distance between every pair of columns of `df`, as a square
+/// `DataFrame`. Column `j` and row `j` both stand for input column `j`,
+/// and the output columns keep the input names. See
+/// [`pairwise_distances`](crate::stats::pairwise_distances).
+pub fn pairwise_distances_columns(
+    df: &DataFrame,
+    metric: Metric,
+) -> Result<DataFrame, PolarsCompatError> {
+    let cols = validated_columns(df, Missing::Error)?;
+    let dist = core_pairwise(&cols, metric)?;
+    let names = df.columns().iter().map(|c| c.name().clone()).collect();
+    square_frame(names, dist)
+}
+
+/// Distance between every pair of rows of a `List(Float64)` series, as
+/// a square `DataFrame`. Column `"j"` and row `j` both stand for input
+/// row `j`.
+pub fn pairwise_distances_series(
+    s: &Series,
+    metric: Metric,
+) -> Result<DataFrame, PolarsCompatError> {
+    let rows = list_rows(s)?;
+    let dist = core_pairwise(&rows, metric)?;
+    let names = (0..dist.len()).map(|j| j.to_string().into()).collect();
+    square_frame(names, dist)
+}
+
+/// Cluster labels as a UInt32 `Series` named `"cluster"`. Rename it
+/// with `Series::with_name` to attach it to a frame that already has
+/// that column.
+pub fn labels_series(labels: &[usize]) -> Series {
+    let vals: Vec<u32> = labels.iter().map(|&l| l as u32).collect();
+    Series::new("cluster".into(), vals)
+}
+
+/// Centroids (or medoids) as a `DataFrame` with one Float64 column per
+/// cluster, named `"cluster_0"`, `"cluster_1"`, and so on. Fails with
+/// `DistanceError::LengthMismatch` when the centroids differ in length,
+/// which DTW k-means can produce from rows of different lengths.
+pub fn centroids_frame(centroids: &[Vec<f64>]) -> Result<DataFrame, PolarsCompatError> {
+    let height = centroids.first().map_or(0, |c| c.len());
+    if let Some(c) = centroids.iter().find(|c| c.len() != height) {
+        return Err(DistanceError::LengthMismatch {
+            expected: height,
+            got: c.len(),
+        }
+        .into());
+    }
+    let columns: Vec<Column> = centroids
+        .iter()
+        .enumerate()
+        .map(|(j, c)| Series::new(format!("cluster_{j}").into(), c.clone()).into_column())
+        .collect();
+    DataFrame::new(height, columns).map_err(PolarsCompatError::Polars)
 }

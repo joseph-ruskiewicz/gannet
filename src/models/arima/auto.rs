@@ -19,6 +19,8 @@
 
 use std::collections::HashSet;
 
+use rayon::prelude::*;
+
 use crate::diagnostics;
 use crate::error::ArimaError;
 
@@ -253,50 +255,51 @@ pub fn auto_arima(y: &[f64], opts: AutoArimaOpts) -> Result<ArimaFit, ArimaError
     let mut cache: HashSet<Key> = HashSet::new();
     let mut best: Option<(Key, ArimaFit)> = None;
 
-    let try_fit = |p: u32,
-                   q: u32,
-                   big_p: u32,
-                   big_q: u32,
-                   include_constant: bool,
-                   cache: &mut HashSet<Key>,
-                   best: &mut Option<(Key, ArimaFit)>| {
-        let key = Key {
-            p,
-            d: d as u32,
-            q,
-            big_p,
-            big_d,
-            big_q,
-            include_constant,
-        };
-        if cache.contains(&key) {
-            return;
+    // Fit a batch of candidates on several threads, then fold the
+    // results in the order given. Each fit depends only on its own
+    // orders, so this picks the same model a sequential pass would.
+    let try_batch = |batch: &[(u32, u32, u32, u32, bool)],
+                     cache: &mut HashSet<Key>,
+                     best: &mut Option<(Key, ArimaFit)>| {
+        let mut todo: Vec<(Key, ArimaOpts)> = Vec::new();
+        for &(p, q, big_p, big_q, include_constant) in batch {
+            let key = Key {
+                p,
+                d: d as u32,
+                q,
+                big_p,
+                big_d,
+                big_q,
+                include_constant,
+            };
+            if !cache.insert(key) {
+                continue;
+            }
+            // For Hyndman, max(p+P, q+Q) ≤ 5 is the usual practical bound.
+            if (p + big_p).max(q + big_q) > 6 {
+                continue;
+            }
+            // Constant + d+D ≥ 2 is almost always bad; skip.
+            if include_constant && (d as u32 + big_d) >= 2 {
+                continue;
+            }
+            let cand_opts = ArimaOpts::new(p, d as u32, q)
+                .with_seasonal_p(big_p)
+                .with_seasonal_d(big_d)
+                .with_seasonal_q(big_q)
+                .with_seasonal_period(if has_seasonal { m } else { 0 })
+                .with_include_constant(include_constant)
+                .with_method(opts.method);
+            todo.push((key, cand_opts));
         }
-        cache.insert(key);
-        let cand_opts = ArimaOpts::new(p, d as u32, q)
-            .with_seasonal_p(big_p)
-            .with_seasonal_d(big_d)
-            .with_seasonal_q(big_q)
-            .with_seasonal_period(if has_seasonal { m } else { 0 })
-            .with_include_constant(include_constant)
-            .with_method(opts.method);
-        // For Hyndman, max(p+P, q+Q) ≤ 5 is the usual practical bound.
-        if (p + big_p).max(q + big_q) > 6 {
-            return;
-        }
-        // Constant + d+D ≥ 2 is almost always bad; skip.
-        if include_constant && (d as u32 + big_d) >= 2 {
-            return;
-        }
-        if let Ok(fit) = arima(y, cand_opts) {
-            if fit.aicc.is_finite() {
-                if let Some((_, ref best_fit)) = best {
-                    if fit.aicc < best_fit.aicc {
-                        *best = Some((key, fit));
-                    }
-                } else {
-                    *best = Some((key, fit));
-                }
+        let fits: Vec<(Key, Result<ArimaFit, ArimaError>)> = todo
+            .into_par_iter()
+            .map(|(key, cand_opts)| (key, arima(y, cand_opts)))
+            .collect();
+        for (key, fit) in fits {
+            let Ok(fit) = fit else { continue };
+            if fit.aicc.is_finite() && best.as_ref().is_none_or(|(_, b)| fit.aicc < b.aicc) {
+                *best = Some((key, fit));
             }
         }
     };
@@ -307,18 +310,20 @@ pub fn auto_arima(y: &[f64], opts: AutoArimaOpts) -> Result<ArimaFit, ArimaError
     } else {
         &[(2, 2, 0, 0), (0, 0, 0, 0), (1, 0, 0, 0), (0, 1, 0, 0)]
     };
-    for &(p, q, big_p, big_q) in starts {
-        if p > opts.max_p || q > opts.max_q {
-            continue;
-        }
-        if big_p > opts.max_seasonal_p || big_q > opts.max_seasonal_q {
-            continue;
-        }
-        try_fit(p, q, big_p, big_q, initial_constant, &mut cache, &mut best);
-    }
+    let slate: Vec<_> = starts
+        .iter()
+        .filter(|&&(p, q, big_p, big_q)| {
+            p <= opts.max_p
+                && q <= opts.max_q
+                && big_p <= opts.max_seasonal_p
+                && big_q <= opts.max_seasonal_q
+        })
+        .map(|&(p, q, big_p, big_q)| (p, q, big_p, big_q, initial_constant))
+        .collect();
+    try_batch(&slate, &mut cache, &mut best);
     if best.is_none() {
         // Fallback: try ARIMA(0, d, 0).
-        try_fit(0, 0, 0, 0, initial_constant, &mut cache, &mut best);
+        try_batch(&[(0, 0, 0, 0, initial_constant)], &mut cache, &mut best);
     }
     if best.is_none() {
         return Err(ArimaError::OptimizationFailed { iters: 0 });
@@ -330,17 +335,11 @@ pub fn auto_arima(y: &[f64], opts: AutoArimaOpts) -> Result<ArimaFit, ArimaError
         let neighbours = neighbours_of(current, m, &opts);
         let mut improved = false;
         let prev_aicc = best.as_ref().unwrap().1.aicc;
-        for n in neighbours {
-            try_fit(
-                n.p,
-                n.q,
-                n.big_p,
-                n.big_q,
-                n.include_constant,
-                &mut cache,
-                &mut best,
-            );
-        }
+        let batch: Vec<_> = neighbours
+            .iter()
+            .map(|n| (n.p, n.q, n.big_p, n.big_q, n.include_constant))
+            .collect();
+        try_batch(&batch, &mut cache, &mut best);
         if best.as_ref().unwrap().1.aicc < prev_aicc - 1e-9 {
             improved = true;
         }

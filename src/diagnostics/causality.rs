@@ -19,6 +19,7 @@
 
 use super::dist::{chi2_sf, f_sf};
 use super::stationarity::{adf_core, AdfOpts, LagSelection, UnitRootRegression};
+use crate::linalg::{cholesky, solve_lower, solve_upper_transposed, PIVOT_TOL};
 use crate::validation::{all_finite, all_finite_columns};
 
 /// Result of a [`granger_causality`] test.
@@ -534,8 +535,8 @@ pub fn johansen(series: &[&[f64]], trend: JohansenTrend, lags: usize) -> Option<
 
     // Eigenvalues of Skk⁻¹·Sk0·S00⁻¹·S0k, as a symmetric problem:
     // with Skk = C·C' and S00 = G·G', M = (C⁻¹·Sk0·G⁻ᵀ)·(…)'.
-    let c = cholesky(&skk, k)?;
-    let g = cholesky(&s00, k)?;
+    let c = cholesky(&skk, k, PIVOT_TOL)?;
+    let g = cholesky(&s00, k, PIVOT_TOL)?;
     // W = G⁻¹·S0k (so W'W = Sk0·S00⁻¹·S0k), then B = W·C⁻ᵀ.
     let s0k = transpose(&sk0, k);
     let w = solve_lower(&g, &s0k, k);
@@ -638,33 +639,6 @@ fn residual(y: &[f64], q: &[Vec<f64>]) -> Vec<f64> {
     r
 }
 
-/// Lower-triangular `L` with `a = L·L'`, row-major. `None` if `a` isn't
-/// positive definite to working precision.
-fn cholesky(a: &[f64], p: usize) -> Option<Vec<f64>> {
-    let scale = (0..p).map(|i| a[i * p + i]).fold(0.0, f64::max);
-    if !(scale > 0.0) {
-        return None;
-    }
-    let mut l = vec![0.0; p * p];
-    for i in 0..p {
-        for j in 0..=i {
-            let mut s = a[i * p + j];
-            for r in 0..j {
-                s -= l[i * p + r] * l[j * p + r];
-            }
-            if i == j {
-                if !(s > scale * 1e-13) {
-                    return None;
-                }
-                l[i * p + i] = s.sqrt();
-            } else {
-                l[i * p + j] = s / l[j * p + j];
-            }
-        }
-    }
-    Some(l)
-}
-
 fn transpose(a: &[f64], p: usize) -> Vec<f64> {
     let mut t = vec![0.0; p * p];
     for i in 0..p {
@@ -673,34 +647,6 @@ fn transpose(a: &[f64], p: usize) -> Vec<f64> {
         }
     }
     t
-}
-
-/// Solve `L·X = B` for the matrix `X`, with `L` lower triangular.
-fn solve_lower(l: &[f64], b: &[f64], p: usize) -> Vec<f64> {
-    let mut x = vec![0.0; p * p];
-    for col in 0..p {
-        for i in 0..p {
-            let mut s = b[i * p + col];
-            for r in 0..i {
-                s -= l[i * p + r] * x[r * p + col];
-            }
-            x[i * p + col] = s / l[i * p + i];
-        }
-    }
-    x
-}
-
-/// Solve `L'·x = v` for the vector `x`, with `L` lower triangular.
-fn solve_upper_transposed(l: &[f64], v: &[f64], p: usize) -> Vec<f64> {
-    let mut x = vec![0.0; p];
-    for i in (0..p).rev() {
-        let mut s = v[i];
-        for r in i + 1..p {
-            s -= l[r * p + i] * x[r];
-        }
-        x[i] = s / l[i * p + i];
-    }
-    x
 }
 
 /// Eigenvalues and eigenvectors of a symmetric matrix by cyclic Jacobi

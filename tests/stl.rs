@@ -1,10 +1,8 @@
-//! Unit tests for `gannet::models::seasonal::stl`.
-
-#![cfg(feature = "models")]
+//! Unit tests for `gannet::transforms::decomposition::stl`.
 
 use approx::assert_relative_eq;
 use gannet::error::StlError;
-use gannet::models::{stl, DecomposeMode, Missing, SeasonalWindow, StlOpts};
+use gannet::transforms::{stl, DecomposeMode, Missing, SeasonalWindow, StlOpts};
 
 #[test]
 fn pure_linear_trend_recovered_everywhere() {

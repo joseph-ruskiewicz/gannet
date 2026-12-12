@@ -24,13 +24,14 @@
 //! regressors.
 
 use crate::error::ArimaError;
+use crate::models::forecaster::ForecastResult;
+use crate::stats::distributions::inv_phi;
 use crate::validation::check_finite;
 
 mod auto;
 mod kalman;
-mod lbfgs;
+pub(crate) mod lbfgs;
 pub(crate) mod nelder_mead;
-mod ols;
 mod transform;
 
 pub use auto::{auto_arima, AutoArimaOpts};
@@ -220,11 +221,14 @@ pub struct ArimaFit {
     /// order they were passed). Empty when the model was fitted without
     /// exogenous inputs.
     pub beta: Vec<f64>,
-    /// Standard error of the intercept. `NaN` when the Hessian
-    /// inversion failed (rare; near a stationarity boundary). All
+    /// Standard error of the intercept. `NaN` when the model has no
+    /// constant, when an exog fit is differenced (differencing removes
+    /// the level), or when the Hessian inversion failed (rare; near a
+    /// stationarity boundary). All
     /// `*_se` fields are computed in the natural parameter space via
-    /// the numerical Hessian of the Kalman concentrated log-likelihood
-    /// at the optimum — same convention as R's `var.coef`.
+    /// the numerical Hessian of the objective the fit minimised: the
+    /// conditional sum of squares for [`ArimaMethod::Css`], the Kalman
+    /// likelihood otherwise. R's `var.coef` makes the same split.
     pub intercept_se: f64,
     /// Standard errors of `phi`.
     pub phi_se: Vec<f64>,
@@ -242,9 +246,14 @@ pub struct ArimaFit {
     /// (`β_0`); the inner ARIMA is fitted on the residuals with no
     /// additional constant.
     pub intercept: f64,
-    /// Innovation variance σ² = SSE / n_effective.
+    /// Innovation variance. For [`ArimaMethod::Css`], the sum of squared
+    /// innovations over the observations the recursion doesn't
+    /// condition on (all but the first `p + P·m` differences).
+    /// Otherwise the Kalman filter's estimate.
     pub sigma2: f64,
-    /// Gaussian conditional log-likelihood at the fitted parameters.
+    /// Gaussian log-likelihood at the fitted parameters: conditional
+    /// for [`ArimaMethod::Css`], exact for the other two. Matches the
+    /// `loglik` of R's `arima`.
     pub log_likelihood: f64,
     /// Akaike Information Criterion.
     pub aic: f64,
@@ -254,16 +263,17 @@ pub struct ArimaFit {
     pub aicc: f64,
     /// Bayesian Information Criterion.
     pub bic: f64,
-    /// In-sample fitted values on the *original* (un-differenced) scale,
-    /// same length as the input series. The first `d + max(p, q)`
-    /// entries are start-up zeros.
+    /// In-sample one-step-ahead fitted values on the *original*
+    /// (un-differenced) scale, same length as the input series. Each is
+    /// the forecast of `y[t]` from the observations before it. The
+    /// first `d + D·m` entries, which differencing consumes, are the
+    /// observations themselves.
     pub fitted: Vec<f64>,
-    /// Residuals `y - fitted`, same length as the input series. The
-    /// first `d + max(p, q)` entries are start-up zeros (no model output
-    /// yet).
+    /// Residuals `y - fitted`, same length as the input series: the
+    /// one-step errors. The first `d + D·m` entries are zero.
     pub residuals: Vec<f64>,
-    /// Number of effective observations used in the CSS objective
-    /// (`n - d - max(p, q)`).
+    /// Observations left after differencing, `n - d - D·m`. The
+    /// likelihood and the information criteria count all of them.
     pub n_obs: usize,
     /// Options the model was fitted with.
     pub opts: ArimaOpts,
@@ -388,7 +398,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
             design[i * cols + 1 + j] = exog[j][i];
         }
     }
-    let coefs = ols::solve(&design, y, n, cols).ok_or(ArimaError::Singular)?;
+    let coefs = solve_rows(&design, y, n, cols).ok_or(ArimaError::Singular)?;
     let beta0_seed = coefs[0];
     let beta_seed: Vec<f64> = coefs[1..].to_vec();
 
@@ -511,6 +521,25 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
         }
     };
 
+    // Same escape from a boundary fit as in `arima_no_exog`, keeping the
+    // regression coefficients where the first pass left them.
+    let x_star = if opts.method != ArimaMethod::Css && on_boundary(&x_star[1 + k..]) {
+        let mut start = x_star.clone();
+        start[1 + k..].fill(0.0);
+        let retry = if use_lbfgs {
+            optimize_arima_mle(&start, &mle_obj, total_params).ok()
+        } else {
+            let (x, _, ok) = nelder_mead::minimize(&start, &mle_obj, max_iter, 1e-8);
+            ok.then_some(x)
+        };
+        match retry {
+            Some(x) if mle_obj(&x) < mle_obj(&x_star) => x,
+            _ => x_star,
+        }
+    } else {
+        x_star
+    };
+
     // ── 5. Extract final parameters. ───────────────────────────────
     let beta0_final = x_star[0];
     let beta_final: Vec<f64> = x_star[1..1 + k].to_vec();
@@ -530,10 +559,10 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
     let w_e = full_difference(&e, d, big_d, mm);
     let n_w = w_e.len();
     let eps = compute_eps(&w_e, &total_ar, &total_ma);
-    let m_eff = n_w.saturating_sub(recursion_order);
+    let m_eff = n_w.saturating_sub(ar_order);
     let sigma2 = match opts.method {
         ArimaMethod::Css => {
-            let sse: f64 = eps.iter().skip(recursion_order).map(|e| e * e).sum();
+            let sse: f64 = eps.iter().skip(ar_order).map(|e| e * e).sum();
             if m_eff > 0 {
                 sse / m_eff as f64
             } else {
@@ -563,15 +592,8 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
 
     // ── 7. Information criteria. ───────────────────────────────────
     let k_ic = total_params as f64 + 1.0; // params + sigma2
-    let log_lik = -0.5 * (m_eff as f64) * ((2.0 * std::f64::consts::PI * sigma2).ln() + 1.0);
-    let aic = 2.0 * k_ic - 2.0 * log_lik;
-    let n_eff = m_eff as f64;
-    let aicc = if n_eff - k_ic - 1.0 > 0.0 {
-        aic + 2.0 * k_ic * (k_ic + 1.0) / (n_eff - k_ic - 1.0)
-    } else {
-        f64::INFINITY
-    };
-    let bic = n_eff.ln() * k_ic - 2.0 * log_lik;
+    let (log_lik, aic, aicc, bic) =
+        information_criteria(opts.method, &w_e, &total_ar, &total_ma, sigma2, k_ic);
 
     // ── 8. Tail state — forecasts integrate on the residual (e) scale
     //   and then add β₀ + β·x_future, so save e's tail not y's.
@@ -596,9 +618,18 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
         .collect();
     let last_obs: Vec<f64> = e[n.saturating_sub(total_diff)..].to_vec();
 
+    // Differencing removes a level, so it can't be estimated from the
+    // differenced likelihood.
+    let role = if total_diff == 0 {
+        InterceptRole::Level
+    } else {
+        InterceptRole::Fixed
+    };
     let ses = standard_errors(
         y,
         exog,
+        role,
+        opts.method,
         beta0_final,
         &beta_final,
         &phi,
@@ -629,7 +660,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
         bic,
         fitted,
         residuals,
-        n_obs: m_eff,
+        n_obs: n_w,
         opts,
         last_obs,
         w_tail,
@@ -783,6 +814,25 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
             }
         }
     };
+    // A likelihood fit that ends on the edge of the stationary or
+    // invertible region usually got there down a ridge of near-cancelling
+    // AR and MA roots, not because the optimum is there. Try again from
+    // white noise and keep whichever fits better.
+    let x_star = if opts.method != ArimaMethod::Css && on_boundary(&x_star) {
+        let start = vec![0.0; pn];
+        let retry = if use_lbfgs_for_mle {
+            optimize_arima_mle_with_grad(&start, &mle_obj, &mle_obj_with_grad, pn).ok()
+        } else {
+            let (x, _, ok) = nelder_mead::minimize(&start, &mle_obj, max_iter, 1e-8);
+            ok.then_some(x)
+        };
+        match retry {
+            Some(x) if mle_obj(&x) < mle_obj(&x_star) => x,
+            _ => x_star,
+        }
+    } else {
+        x_star
+    };
     let (phi, phi_s, theta, theta_s) = unpack_full(&x_star, p, big_p, q, big_q);
 
     // 6. Residuals/fitted on the centered, fully-differenced series.
@@ -792,10 +842,10 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
     let total_ar = convolve_ar(&phi, &phi_s, mm);
     let total_ma = convolve_ma(&theta, &theta_s, mm);
     let eps = compute_eps(&w_centered, &total_ar, &total_ma);
-    let m_eff = n_w.saturating_sub(recursion_order);
+    let m_eff = n_w.saturating_sub(ar_order);
     let sigma2 = match opts.method {
         ArimaMethod::Css => {
-            let sse: f64 = eps.iter().skip(recursion_order).map(|e| e * e).sum();
+            let sse: f64 = eps.iter().skip(ar_order).map(|e| e * e).sum();
             if m_eff > 0 {
                 sse / m_eff as f64
             } else {
@@ -818,15 +868,8 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
 
     // 8. Information criteria.
     let k = pn as f64 + 1.0 + if opts.include_constant { 1.0 } else { 0.0 };
-    let log_lik = -0.5 * (m_eff as f64) * ((2.0 * std::f64::consts::PI * sigma2).ln() + 1.0);
-    let aic = 2.0 * k - 2.0 * log_lik;
-    let n_eff = m_eff as f64;
-    let aicc = if n_eff - k - 1.0 > 0.0 {
-        aic + 2.0 * k * (k + 1.0) / (n_eff - k - 1.0)
-    } else {
-        f64::INFINITY
-    };
-    let bic = n_eff.ln() * k - 2.0 * log_lik;
+    let (log_lik, aic, aicc, bic) =
+        information_criteria(opts.method, &w_centered, &total_ar, &total_ma, sigma2, k);
 
     // 9. Tail state for forecasting.
     let take_n = recursion_order.max(1);
@@ -850,9 +893,16 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
         .collect();
     let last_obs: Vec<f64> = y[n.saturating_sub(total_diff)..].to_vec();
 
+    let role = if opts.include_constant {
+        InterceptRole::DifferencedMean
+    } else {
+        InterceptRole::Fixed
+    };
     let ses = standard_errors(
         y,
         &[],
+        role,
+        opts.method,
         intercept,
         &[],
         &phi,
@@ -883,25 +933,12 @@ fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
         bic,
         fitted,
         residuals,
-        n_obs: m_eff,
+        n_obs: n_w,
         opts,
         last_obs,
         w_tail,
         eps_tail,
     })
-}
-
-/// Forecast result including pointwise prediction intervals.
-#[derive(Debug, Clone)]
-pub struct ForecastResult {
-    /// Point forecasts (length = `steps`).
-    pub mean: Vec<f64>,
-    /// Forecast-error variance per horizon (length = `steps`).
-    pub variance: Vec<f64>,
-    /// Lower bound of the (1 − α) prediction interval per horizon.
-    pub lower: Vec<f64>,
-    /// Upper bound of the (1 − α) prediction interval per horizon.
-    pub upper: Vec<f64>,
 }
 
 impl ArimaFit {
@@ -1101,55 +1138,6 @@ fn psi_weights(phi: &[f64], theta: &[f64], len: usize) -> Vec<f64> {
     psi
 }
 
-/// Inverse standard normal CDF, Acklam's algorithm (accuracy ≈ 1.15e-9).
-fn inv_phi(p: f64) -> f64 {
-    const A: [f64; 6] = [
-        -3.969683028665376e+01,
-        2.209460984245205e+02,
-        -2.759285104469687e+02,
-        1.383577518672690e+02,
-        -3.066479806614716e+01,
-        2.506628277459239e+00,
-    ];
-    const B: [f64; 5] = [
-        -5.447609879822406e+01,
-        1.615858368580409e+02,
-        -1.556989798598866e+02,
-        6.680131188771972e+01,
-        -1.328068155288572e+01,
-    ];
-    const C: [f64; 6] = [
-        -7.784894002430293e-03,
-        -3.223964580411365e-01,
-        -2.400758277161838e+00,
-        -2.549732539343734e+00,
-        4.374664141464968e+00,
-        2.938163982698783e+00,
-    ];
-    const D: [f64; 4] = [
-        7.784695709041462e-03,
-        3.224671290700398e-01,
-        2.445134137142996e+00,
-        3.754408661907416e+00,
-    ];
-    let p_low = 0.02425;
-    let p_high = 1.0 - p_low;
-    if p < p_low {
-        let q = (-2.0 * p.ln()).sqrt();
-        (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
-            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
-    } else if p <= p_high {
-        let q = p - 0.5;
-        let r = q * q;
-        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
-            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
-    } else {
-        let q = (-2.0 * (1.0 - p).ln()).sqrt();
-        -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
-            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
-    }
-}
-
 // ----------------------------------------------------------------------
 // Differencing / integration
 // ----------------------------------------------------------------------
@@ -1206,11 +1194,15 @@ fn full_diff_polynomial(d: usize, big_d: usize, m: usize) -> Vec<f64> {
     poly
 }
 
-/// In-sample integration: reconstruct y from its full differencing.
-/// Given the original `y` (length n) and the centered + differenced
-/// fitted values `w` (length n - d - D·m), return a fitted-on-y-scale
-/// sequence (length n). The first `d + D·m` entries are populated from
-/// `y` itself (we have no model for them).
+/// In-sample integration: one-step-ahead fitted values on the scale of
+/// `y`. Given the original `y` (length n) and the fitted values `w` of
+/// its fully differenced series (length n - d - D·m), return a sequence
+/// of length n. The first `d + D·m` entries are `y` itself (there is no
+/// model for them).
+///
+/// Each fitted value is built from the observations before it, not from
+/// earlier fitted values, so `y − fitted` is the one-step error of the
+/// differenced series and errors don't pile up along the series.
 fn full_integrate_in_sample(y: &[f64], w: &[f64], d: usize, big_d: usize, m: usize) -> Vec<f64> {
     let total_diff = d + big_d * m;
     if total_diff == 0 {
@@ -1219,11 +1211,12 @@ fn full_integrate_in_sample(y: &[f64], w: &[f64], d: usize, big_d: usize, m: usi
     let n = y.len();
     let p_coeffs = full_diff_polynomial(d, big_d, m);
     let mut out = y[..total_diff].to_vec();
-    for i in 0..w.len() {
-        // y_t = w_t − Σ_{k=1..total_diff} p_k · y_{t-k}.
-        let mut y_t = w[i];
+    for (i, &w_t) in w.iter().enumerate() {
+        // ŷ_t = ŵ_t − Σ_{k=1..total_diff} p_k · y_{t-k}.
+        let t = total_diff + i;
+        let mut y_t = w_t;
         for k in 1..=total_diff {
-            y_t -= p_coeffs[k] * out[out.len() - k];
+            y_t -= p_coeffs[k] * y[t - k];
         }
         out.push(y_t);
     }
@@ -1340,19 +1333,22 @@ fn integrate_psi_seasonal(psi: &[f64], d: usize, big_d: usize, m: usize) -> Vec<
 // ----------------------------------------------------------------------
 
 /// Compute the innovation sequence ε_t for an ARMA(p, q) on the centered
-/// series `w`, given (φ, θ). ε_t = 0 for t < max(p, q).
+/// series `w`, given (φ, θ). The recursion conditions on the first `p`
+/// values, so ε_t = 0 for t < p, and innovations before the start count
+/// as zero. R's `arima(method = "CSS")` does the same, which keeps
+/// every observation an MA term would otherwise use up.
 fn compute_eps(w: &[f64], phi: &[f64], theta: &[f64]) -> Vec<f64> {
     let n = w.len();
     let p = phi.len();
     let q = theta.len();
-    let m = p.max(q);
     let mut eps = vec![0.0f64; n];
-    for t in m..n {
+    for t in p..n {
         let mut e = w[t];
         for i in 0..p {
             e -= phi[i] * w[t - 1 - i];
         }
-        for i in 0..q {
+        // Innovations before the first one count as zero.
+        for i in 0..q.min(t) {
             e -= theta[i] * eps[t - 1 - i];
         }
         eps[t] = e;
@@ -1362,11 +1358,8 @@ fn compute_eps(w: &[f64], phi: &[f64], theta: &[f64]) -> Vec<f64> {
 
 /// Sum of squared innovations — the CSS objective.
 fn css_sse(w: &[f64], phi: &[f64], theta: &[f64]) -> f64 {
-    let p = phi.len();
-    let q = theta.len();
-    let m = p.max(q);
     let eps = compute_eps(w, phi, theta);
-    eps.iter().skip(m).map(|e| e * e).sum()
+    eps.iter().skip(phi.len()).map(|e| e * e).sum()
 }
 
 /// Unpack the unconstrained vector `x` into the four polynomial blocks
@@ -1430,23 +1423,78 @@ struct ArimaSes {
     seasonal_theta: Vec<f64>,
 }
 
+/// The log-likelihood and the AIC, AICc and BIC built on it, for a
+/// fit with `k` estimated parameters (σ² included) on the differenced
+/// series `w`.
+///
+/// Every method counts all of `w`, as R's `arima` does, so fits of
+/// different orders on the same series can be compared. CSS uses the
+/// conditional Gaussian likelihood at its `sigma2`. The other two use
+/// the exact likelihood from the Kalman filter, which also carries the
+/// `Σ ln F` term for the start-up variances.
+fn information_criteria(
+    method: ArimaMethod,
+    w: &[f64],
+    total_ar: &[f64],
+    total_ma: &[f64],
+    sigma2: f64,
+    k: f64,
+) -> (f64, f64, f64, f64) {
+    let n = w.len() as f64;
+    let constant = n * ((2.0 * std::f64::consts::PI).ln() + 1.0);
+    let log_lik = match method {
+        ArimaMethod::Css => -0.5 * (constant + n * sigma2.ln()),
+        ArimaMethod::Mle | ArimaMethod::CssMle => {
+            -0.5 * (constant + kalman::concentrated_neg_loglik(w, total_ar, total_ma))
+        }
+    };
+    let aic = 2.0 * k - 2.0 * log_lik;
+    let aicc = if n - k - 1.0 > 0.0 {
+        aic + 2.0 * k * (k + 1.0) / (n - k - 1.0)
+    } else {
+        f64::INFINITY
+    };
+    let bic = n.ln() * k - 2.0 * log_lik;
+    (log_lik, aic, aicc, bic)
+}
+
+/// How the intercept enters the likelihood behind [`standard_errors`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InterceptRole {
+    /// The mean of the differenced series: a level when nothing is
+    /// differenced, a drift otherwise.
+    DifferencedMean,
+    /// A level under the regressors, with nothing differenced.
+    Level,
+    /// Not estimated, or wiped out by differencing. It gets no standard
+    /// error and stays out of the Hessian.
+    Fixed,
+}
+
 /// Compute coefficient standard errors via the numerical Hessian of
-/// the Kalman concentrated log-likelihood at the optimum, evaluated in
-/// the *natural* parameter space (no PACF reparameterisation). The
+/// the objective the fit minimised, evaluated at the optimum in the
+/// *natural* parameter space (no PACF reparameterisation). The
 /// inverse Hessian's diagonal gives `Var(θ̂)`; sqrt of those is the
 /// reported SE.
 ///
-/// Same convention R's `arima` uses (`var.coef` is computed from the
-/// Kalman likelihood Hessian regardless of fitting `method`).
+/// The objective is the conditional sum-of-squares likelihood for
+/// [`ArimaMethod::Css`] and the Kalman likelihood for the other two
+/// methods. R's `arima` makes the same split for `var.coef`.
 ///
 /// Returns NaN-filled SEs if the Hessian fails to be positive definite
 /// — typically when the optimum sits near a stationarity boundary,
 /// where the likelihood surface is flat and the finite-difference
 /// Hessian is ill-conditioned.
+///
+/// `role` says how the intercept enters the likelihood. Getting it
+/// wrong makes the likelihood flat in the intercept, which leaves the
+/// Hessian singular and every standard error NaN.
 #[allow(clippy::too_many_arguments)]
 fn standard_errors(
     y: &[f64],
     exog: &[&[f64]],
+    role: InterceptRole,
+    method: ArimaMethod,
     beta0: f64,
     beta: &[f64],
     phi: &[f64],
@@ -1484,32 +1532,72 @@ fn standard_errors(
         let phi_s = &v[1 + k + p..1 + k + p + big_p];
         let theta = &v[1 + k + p + big_p..1 + k + p + big_p + q];
         let theta_s = &v[1 + k + p + big_p + q..];
+        let level = if role == InterceptRole::DifferencedMean {
+            0.0
+        } else {
+            beta0
+        };
         let mut e = vec![0.0f64; n];
         for i in 0..n {
-            e[i] = y[i] - beta0;
+            e[i] = y[i] - level;
             for j in 0..k {
                 e[i] -= beta[j] * exog[j][i];
             }
         }
-        let w_e = full_difference(&e, d, big_d, mm);
+        let mut w_e = full_difference(&e, d, big_d, mm);
+        if role == InterceptRole::DifferencedMean {
+            for w in &mut w_e {
+                *w -= beta0;
+            }
+        }
         let total_ar = convolve_ar(phi, phi_s, mm);
         let total_ma = convolve_ma(theta, theta_s, mm);
-        kalman::concentrated_neg_loglik(&w_e, &total_ar, &total_ma)
+        // Differentiate the objective the fit minimised. The Kalman
+        // likelihood has a non-zero gradient at a CSS optimum, and its
+        // Hessian there need not be positive definite.
+        if method == ArimaMethod::Css {
+            let used = w_e.len().saturating_sub(total_ar.len());
+            let sse = css_sse(&w_e, &total_ar, &total_ma);
+            // The conditional Gaussian negative log-likelihood with σ²
+            // profiled out, up to a constant.
+            return 0.5 * used as f64 * (sse / used as f64).ln();
+        }
+        // The objective is −2 × the log-likelihood up to a constant.
+        // Halve it, or every variance comes out half its size.
+        0.5 * kalman::concentrated_neg_loglik(&w_e, &total_ar, &total_ma)
     };
 
-    let hessian = numerical_hessian(&nat_nll, &x);
-    let ses_flat = match invert_symmetric_pd(&hessian, total) {
-        Some(cov) => (0..total)
-            .map(|i| {
-                let v = cov[i * total + i];
-                if v.is_finite() && v > 0.0 {
-                    v.sqrt()
-                } else {
-                    f64::NAN
-                }
-            })
-            .collect::<Vec<f64>>(),
-        None => vec![f64::NAN; total],
+    let spread = |cov: Option<Vec<f64>>, size: usize| -> Vec<f64> {
+        match cov {
+            Some(cov) => (0..size)
+                .map(|i| {
+                    let v = cov[i * size + i];
+                    if v.is_finite() && v > 0.0 {
+                        v.sqrt()
+                    } else {
+                        f64::NAN
+                    }
+                })
+                .collect(),
+            None => vec![f64::NAN; size],
+        }
+    };
+    let ses_flat = if role == InterceptRole::Fixed {
+        // Hold the intercept where it is and differentiate the rest.
+        let rest = total - 1;
+        let held = |v: &[f64]| -> f64 {
+            let mut full = Vec::with_capacity(total);
+            full.push(x[0]);
+            full.extend_from_slice(v);
+            nat_nll(&full)
+        };
+        let hessian = numerical_hessian(&held, &x[1..]);
+        let mut ses = vec![f64::NAN];
+        ses.extend(spread(crate::linalg::invert_spd(&hessian, rest, 0.0), rest));
+        ses
+    } else {
+        let hessian = numerical_hessian(&nat_nll, &x);
+        spread(crate::linalg::invert_spd(&hessian, total, 0.0), total)
     };
 
     let mut idx = 0;
@@ -1584,55 +1672,13 @@ fn numerical_hessian<F: Fn(&[f64]) -> f64>(f: &F, x: &[f64]) -> Vec<f64> {
     hess
 }
 
-/// Invert a symmetric positive-definite matrix `a` (row-major, n × n)
-/// via Cholesky factorisation. Returns `None` if `a` is not strictly
-/// PD (a numerical-Hessian failure mode near stationarity boundaries).
-fn invert_symmetric_pd(a: &[f64], n: usize) -> Option<Vec<f64>> {
-    // In-place Cholesky: a = L Lᵀ, with L stored in the lower triangle.
-    let mut l = a.to_vec();
-    for i in 0..n {
-        for j in 0..=i {
-            let mut sum = l[i * n + j];
-            for k in 0..j {
-                sum -= l[i * n + k] * l[j * n + k];
-            }
-            if i == j {
-                if sum <= 0.0 || !sum.is_finite() {
-                    return None;
-                }
-                l[i * n + j] = sum.sqrt();
-            } else {
-                l[i * n + j] = sum / l[j * n + j];
-            }
-        }
-    }
-
-    // For each column `col`, solve L Lᵀ x = e_col → column `col` of A⁻¹.
-    let mut inv = vec![0.0f64; n * n];
-    let mut z = vec![0.0f64; n];
-    let mut sol = vec![0.0f64; n];
-    for col in 0..n {
-        // Forward solve L z = e_col.
-        for i in 0..n {
-            let mut sum = if i == col { 1.0 } else { 0.0 };
-            for kk in 0..i {
-                sum -= l[i * n + kk] * z[kk];
-            }
-            z[i] = sum / l[i * n + i];
-        }
-        // Backward solve Lᵀ x = z.
-        for i in (0..n).rev() {
-            let mut sum = z[i];
-            for kk in (i + 1)..n {
-                sum -= l[kk * n + i] * sol[kk];
-            }
-            sol[i] = sum / l[i * n + i];
-        }
-        for i in 0..n {
-            inv[i * n + col] = sol[i];
-        }
-    }
-    Some(inv)
+/// Whether any ARMA parameter, in the optimiser's unconstrained
+/// coordinates, has run off to where its partial autocorrelation is
+/// within 0.001 of ±1.
+fn on_boundary(params: &[f64]) -> bool {
+    params
+        .iter()
+        .any(|&r| !(transform::real_to_pacf(r).abs() < 0.999))
 }
 
 /// L-BFGS for the Kalman MLE objective, with a Nelder-Mead fallback
@@ -1829,7 +1875,7 @@ fn hannan_rissanen_seed(w: &[f64], p: usize, q: usize) -> Result<(Vec<f64>, Vec<
             x[r * cols + p + i] = eps_hat[t - 1 - i];
         }
     }
-    let beta = ols::solve(&x, &y, rows, cols).unwrap_or_else(|| vec![0.0; cols]);
+    let beta = solve_rows(&x, &y, rows, cols).unwrap_or_else(|| vec![0.0; cols]);
     let mut phi = beta[..p].to_vec();
     let mut theta = beta[p..p + q].to_vec();
 
@@ -1838,6 +1884,16 @@ fn hannan_rissanen_seed(w: &[f64], p: usize, q: usize) -> Result<(Vec<f64>, Vec<
     shrink_to_stationary(&mut phi);
     shrink_to_stationary(&mut theta);
     Ok((phi, theta))
+}
+
+/// Least-squares coefficients for a row-major `rows × cols` design.
+/// `None` if its columns are linearly dependent.
+fn solve_rows(x: &[f64], y: &[f64], rows: usize, cols: usize) -> Option<Vec<f64>> {
+    debug_assert_eq!(x.len(), rows * cols);
+    let columns = (0..cols)
+        .map(|c| (0..rows).map(|r| x[r * cols + c]).collect())
+        .collect();
+    crate::linalg::least_squares(columns, y.to_vec()).map(|fit| fit.beta)
 }
 
 fn ols_ar(w: &[f64], p: usize) -> Result<Vec<f64>, ArimaError> {
@@ -1857,7 +1913,7 @@ fn ols_ar(w: &[f64], p: usize) -> Result<Vec<f64>, ArimaError> {
             x[r * p + i] = w[t - 1 - i];
         }
     }
-    Ok(ols::solve(&x, &y, rows, p).unwrap_or_else(|| vec![0.0; p]))
+    Ok(solve_rows(&x, &y, rows, p).unwrap_or_else(|| vec![0.0; p]))
 }
 
 /// If the PACF representation has any |pacf| ≥ 1, shrink the polynomial

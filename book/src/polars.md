@@ -80,6 +80,53 @@ let smoothed = polars_compat::loess(&y_with_nulls, 0.3, 1, Missing::Interpolate)
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+## Clustering
+
+`kmeans`, `kshape`, `kmedoids`, and `pairwise_distances` each come in
+two layouts. The `*_columns` functions read a `DataFrame` where each
+Float64 column is one series. The `*_series` functions read a
+`List(Float64)` `Series` where each row is one series, and the rows
+may differ in length. Use that layout for DTW k-means or k-medoids on
+uneven series. Euclidean k-means and k-Shape need equal lengths.
+
+The fits are the core `KMeansFit`, `KShapeFit`, and `KMedoidsFit`.
+Labels follow column order (wide) or row order (list).
+`labels_series` turns them into a UInt32 `Series` named `"cluster"`,
+and `centroids_frame` puts the centroids in a `DataFrame` with one
+column per cluster.
+
+```rust,no_run
+# #[cfg(feature = "polars")]
+# {
+use gannet::models::clustering::{KMeansOpts, KMedoidsOpts};
+use gannet::polars_compat;
+use gannet::stats::Metric;
+use polars::prelude::*;
+
+// prices: one Float64 column per ticker, all the same length
+let fit = polars_compat::kmeans_columns(&prices, KMeansOpts::new(3).with_seed(7))?;
+// fit.labels[j] is the cluster of prices.columns()[j]
+let centroids = polars_compat::centroids_frame(&fit.centroids)?;
+// centroids has columns cluster_0, cluster_1, cluster_2
+
+// sessions: a List(Float64) column, one series per row, uneven lengths
+let fit = polars_compat::kmedoids_series(
+    sessions.column("curve")?.as_materialized_series(),
+    KMedoidsOpts::new(4).with_metric(Metric::Dtw { window: Some(10) }),
+)?;
+let sessions = sessions.hstack(&[polars_compat::labels_series(&fit.labels).into_column()])?;
+
+// Square distance matrix, columns named after the input columns
+let dist = polars_compat::pairwise_distances_columns(&prices, Metric::dtw())?;
+# }
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Nulls in any column, any row, or inside a row return `HasNulls`. A
+`*_series` input that is not `List(Float64)` returns `NotFloat64List`.
+Fixed-size `Array` columns are not read yet: cast them to `List`
+first.
+
 ## Why turn on `arrow` too
 
 When **both** `polars` and `arrow` are enabled, `polars_compat::loess_batch`
@@ -91,11 +138,54 @@ scalar rayon-over-columns fallback. On a 50-column DataFrame at
 gannet = { version = "0.1", features = ["polars", "arrow"] }
 ```
 
+## Transforms
+
+The same-length transforms take a `Series` and return one of the same
+length and name:
+
+| Kind | Functions |
+|------|-----------|
+| Scaling | `center`, `standardize`, `min_max_scale`, `robust_scale`, `quantile_transform` |
+| Power | `box_cox`, `inv_box_cox`, `yeo_johnson`, `inv_yeo_johnson` |
+| Smoothing | `sma`, `ewma` |
+| Trend and season | `detrend`, `deseasonalize` |
+| Gap filling | `forward_fill`, `backward_fill`, `linear_interpolate` |
+
+```rust,no_run
+# #[cfg(feature = "polars")]
+# {
+use gannet::polars_compat;
+use gannet::{DecomposeMode, Lambda};
+use polars::prelude::*;
+
+let y: Series = /* ... */;
+
+let z = polars_compat::standardize(&y)?;
+let smooth = polars_compat::ewma(&y, 0.3)?;
+let adjusted = polars_compat::deseasonalize(&y, 12, DecomposeMode::Additive)?;
+
+// Power transforms return the values and the lambda they used.
+let bc = polars_compat::box_cox(&y, Lambda::Mle)?;
+let back = polars_compat::inv_box_cox(&bc.transformed, bc.lambda)?;
+# }
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+A single-chunk `Series` with no nulls is read in place, and the output
+buffer goes to Polars without a copy.
+
+A null is an error here too, except in the three fills. They treat
+nulls and `NaN` alike as gaps. A row a fill can't reach keeps what it
+had, so a leading null stays null after `forward_fill`.
+
+`sma` marks the ends it can't average with `NaN`, as the core function
+does. Differencing isn't here because it returns a shorter series. Call
+`gannet::difference` on the values.
+
 ## What's not in the adapter
 
-ARIMA, Holt-Winters, catch22, and the transforms aren't exposed through
-the adapter. Pull a `Vec<f64>` out of your `Series` and call the core
-API directly:
+Models, tests, and catch22 aren't exposed through the adapter. Pull a
+`Vec<f64>` out of your `Series` and call the core API directly:
 
 ```rust,no_run
 # #[cfg(feature = "polars")]
@@ -110,8 +200,13 @@ let fit = arima(&v, ArimaOpts::new(1, 1, 1))?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+From Python, the `gannet-ts` package has all of them as Polars
+expressions that run inside `group_by` and `over`.
+
 ## Errors
 
-`PolarsCompatError` covers `NotFloat64(col)`, `HasNulls { col, nulls }`,
-and transparent forwards from the core errors (`LoessError`,
-`StlError`, `SeasonalDecomposeError`) and from `PolarsError`.
+`PolarsCompatError` covers `NotFloat64(col)`, `NotFloat64List(col)`,
+`HasNulls { col, nulls }`, and transparent forwards from the core
+errors (`LoessError`, `StlError`, `SeasonalDecomposeError`,
+`BoxCoxError`, `YeoJohnsonError`, `DetrendError`, `ClusteringError`,
+`DistanceError`) and from `PolarsError`.

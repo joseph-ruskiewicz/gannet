@@ -22,6 +22,38 @@ repo, so `cargo test` runs without Python.
 | `box_cox` `Lambda::Guerrero` | R `forecast::BoxCox.lambda(method="guerrero")` | `1e-6` |
 | `kpss` | `statsmodels.tsa.stattools.kpss` | exact |
 | `ljung_box` | `statsmodels.stats.diagnostic.acorr_ljungbox` | exact |
+| `dtw`, `dtw_with_window` (equal and unequal lengths), `dtw_path` | `tslearn.metrics.dtw`, `dtaidistance.dtw.distance_fast`, `aeon.distances.dtw_distance` | `1e-10` (max abs diff 1.4e-14) |
+| `soft_dtw`, `soft_dtw_divergence` | `tslearn.metrics.soft_dtw`, `soft_dtw_normalized`; aeon `soft_dtw_distance` | `1e-10` / `1e-9` (max abs diff 6.2e-11) |
+| `sbd` | tslearn `cdist_normalized_cc`, kshape `_ncc_c_3dim`, aeon `sbd_distance` | `1e-10` (max abs diff 5.6e-16) |
+| `lb_keogh` | `tslearn.metrics.lb_keogh` | `1e-10` |
+| `dba_with_init` | tslearn `dtw_barycenter_averaging`, aeon `petitjean_barycenter_average` | `1e-10` |
+| `shape_extraction` | tslearn `KShape._shape_extraction`, kshape `_extract_shape` | `1e-6`, up to sign |
+| `kmedoids_precomputed` | `kmedoids.pam`, `kmedoids.fasterpam`, scikit-learn-extra `KMedoids` | loss equal or lower (see below) |
+| `soft_dtw_barycenter` | tslearn `softdtw_barycenter` | objective compared (see below) |
+| `silhouette_score`, `adjusted_rand_index` | scikit-learn | `1e-12` |
+
+## Clustering and distances
+
+The clustering fixtures are separate from the statsmodels goldens. They
+live in `tests/golden/clustering_*.json`, come from
+`tests/golden/gen_clustering_reference.py`, and are checked by
+`tests/distances_reference.rs` and `tests/clustering_reference.rs`.
+`tests/clustering_upstream_ported.rs` holds 68 test cases ported from
+the tslearn, dtaidistance and aeon test suites.
+
+The barycenter and k-medoids searches are optimisations, so they are
+compared by the objective they reach, not value by value. From the same
+start, `soft_dtw_barycenter` reaches a lower objective than tslearn's
+in 23 of 24 cases. The default single `kmedoids` start matches
+`kmedoids.pam` in 15 of 16 cases and is lower in one. The full tables,
+quality on UCR datasets and timings are in
+`benchmarks/clustering/RESULTS.md`.
+
+```sh
+cargo test --release --test distances_reference --test clustering_reference \
+    -- --nocapture --test-threads 1
+python3 tests/golden/gen_clustering_reference.py   # regenerate the fixtures
+```
 
 ## Why `stl` doesn't match component-wise exactly
 

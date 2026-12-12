@@ -96,6 +96,47 @@ correlated.
 testing. Set it when the newest observations aren't in hand at
 forecast time, such as data that arrives two periods late.
 
+## Backtesting a model
+
+`backtest` runs the whole loop: it refits a model on each fold's
+training range, forecasts the test range, and keeps the forecasts next
+to what happened. It needs the `models` feature.
+
+```rust,no_run
+use gannet::metrics::{mae, rmse};
+use gannet::splitters::ExpandingWindowSplit;
+use gannet::{backtest, backtest_with_intervals, theta, ThetaOpts};
+
+let cv = ExpandingWindowSplit::new(48, 12);
+
+let bt = backtest(&y, cv.split_iter(y.len()), |train| theta(train, ThetaOpts::new()))?;
+let per_fold = bt.scores(mae);              // one score per fold
+let overall = bt.mean_score(rmse);
+let by_lead = bt.scores_by_horizon(mae);    // entry h: h + 1 steps ahead
+
+let bt = backtest_with_intervals(&y, cv.split_iter(y.len()), 0.05, |train| {
+    theta(train, ThetaOpts::new())
+})?;
+let hit_rate = bt.coverage();               // want about 0.95
+let interval_score = bt.winkler_score();
+# Ok::<(), gannet::ThetaError>(())
+```
+
+The closure takes the training slice and returns any fitted model that
+implements `Forecaster`: ARIMA, Holt-Winters, Theta, a baseline, or an
+`stl_forecast`. A plain function such as `drift` works too. The first
+fit error ends the run and is returned.
+
+`scores` and `mean_score` take any metric of `(actual, forecast)`. For
+one with more arguments, pass a closure:
+`bt.scores(|a, f| mase(a, f, &train, 12))`. Each fold's `actual`,
+`forecast`, and `split` are in `bt.folds` if you want to score them
+another way.
+
+With a gap, the model still forecasts from the end of its training
+data. The forecasts that land in the gap are dropped, so each kept
+forecast is the right number of steps ahead.
+
 ## What `split` returns
 
 `split(n)` takes the series length and returns a `Vec<Split>`,

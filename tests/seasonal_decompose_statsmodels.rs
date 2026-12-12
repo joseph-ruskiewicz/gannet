@@ -8,10 +8,8 @@
 //! exercise `two_sided=False`, `extrapolate_trend`, multi-column input,
 //! pandas indices, or custom filters are not portable to our API.
 
-#![cfg(feature = "models")]
-
 use gannet::error::SeasonalDecomposeError;
-use gannet::models::{seasonal_decompose, DecomposeMode, SeasonalDecomposeOpts};
+use gannet::transforms::{seasonal_decompose, DecomposeMode, SeasonalDecomposeOpts};
 
 const DATA: [f64; 32] = [
     -50.0, 175.0, 149.0, 214.0, 247.0, 237.0, 225.0, 329.0, 729.0, 809.0, 530.0, 489.0, 540.0,

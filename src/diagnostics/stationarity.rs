@@ -54,9 +54,24 @@ pub enum KpssRegression {
 /// interpolated p-value. The null hypothesis is *stationarity*; reject
 /// (and difference) when `statistic > critical_5pct`, or equivalently
 /// `p_value < 0.05`.
+///
+/// The test needs at least 3 observations. With fewer, the statistic and
+/// p-value are `NaN` and `reject_stationarity` is false.
 pub fn kpss(y: &[f64], regression: KpssRegression) -> KpssResult {
     let n = y.len();
-    debug_assert!(n >= 3, "KPSS needs at least 3 observations");
+    if n < 3 {
+        let crits = match regression {
+            KpssRegression::Constant => 0.463,
+            KpssRegression::ConstantTrend => 0.146,
+        };
+        return KpssResult {
+            statistic: f64::NAN,
+            lag_used: 0,
+            critical_5pct: crits,
+            p_value: f64::NAN,
+            reject_stationarity: false,
+        };
+    }
 
     // 1. Residuals from the deterministic regression.
     let residuals: Vec<f64> = match regression {
@@ -86,20 +101,16 @@ pub fn kpss(y: &[f64], regression: KpssRegression) -> KpssResult {
             Some(*acc)
         })
         .collect();
-    let s_sq: f64 = partial.iter().map(|s| s * s).sum();
+    let s_sq = crate::linalg::dot(&partial, &partial);
 
     // 3. Long-run variance via Newey-West (Bartlett kernel). Truncation
     //    lag from Schwert's rule (statsmodels' "auto" default):
     //    L = floor(12 · (n/100)^(1/4)).
     let lag = ((12.0 * (n as f64 / 100.0).powf(0.25)).floor() as usize).max(1);
     let lag = lag.min(n.saturating_sub(1));
-    let mut s2 = residuals.iter().map(|v| v * v).sum::<f64>() / n as f64;
+    let mut s2 = crate::linalg::dot(&residuals, &residuals) / n as f64;
     for k in 1..=lag {
-        let mut acov = 0.0;
-        for t in k..n {
-            acov += residuals[t] * residuals[t - k];
-        }
-        acov /= n as f64;
+        let acov = crate::linalg::dot(&residuals[k..], &residuals[..n - k]) / n as f64;
         let w = 1.0 - k as f64 / (lag + 1) as f64;
         s2 += 2.0 * w * acov;
     }
@@ -379,18 +390,26 @@ pub(super) fn adf_core(y: &[f64], opts: AdfOpts) -> Option<(f64, usize, usize)> 
         LagSelection::Fixed => max_lag,
         criterion => {
             // Score every candidate on the same rows so the criteria
-            // are comparable.
+            // are comparable. The candidates are nested, so one pass
+            // gives every residual sum of squares. If that pass can't
+            // factor its matrix, fit each candidate on its own.
+            let rows = (diff.len() - max_lag) as f64;
+            let ssr = nested_ssr(y, &diff, max_lag, reg).unwrap_or_else(|| {
+                (0..=max_lag)
+                    .map(|lags| fit(lags, max_lag).map_or(f64::NAN, |f| f.ssr))
+                    .collect()
+            });
+            let penalty = match criterion {
+                LagSelection::Bic => rows.ln(),
+                _ => 2.0,
+            };
             let mut best: Option<(f64, usize)> = None;
-            for lags in 0..=max_lag {
-                let Some(f) = fit(lags, max_lag) else {
+            for (lags, &ssr) in ssr.iter().enumerate() {
+                let k = lags + 1 + reg.terms();
+                if !(ssr > 0.0) || rows <= k as f64 {
                     continue;
-                };
-                let nobs = f.n as f64;
-                let penalty = match criterion {
-                    LagSelection::Bic => nobs.ln(),
-                    _ => 2.0,
-                };
-                let ic = nobs * (f.ssr / nobs).ln() + penalty * f.k as f64;
+                }
+                let ic = rows * (ssr / rows).ln() + penalty * k as f64;
                 if best.is_none_or(|(b, _)| ic < b) {
                     best = Some((ic, lags));
                 }
@@ -727,8 +746,21 @@ pub fn zivot_andrews(y: &[f64], opts: ZivotAndrewsOpts) -> ZivotAndrewsResult {
     let endog = &diff[lags..];
 
     let trimmed = (n as f64 * opts.trim) as usize;
-    let mut best: Option<(f64, usize)> = None;
-    for bp in trimmed + 1..=n - trimmed {
+    let breaks = trimmed + 1..=n - trimmed;
+    // Scan every break date cheaply, then refit the winner in full so
+    // the reported statistic comes from the same QR fit as before. If
+    // the scan can't run, fit every date in full.
+    let scan = za_scan(
+        &cols[..fixed_cols],
+        endog,
+        lags,
+        with_shift,
+        with_slope,
+        breaks.clone(),
+    );
+    // The t-statistic on the lagged level with the break at `bp`, from
+    // a full fit.
+    let mut stat_at = |bp: usize| -> Option<f64> {
         if let Some(c) = shift_col {
             for (i, v) in cols[c].iter_mut().enumerate() {
                 *v = (time(i) >= bp) as u8 as f64;
@@ -749,14 +781,27 @@ pub fn zivot_andrews(y: &[f64], opts: ZivotAndrewsOpts) -> ZivotAndrewsResult {
                 };
             }
         }
-        let Some(f) = ols(&cols, endog, true) else {
-            continue;
-        };
-        let stat = f.t(0);
-        if stat.is_finite() && best.is_none_or(|(b, _)| stat < b) {
-            best = Some((stat, bp));
+        let stat = ols(&cols, endog, true)?.t(0);
+        stat.is_finite().then_some(stat)
+    };
+    let lowest = |stats: &mut dyn Iterator<Item = (usize, f64)>| -> Option<(f64, usize)> {
+        let mut best: Option<(f64, usize)> = None;
+        for (bp, stat) in stats {
+            if stat.is_finite() && best.is_none_or(|(b, _)| stat < b) {
+                best = Some((stat, bp));
+            }
         }
+        best
+    };
+    let best = match scan {
+        Some(stats) => lowest(&mut breaks.clone().zip(stats))
+            .and_then(|(_, bp)| stat_at(bp).map(|stat| (stat, bp))),
+        None => None,
     }
+    .or_else(|| {
+        let mut all = breaks.filter_map(|bp| stat_at(bp).map(|s| (bp, s)));
+        lowest(&mut all)
+    });
     let Some((statistic, bp)) = best else {
         return ZivotAndrewsResult::undefined();
     };
@@ -791,6 +836,305 @@ fn schwert_lag(n: usize) -> usize {
     (12.0 * (n as f64 / 100.0).powf(0.25)).ceil() as usize
 }
 
+/// The Zivot-Andrews t-statistic on the lagged level for every break
+/// date in `breaks`, without refitting the regression each time.
+///
+/// Only the break dummies change from one date to the next. So the
+/// fixed columns (`fixed`: the lagged level first, then the trend and
+/// the lagged differences) are orthogonalised once, and each date then
+/// needs only the dummies' inner products with that basis. The dummies
+/// are a step and a ramp, so those inner products are suffix sums that
+/// update in constant time as the break moves. Each date costs
+/// `O(columns)` in place of a full `O(n · columns²)` fit.
+///
+/// Entries are `NaN` where the dummies are collinear with the rest.
+/// `None` if the fixed columns are themselves collinear.
+fn za_scan(
+    fixed: &[Vec<f64>],
+    endog: &[f64],
+    lags: usize,
+    with_shift: bool,
+    with_slope: bool,
+    breaks: std::ops::RangeInclusive<usize>,
+) -> Option<Vec<f64>> {
+    use crate::linalg::dot;
+    let rows = endog.len();
+    let nf = rows as f64;
+    let centred = |v: &[f64]| -> Vec<f64> {
+        let m = v.iter().sum::<f64>() / nf;
+        v.iter().map(|x| x - m).collect()
+    };
+    let y = centred(endog);
+
+    // Orthonormal basis of the centred fixed columns, by Gram-Schmidt
+    // run twice per column. The lagged level goes last, so its
+    // coefficient is the last basis coordinate over `r_level`.
+    let kf = fixed.len();
+    let mut q: Vec<Vec<f64>> = Vec::with_capacity(kf);
+    let mut r_level = 0.0;
+    for c in (1..kf).chain(std::iter::once(0)) {
+        let mut v = centred(&fixed[c]);
+        let scale = dot(&v, &v).sqrt();
+        for _ in 0..2 {
+            for basis in &q {
+                let proj = dot(basis, &v);
+                for (x, b) in v.iter_mut().zip(basis) {
+                    *x -= proj * b;
+                }
+            }
+        }
+        let norm = dot(&v, &v).sqrt();
+        if !(norm > scale * 1e-10) {
+            return None;
+        }
+        for x in &mut v {
+            *x /= norm;
+        }
+        r_level = norm;
+        q.push(v);
+    }
+    let g: Vec<f64> = q.iter().map(|b| dot(b, &y)).collect();
+    let base_ssr = dot(&y, &y) - dot(&g, &g);
+
+    // Suffix sums over rows `s..`: Σv and Σv·i, for each basis vector
+    // and for y. Indices 0..kf are the basis, kf is y.
+    let nb = with_shift as usize + with_slope as usize;
+    let dof = rows as f64 - (kf + nb + 1) as f64;
+    let value = |c: usize, i: usize| if c < kf { q[c][i] } else { y[i] };
+    let mut sum = vec![0.0; kf + 1];
+    let mut sum_i = vec![0.0; kf + 1];
+    // The slope dummy starts a step before the break when there is no
+    // level shift in the model.
+    let back = if with_shift { 0 } else { 1 };
+    let start_of = |bp: usize| (bp - back).saturating_sub(lags + 1).min(rows);
+    let mut s = start_of(*breaks.start());
+    for c in 0..=kf {
+        for i in s..rows {
+            let v = value(c, i);
+            sum[c] += v;
+            sum_i[c] += v * i as f64;
+        }
+    }
+
+    let mut out = Vec::with_capacity(breaks.clone().count());
+    for bp in breaks {
+        let next = start_of(bp);
+        while s < next {
+            for c in 0..=kf {
+                let v = value(c, s);
+                sum[c] -= v;
+                sum_i[c] -= v * s as f64;
+            }
+            s += 1;
+        }
+        let count = (rows - s) as f64;
+        if s == 0 || s >= rows {
+            // The step is constant over the sample.
+            out.push(f64::NAN);
+            continue;
+        }
+        // Slope dummy on row i ≥ s is i + shift.
+        let origin = bp - back;
+        let shift = (lags + 1) as f64 - origin as f64 + back as f64;
+        // Σi and Σi² over s..rows.
+        let (a, b) = (s as f64, rows as f64);
+        let si = (b * (b - 1.0) - a * (a - 1.0)) / 2.0;
+        let si2 = ((b - 1.0) * b * (2.0 * b - 1.0) - (a - 1.0) * a * (2.0 * a - 1.0)) / 6.0;
+        let ramp_sum = si + shift * count;
+        let ramp_sq = si2 + 2.0 * shift * si + shift * shift * count;
+
+        // Inner products of each dummy with the basis (c) and with y
+        // (h), and the dummies' own centred cross-products (bb).
+        let mut c = [vec![0.0; 0], vec![0.0; 0]];
+        let mut h = [0.0; 2];
+        let mut bb = [[0.0; 2]; 2];
+        let mut idx = 0;
+        if with_shift {
+            c[idx] = sum[..kf].to_vec();
+            h[idx] = sum[kf];
+            bb[idx][idx] = count - count * count / nf;
+            idx += 1;
+        }
+        if with_slope {
+            c[idx] = (0..kf).map(|j| sum_i[j] + shift * sum[j]).collect();
+            h[idx] = sum_i[kf] + shift * sum[kf];
+            bb[idx][idx] = ramp_sq - ramp_sum * ramp_sum / nf;
+            if idx == 1 {
+                let cross = ramp_sum - count * ramp_sum / nf;
+                bb[0][1] = cross;
+                bb[1][0] = cross;
+            }
+        }
+        // Schur complement of the dummies, and its right-hand side.
+        let mut sc = [[0.0; 2]; 2];
+        let mut rhs = [0.0; 2];
+        for i in 0..nb {
+            rhs[i] = h[i] - dot(&c[i], &g);
+            for j in 0..nb {
+                sc[i][j] = bb[i][j] - dot(&c[i], &c[j]);
+            }
+        }
+        let last = [
+            c[0].last().copied().unwrap_or(0.0),
+            c[1].last().copied().unwrap_or(0.0),
+        ];
+        // x = S⁻¹·rhs and w = S⁻¹·last.
+        let (x, w) = if nb == 1 {
+            if !(sc[0][0] > bb[0][0] * 1e-10) {
+                out.push(f64::NAN);
+                continue;
+            }
+            ([rhs[0] / sc[0][0], 0.0], [last[0] / sc[0][0], 0.0])
+        } else {
+            let det = sc[0][0] * sc[1][1] - sc[0][1] * sc[1][0];
+            if !(sc[0][0] > bb[0][0] * 1e-10) || !(det > sc[0][0] * bb[1][1] * 1e-10) {
+                out.push(f64::NAN);
+                continue;
+            }
+            let solve = |v: [f64; 2]| {
+                [
+                    (sc[1][1] * v[0] - sc[0][1] * v[1]) / det,
+                    (sc[0][0] * v[1] - sc[1][0] * v[0]) / det,
+                ]
+            };
+            (solve(rhs), solve(last))
+        };
+        let ssr = base_ssr - (rhs[0] * x[0] + rhs[1] * x[1]);
+        let beta = (g[kf - 1] - (last[0] * x[0] + last[1] * x[1])) / r_level;
+        let var = ssr / dof * (1.0 + last[0] * w[0] + last[1] * w[1]) / (r_level * r_level);
+        out.push(beta / var.sqrt());
+    }
+    Some(out)
+}
+
+/// Residual sums of squares of the ADF regressions with `0..=max_lag`
+/// lagged differences, all fitted on the rows from `max_lag` on.
+///
+/// The regressions are nested: each adds one lag to the one before. So
+/// one Cholesky factor of the full cross-product matrix gives them all,
+/// since the fit with the first `j` columns leaves
+/// `‖y‖² − z₁² − … − z_j²`, where `z = L⁻¹X'y`. The cross-products of
+/// the lag columns are sums over a sliding window, so each comes from
+/// its diagonal neighbour in constant time. The whole pass costs
+/// `O(n · max_lag)`, against `O(n · max_lag³)` for fitting each
+/// candidate on its own.
+///
+/// The normal equations lose digits a QR fit keeps, so this is used
+/// only to rank the candidates. The test statistic comes from a QR fit
+/// of the winner. `None` if the matrix isn't positive definite to
+/// working precision.
+fn nested_ssr(
+    y: &[f64],
+    diff: &[f64],
+    max_lag: usize,
+    reg: UnitRootRegression,
+) -> Option<Vec<f64>> {
+    let start = max_lag;
+    let rows = diff.len().checked_sub(start)?;
+    if rows == 0 {
+        return None;
+    }
+    let centre = reg.has_const();
+    let centred = |v: &[f64]| -> Vec<f64> {
+        if !centre {
+            return v.to_vec();
+        }
+        let m = v.iter().sum::<f64>() / v.len() as f64;
+        v.iter().map(|x| x - m).collect()
+    };
+    // A constant in the regression absorbs any shift of the lagged
+    // differences, so centre them once, up front. The window means left
+    // over are then tiny and the correction below loses nothing.
+    let d = centred(diff);
+    let target = centred(&diff[start..]);
+    let mut fixed = vec![centred(&y[start..start + rows])];
+    if reg.has_trend() {
+        let trend: Vec<f64> = (1..=rows).map(|t| t as f64).collect();
+        fixed.push(centred(&trend));
+    }
+    let m = fixed.len();
+    let k = m + max_lag;
+    let dot = |a: &[f64], b: &[f64]| -> f64 { crate::linalg::dot(a, b) };
+    let lag = |i: usize| &d[start - i..start - i + rows];
+
+    // Lower triangle of X'X, and X'y.
+    let mut gram = vec![0.0; k * k];
+    let mut rhs = vec![0.0; k];
+    for a in 0..m {
+        for b in 0..=a {
+            gram[a * k + b] = dot(&fixed[a], &fixed[b]);
+        }
+        rhs[a] = dot(&fixed[a], &target);
+    }
+    if max_lag > 0 {
+        // Window sums of each lag column, by sliding the window back.
+        let mut sums = vec![0.0; max_lag + 1];
+        sums[1] = lag(1).iter().sum();
+        for i in 1..max_lag {
+            sums[i + 1] = sums[i] + d[start - i - 1] - d[start - i - 1 + rows];
+        }
+        let n = rows as f64;
+        let adjust = |i: usize, j: usize| if centre { sums[i] * sums[j] / n } else { 0.0 };
+        for i in 1..=max_lag {
+            let col = lag(i);
+            for (a, f) in fixed.iter().enumerate() {
+                gram[(m + i - 1) * k + a] = dot(f, col);
+            }
+            rhs[m + i - 1] = dot(col, &target);
+        }
+        // raw[i][j] = Σ lag_i · lag_j. The first column directly, the
+        // rest from the entry up and to the left.
+        let mut raw = vec![0.0; (max_lag + 1) * (max_lag + 1)];
+        let w = max_lag + 1;
+        for i in 1..=max_lag {
+            raw[i * w + 1] = dot(lag(i), lag(1));
+        }
+        for i in 2..=max_lag {
+            for j in 2..=i {
+                raw[i * w + j] = raw[(i - 1) * w + (j - 1)] + d[start - i] * d[start - j]
+                    - d[start - i + rows] * d[start - j + rows];
+            }
+        }
+        for i in 1..=max_lag {
+            for j in 1..=i {
+                gram[(m + i - 1) * k + (m + j - 1)] = raw[i * w + j] - adjust(i, j);
+            }
+        }
+    }
+
+    // Cholesky row by row, with the forward solve folded in.
+    let mut l = vec![0.0; k * k];
+    let mut z = vec![0.0; k];
+    let mut left = dot(&target, &target);
+    let mut ssr = Vec::with_capacity(max_lag + 1);
+    for i in 0..k {
+        for j in 0..=i {
+            let mut s = gram[i * k + j];
+            for c in 0..j {
+                s -= l[i * k + c] * l[j * k + c];
+            }
+            if i == j {
+                if !(s > gram[i * k + i] * 1e-10) {
+                    return None;
+                }
+                l[i * k + i] = s.sqrt();
+            } else {
+                l[i * k + j] = s / l[j * k + j];
+            }
+        }
+        let mut s = rhs[i];
+        for c in 0..i {
+            s -= l[i * k + c] * z[c];
+        }
+        z[i] = s / l[i * k + i];
+        left -= z[i] * z[i];
+        if i + 1 >= m {
+            ssr.push(left);
+        }
+    }
+    ssr.iter().all(|s| s.is_finite()).then_some(ssr)
+}
+
 /// A least-squares fit, with what the tests need from it.
 struct Ols {
     /// Coefficients on the columns passed in (not the constant).
@@ -821,9 +1165,9 @@ impl Ols {
 ///
 /// The constant is handled by centring every column, which gives the
 /// same slopes and residuals and keeps a series far from zero from
-/// wrecking the conditioning. Columns are then scaled to unit length
-/// before the normal equations are solved. `None` if the regressors are
-/// collinear or there are no degrees of freedom left.
+/// wrecking the conditioning. The centred system is solved by QR.
+/// `None` if the regressors are collinear or there are no degrees of
+/// freedom left.
 fn ols(cols: &[Vec<f64>], y: &[f64], with_const: bool) -> Option<Ols> {
     let n = y.len();
     let p = cols.len();
@@ -838,79 +1182,18 @@ fn ols(cols: &[Vec<f64>], y: &[f64], with_const: bool) -> Option<Ols> {
         let m = v.iter().sum::<f64>() / n as f64;
         v.iter().map(|x| x - m).collect()
     };
-    let yc = centre(y);
-    let mut x: Vec<Vec<f64>> = Vec::with_capacity(p);
-    let mut norms = Vec::with_capacity(p);
-    for c in cols {
-        let mut c = centre(c);
-        let norm = c.iter().map(|v| v * v).sum::<f64>().sqrt();
-        if !(norm > 0.0) {
-            return None;
-        }
-        for v in &mut c {
-            *v /= norm;
-        }
-        norms.push(norm);
-        x.push(c);
-    }
-
-    // Gauss-Jordan on [X'X | I] with partial pivoting.
-    let w = 2 * p;
-    let mut a = vec![0.0; p * w];
-    for i in 0..p {
-        for j in 0..=i {
-            let dot: f64 = x[i].iter().zip(&x[j]).map(|(a, b)| a * b).sum();
-            a[i * w + j] = dot;
-            a[j * w + i] = dot;
-        }
-        a[i * w + p + i] = 1.0;
-    }
-    for col in 0..p {
-        let pivot =
-            (col..p).max_by(|&r, &s| a[r * w + col].abs().total_cmp(&a[s * w + col].abs()))?;
-        if a[pivot * w + col].abs() < 1e-11 {
-            return None;
-        }
-        if pivot != col {
-            for j in 0..w {
-                a.swap(col * w + j, pivot * w + j);
-            }
-        }
-        let d = a[col * w + col];
-        for j in 0..w {
-            a[col * w + j] /= d;
-        }
-        for r in 0..p {
-            if r != col {
-                let factor = a[r * w + col];
-                if factor != 0.0 {
-                    for j in 0..w {
-                        a[r * w + j] -= factor * a[col * w + j];
-                    }
-                }
-            }
-        }
-    }
-
-    let xty: Vec<f64> = x
-        .iter()
-        .map(|c| c.iter().zip(&yc).map(|(a, b)| a * b).sum())
-        .collect();
-    let scaled: Vec<f64> = (0..p)
-        .map(|i| (0..p).map(|j| a[i * w + p + j] * xty[j]).sum())
-        .collect();
-    let mut resid = yc;
-    for (c, b) in x.iter().zip(&scaled) {
+    let mut resid = centre(y);
+    let x: Vec<Vec<f64>> = cols.iter().map(|c| centre(c)).collect();
+    let fit = crate::linalg::least_squares(x.clone(), resid.clone())?;
+    for (c, b) in x.iter().zip(&fit.beta) {
         for (r, v) in resid.iter_mut().zip(c) {
             *r -= b * v;
         }
     }
     let ssr = resid.iter().map(|r| r * r).sum();
     Some(Ols {
-        beta: scaled.iter().zip(&norms).map(|(b, s)| b / s).collect(),
-        inv_diag: (0..p)
-            .map(|i| a[i * w + p + i] / (norms[i] * norms[i]))
-            .collect(),
+        beta: fit.beta,
+        inv_diag: fit.inv_diag,
         resid,
         ssr,
         n,
@@ -1075,6 +1358,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn kpss_on_fewer_than_three_points_is_nan() {
+        for y in [&[][..], &[1.0], &[1.0, 2.0]] {
+            for regression in [KpssRegression::Constant, KpssRegression::ConstantTrend] {
+                let r = kpss(y, regression);
+                assert!(r.statistic.is_nan() && r.p_value.is_nan());
+                assert!(!r.reject_stationarity);
+            }
+        }
+    }
+
+    #[test]
     fn kpss_flags_random_walk() {
         // Random walk is non-stationary; KPSS should reject.
         let mut s = 1u64;
@@ -1188,6 +1482,130 @@ mod tests {
         assert_eq!(r.lags_used, lags);
         assert_eq!(r.n_obs, n_obs);
         assert_eq!(r.reject_unit_root, r.statistic < r.critical_5pct);
+    }
+
+    #[test]
+    fn za_scan_matches_fitting_each_break() {
+        let walk = |n: usize, seed: u64, jump_at: usize| -> Vec<f64> {
+            let mut s = seed;
+            let mut level = 50.0;
+            (0..n)
+                .map(|t| {
+                    s = s
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    let u = (s >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+                    level += 0.05 + u + if t == jump_at { 4.0 } else { 0.0 };
+                    level
+                })
+                .collect()
+        };
+        use BreakRegression::{Constant, ConstantTrend, Trend};
+        for (n, seed) in [(80, 3), (250, 9)] {
+            let y = walk(n, seed, n / 2);
+            let diff: Vec<f64> = y.windows(2).map(|w| w[1] - w[0]).collect();
+            for regression in [Constant, Trend, ConstantTrend] {
+                for lags in [0, 1, 4] {
+                    let with_shift = regression != Trend;
+                    let with_slope = regression != Constant;
+                    let rows = n - 1 - lags;
+                    let time = |i: usize| i + lags + 1;
+                    let mut cols = vec![y[lags..lags + rows].to_vec()];
+                    cols.push((0..rows).map(|i| time(i) as f64).collect());
+                    for l in 1..=lags {
+                        cols.push(diff[lags - l..lags - l + rows].to_vec());
+                    }
+                    let fixed = cols.len();
+                    let trimmed = (n as f64 * 0.15) as usize;
+                    let breaks = trimmed + 1..=n - trimmed;
+                    let fast = za_scan(
+                        &cols,
+                        &diff[lags..],
+                        lags,
+                        with_shift,
+                        with_slope,
+                        breaks.clone(),
+                    )
+                    .unwrap();
+                    assert_eq!(fast.len(), breaks.clone().count());
+                    for (bp, got) in breaks.zip(fast) {
+                        let mut all = cols[..fixed].to_vec();
+                        if with_shift {
+                            all.push((0..rows).map(|i| (time(i) >= bp) as u8 as f64).collect());
+                        }
+                        if with_slope {
+                            let origin = if with_shift { bp } else { bp - 1 };
+                            let offset = if with_shift { 0.0 } else { 1.0 };
+                            all.push(
+                                (0..rows)
+                                    .map(|i| {
+                                        let t = time(i);
+                                        if t >= origin {
+                                            (t - origin) as f64 + offset
+                                        } else {
+                                            0.0
+                                        }
+                                    })
+                                    .collect(),
+                            );
+                        }
+                        let want = ols(&all, &diff[lags..], true).unwrap().t(0);
+                        assert!(
+                            (got - want).abs() <= 1e-7 * want.abs().max(1.0),
+                            "n={n} {regression:?} lags={lags} bp={bp}: {got} vs {want}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nested_ssr_matches_fitting_each_lag() {
+        // Deterministic pseudo-random walks, with and without drift and
+        // a large offset, which stress the centring.
+        let series = |n: usize, drift: f64, offset: f64, seed: u64| -> Vec<f64> {
+            let mut s = seed;
+            let mut level = offset;
+            (0..n)
+                .map(|_| {
+                    s = s
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    let u = (s >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+                    level += drift + u;
+                    level
+                })
+                .collect()
+        };
+        use UnitRootRegression::{Constant, ConstantTrend, None as NoConst};
+        for (n, drift, offset) in [(60, 0.0, 0.0), (400, 0.3, 1e6), (1500, -2.0, -5e4)] {
+            for seed in 1..4 {
+                let y = series(n, drift, offset, seed);
+                let diff: Vec<f64> = y.windows(2).map(|w| w[1] - w[0]).collect();
+                for reg in [NoConst, Constant, ConstantTrend] {
+                    for max_lag in [0, 1, 5, 14] {
+                        let fast = nested_ssr(&y, &diff, max_lag, reg).unwrap();
+                        assert_eq!(fast.len(), max_lag + 1);
+                        let rows = diff.len() - max_lag;
+                        for (lags, got) in fast.iter().enumerate() {
+                            let mut cols = vec![y[max_lag..max_lag + rows].to_vec()];
+                            for i in 1..=lags {
+                                cols.push(diff[max_lag - i..max_lag - i + rows].to_vec());
+                            }
+                            if reg.has_trend() {
+                                cols.push((1..=rows).map(|t| t as f64).collect());
+                            }
+                            let want = ols(&cols, &diff[max_lag..], reg.has_const()).unwrap().ssr;
+                            assert!(
+                                (got - want).abs() <= 1e-8 * want,
+                                "n={n} {reg:?} max_lag={max_lag} lags={lags}: {got} vs {want}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
