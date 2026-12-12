@@ -11,6 +11,8 @@ preferred-dark-theme = "navy"
 git-repository-url = "https://github.com/joseph-ruskiewicz/gannet"
 edit-url-template = "https://github.com/joseph-ruskiewicz/gannet/edit/main/book/{path}"
 site-url = "/gannet/"
+additional-css = ["theme/tabs.css"]
+additional-js = ["theme/tabs.js"]
 
 [output.html.search]
 enable = true
@@ -23,3 +25,7 @@ level = 1
 
 [output.html.playground]
 runnable = false
+
+# Tabbed code samples: {{#tabs global="api"}} ... {{#endtabs}}. The reader's
+# choice of language and API carries across every block and page.
+[preprocessor.tabs]
