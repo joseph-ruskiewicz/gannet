@@ -1,29 +1,23 @@
 //! End-to-end Box-Cox + SARIMA forecasting workflow.
 //!
 //! Pick λ automatically → transform → fit → forecast with intervals →
-//! back-transform to the original scale. The synthetic series has
-//! multiplicative seasonal variance (σ grows with the level), which is
-//! the canonical case Box-Cox is for.
+//! back-transform to the original scale. The series is AirPassengers,
+//! whose seasonal swings grow with the level, which is the canonical
+//! case Box-Cox is for.
 //!
 //! Run with:
 //!
-//!   cargo run --release --example box_cox_workflow
+//!   cargo run --release --features datasets --example box_cox_workflow
 
 use gannet::{arima, box_cox, inv_box_cox, ArimaOpts, BoxCox, Lambda};
 
 fn main() {
-    // ── 1. Build a monthly series with multiplicative variance. ─────
-    //    σ grows with the level — Box-Cox stabilises that.
-    let m: usize = 12;
-    let n_cycles = 15;
-    let mut y = Vec::with_capacity(m * n_cycles);
-    for cycle in 0..n_cycles {
-        let level = 100.0 + 5.0 * cycle as f64;
-        for i in 0..m {
-            let phase = 2.0 * std::f64::consts::PI * i as f64 / m as f64;
-            y.push(level * (1.0 + 0.3 * phase.sin()));
-        }
-    }
+    // ── 1. Load AirPassengers: monthly, 1949 to 1960. ───────────────
+    //    The seasonal swing grows with the level. Box-Cox stabilises
+    //    that.
+    let air = gannet::datasets::air_passengers();
+    let m = air.period.expect("AirPassengers is monthly");
+    let y = air.values;
     println!(
         "series length = {}, range = [{:.1}, {:.1}]",
         y.len(),

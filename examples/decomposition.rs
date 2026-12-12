@@ -11,30 +11,19 @@
 //!
 //! Run with:
 //!
-//!   cargo run --release --example decomposition
+//!   cargo run --release --features datasets --example decomposition
 
 use gannet::{
     seasonal_decompose, stl, DecomposeMode, SeasonalDecomposeOpts, SeasonalWindow, StlOpts,
 };
 
 fn main() {
-    // ── Monthly series: linear trend + sinusoidal seasonal + noise.
-    let m = 12usize;
-    let n = 8 * m; // 8 years of monthly data
-    let mut rng_state = 0xACE5u64;
-    let mut noise = || {
-        rng_state ^= rng_state << 13;
-        rng_state ^= rng_state >> 7;
-        rng_state ^= rng_state << 17;
-        (rng_state as f64 / u64::MAX as f64 - 0.5) * 2.0
-    };
-    let y: Vec<f64> = (0..n)
-        .map(|i| {
-            let trend = 100.0 + 0.5 * i as f64;
-            let phase = 2.0 * std::f64::consts::PI * (i % m) as f64 / m as f64;
-            trend + 10.0 * phase.sin() + 2.0 * noise()
-        })
-        .collect();
+    // ── Monthly CO2 at Mauna Loa, 1959 to 1997: a smooth trend with
+    //    a steady yearly cycle, so an additive decomposition fits.
+    let co2 = gannet::datasets::co2();
+    let m = co2.period.expect("the CO2 series is monthly");
+    let y = co2.values;
+    let n = y.len();
 
     println!(
         "series: n = {}, period m = {}, range = [{:.1}, {:.1}]",
@@ -70,20 +59,14 @@ fn main() {
     print_components(&y, &stl_out.trend, &stl_out.seasonal, &stl_out.residual, m);
 
     // ── 3. Multiplicative on a series where it makes sense. ─────────
-    //    Build a series with multiplicative variance: σ ∝ level.
-    let y_mult: Vec<f64> = (0..n)
-        .map(|i| {
-            let level = 100.0 + 0.5 * i as f64;
-            let phase = 2.0 * std::f64::consts::PI * (i % m) as f64 / m as f64;
-            level * (1.0 + 0.1 * phase.sin())
-        })
-        .collect();
+    //    AirPassengers: the seasonal swing grows with the level.
+    let y_mult = gannet::datasets::air_passengers().values;
     let sd_mul = seasonal_decompose(
         &y_mult,
         SeasonalDecomposeOpts::new(m as u32).with_mode(DecomposeMode::Multiplicative),
     )
     .unwrap();
-    println!("\nseasonal_decompose (multiplicative on σ∝level series):");
+    println!("\nseasonal_decompose (multiplicative, on AirPassengers):");
     print_components(
         &y_mult,
         &sd_mul.trend,
@@ -101,11 +84,11 @@ fn main() {
     };
     println!("\nFraction of variance left in the residual:");
     println!(
-        "  seasonal_decompose: {:.3}",
+        "  seasonal_decompose: {:.5}",
         var(&sd_add.residual) / var(&y)
     );
     println!(
-        "  stl:                {:.3}",
+        "  stl:                {:.5}",
         var(&stl_out.residual) / var(&y)
     );
     println!("(STL typically explains slightly more thanks to LOESS smoothing of the cycle.)");

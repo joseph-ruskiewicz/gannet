@@ -41,6 +41,7 @@ Everything ships in one crate, and Cargo features choose the parts:
 | `spectral` | yes | `gannet::stats` | Periodogram, Welch PSD, and FFT helpers. Pulls in `realfft`. |
 | `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `models`. |
 | `polars` | no | `gannet::polars_compat` | Polars adapters. Turns on `models`. |
+| `datasets` | no | `gannet::datasets` | Small classic series (AirPassengers, CO2, sunspots, lynx, Nile) and a labeled generator, compiled into the crate. |
 
 `gannet::transforms` (scalers, power transforms, differencing, LOESS,
 and the STL, MSTL, and classical decompositions), the rest of
@@ -138,6 +139,51 @@ let fit = kmeans(
 // fit.labels[i] is the cluster of series i. fit.centroids are DBA averages.
 let labels = fit.predict(&new_series)?;
 ```
+
+## Examples
+
+Runnable examples live in [`examples/`](examples). Three of them use
+the bundled series and need the `datasets` feature:
+
+```sh
+cargo run --release --features datasets --example decomposition
+cargo run --release --example arima_workflow
+```
+
+| Example | Shows | Data |
+| --- | --- | --- |
+| `decomposition` | `seasonal_decompose` and STL, additive and multiplicative | CO2, AirPassengers |
+| `holt_winters` | Simple, Holt, and seasonal exponential smoothing | AirPassengers |
+| `box_cox_workflow` | Choosing λ, a SARIMA fit, and back-transformed intervals | AirPassengers |
+| `arima_workflow` | Fit, diagnose, forecast, then `auto_arima` | simulated |
+| `arimax` | ARIMA with outside regressors | simulated |
+| `stationarity` | KPSS, `ndiffs`, and `nsdiffs` | simulated |
+| `loess_smoothing` | LOESS spans and degrees against a known curve | simulated |
+| `catch22_features` | catch22 fingerprints of four kinds of signal | simulated |
+| `distances` | DTW, soft-DTW, SBD, and LB_Keogh | simulated |
+| `clustering` | k-means, k-Shape, k-medoids, silhouette, DBA | simulated |
+| `standard_scaler`, `min_max_scaler` | Fit, transform, and invert a scaler | small arrays |
+
+The `bench_*` examples are the benchmarks behind the tables below.
+
+### Datasets
+
+With the `datasets` feature, `gannet::datasets` loads a few classic
+series with no file and no network. Each comes with its seasonal
+period, frequency, start date, and source:
+
+```rust
+use gannet::{stl, StlOpts};
+
+let air = gannet::datasets::air_passengers();   // 144 monthly values
+let period = air.period.unwrap() as u32;        // 12
+let parts = stl(&air.values, StlOpts::new(period)).unwrap();
+```
+
+`co2`, `sunspots`, `lynx`, and `nile` load the same way, and
+`datasets::cbf(n_per_class, seed)` generates the labeled
+Cylinder-Bell-Funnel set for clustering. See the
+[Datasets chapter](https://joseph-ruskiewicz.github.io/gannet/datasets.html).
 
 ## Features
 

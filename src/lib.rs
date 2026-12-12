@@ -117,6 +117,9 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
+#[cfg(feature = "datasets")]
+#[cfg_attr(docsrs, doc(cfg(feature = "datasets")))]
+pub mod datasets;
 pub mod diagnostics;
 pub mod error;
 pub mod metrics;

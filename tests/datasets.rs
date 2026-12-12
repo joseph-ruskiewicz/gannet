@@ -1,0 +1,147 @@
+//! The bundled datasets in `gannet::datasets`.
+//!
+//! Lengths, endpoints and sums are pinned to the published series: R's
+//! `datasets` package for AirPassengers, co2, lynx and Nile, and
+//! statsmodels' `sunspots` for the yearly sunspot numbers.
+#![cfg(feature = "datasets")]
+
+use gannet::datasets::{self, Dataset, Frequency};
+
+/// Checks a series against its published length, first value, last value
+/// and sum.
+fn assert_series(d: &Dataset, len: usize, first: f64, last: f64, sum: f64) {
+    assert_eq!(d.values.len(), len, "{}: length", d.name);
+    assert_eq!(d.values[0], first, "{}: first value", d.name);
+    assert_eq!(d.values[len - 1], last, "{}: last value", d.name);
+    let got: f64 = d.values.iter().sum();
+    assert!(
+        (got - sum).abs() < 1e-6,
+        "{}: sum {got}, expected {sum}",
+        d.name
+    );
+}
+
+#[test]
+fn air_passengers_is_the_box_jenkins_series_g() {
+    let d = datasets::air_passengers();
+    assert_series(&d, 144, 112.0, 432.0, 40363.0);
+    assert_eq!(d.name, "air_passengers");
+    assert_eq!(d.period, Some(12));
+    assert_eq!(d.frequency, Frequency::Monthly);
+    assert_eq!(d.start, "1949-01");
+}
+
+#[test]
+fn co2_is_the_monthly_mauna_loa_series() {
+    let d = datasets::co2();
+    assert_series(&d, 468, 315.42, 364.34, 157741.05);
+    assert_eq!(d.period, Some(12));
+    assert_eq!(d.frequency, Frequency::Monthly);
+    assert_eq!(d.start, "1959-01");
+}
+
+#[test]
+fn sunspots_is_the_yearly_series_from_1700() {
+    let d = datasets::sunspots();
+    assert_series(&d, 309, 5.0, 2.9, 15373.4);
+    assert_eq!(d.period, None);
+    assert_eq!(d.frequency, Frequency::Yearly);
+    assert_eq!(d.start, "1700");
+}
+
+#[test]
+fn lynx_is_the_yearly_trappings_from_1821() {
+    let d = datasets::lynx();
+    assert_series(&d, 114, 269.0, 3396.0, 175334.0);
+    assert_eq!(d.period, None);
+    assert_eq!(d.frequency, Frequency::Yearly);
+    assert_eq!(d.start, "1821");
+}
+
+#[test]
+fn nile_is_the_yearly_flow_from_1871() {
+    let d = datasets::nile();
+    assert_series(&d, 100, 1120.0, 740.0, 91935.0);
+    assert_eq!(d.period, None);
+    assert_eq!(d.frequency, Frequency::Yearly);
+    assert_eq!(d.start, "1871");
+}
+
+#[test]
+fn list_returns_every_series_with_its_details() {
+    let all = datasets::list();
+    let names: Vec<&str> = all.iter().map(|d| d.name).collect();
+    assert_eq!(names, ["air_passengers", "co2", "sunspots", "lynx", "nile"]);
+    for d in &all {
+        assert!(d.values.iter().all(|v| v.is_finite()), "{}", d.name);
+        assert!(!d.description.is_empty(), "{}: description", d.name);
+        assert!(!d.source.is_empty(), "{}: source", d.name);
+    }
+}
+
+#[test]
+fn load_finds_a_series_by_name() {
+    assert_eq!(datasets::load("nile"), Some(datasets::nile()));
+    assert_eq!(
+        datasets::load("air_passengers"),
+        Some(datasets::air_passengers())
+    );
+    assert_eq!(datasets::load("no_such_series"), None);
+}
+
+#[test]
+fn cbf_makes_equal_classes_of_length_128() {
+    let d = datasets::cbf(10, 7);
+    assert_eq!(d.x.len(), 30);
+    assert!(d.x.iter().all(|s| s.len() == 128));
+    assert!(d.x.iter().flatten().all(|v| v.is_finite()));
+    let expected: Vec<usize> = (0..3).flat_map(|c| [c; 10]).collect();
+    assert_eq!(d.y, expected);
+    assert_eq!(d.class_names, ["cylinder", "bell", "funnel"]);
+}
+
+#[test]
+fn cbf_repeats_from_a_seed() {
+    assert_eq!(datasets::cbf(5, 42), datasets::cbf(5, 42));
+    assert_ne!(datasets::cbf(5, 42).x, datasets::cbf(5, 43).x);
+}
+
+/// Where a series' mass sits: the mean time index weighted by value.
+fn centre_of_mass(series: &[f64]) -> f64 {
+    let total: f64 = series.iter().sum();
+    series
+        .iter()
+        .enumerate()
+        .map(|(t, v)| t as f64 * v)
+        .sum::<f64>()
+        / total
+}
+
+#[test]
+fn cbf_classes_have_their_shapes() {
+    // Averaging a class removes the noise and leaves its shape: every
+    // class is raised above zero, a bell ramps up so its mass sits late,
+    // and a funnel ramps down so its mass sits early.
+    let per = 200;
+    let d = datasets::cbf(per, 1);
+    let mean_of = |class: usize| -> Vec<f64> {
+        let rows = &d.x[class * per..(class + 1) * per];
+        (0..128)
+            .map(|t| rows.iter().map(|r| r[t]).sum::<f64>() / per as f64)
+            .collect()
+    };
+    let (cylinder, bell, funnel) = (mean_of(0), mean_of(1), mean_of(2));
+    for (name, shape) in [
+        ("cylinder", &cylinder),
+        ("bell", &bell),
+        ("funnel", &funnel),
+    ] {
+        let level = shape.iter().sum::<f64>() / 128.0;
+        assert!(level > 0.5, "{name}: mean level {level}");
+    }
+    assert!(centre_of_mass(&bell) > centre_of_mass(&cylinder) + 3.0);
+    assert!(centre_of_mass(&funnel) < centre_of_mass(&cylinder) - 3.0);
+    // The plateau: a cylinder holds about 6 between its start and end.
+    let peak = cylinder.iter().cloned().fold(f64::MIN, f64::max);
+    assert!((4.0..7.0).contains(&peak), "cylinder peak {peak}");
+}
