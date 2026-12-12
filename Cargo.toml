@@ -27,6 +27,9 @@ models  = []
 catch22 = ["dep:realfft"]
 # Periodogram, Welch PSD, and FFT helpers in `gannet::stats`.
 spectral = ["dep:realfft"]
+# Small classic series and a labeled generator for examples and tests,
+# as `gannet::datasets`. Off by default.
+datasets = []
 # Apache Arrow and Polars adapters. Both wrap `models` routines.
 arrow   = ["models", "dep:arrow"]
 polars  = ["models", "dep:polars"]
@@ -87,7 +90,7 @@ required-features = ["models"]
 
 [[example]]
 name = "box_cox_workflow"
-required-features = ["models"]
+required-features = ["models", "datasets"]
 
 [[example]]
 name = "catch22_features"
@@ -99,11 +102,11 @@ required-features = ["catch22"]
 
 [[example]]
 name = "decomposition"
-required-features = ["models"]
+required-features = ["models", "datasets"]
 
 [[example]]
 name = "holt_winters"
-required-features = ["models"]
+required-features = ["models", "datasets"]
 
 [[example]]
 name = "stationarity"

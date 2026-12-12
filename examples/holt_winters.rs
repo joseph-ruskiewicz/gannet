@@ -11,28 +11,17 @@
 //!
 //! Run with:
 //!
-//!   cargo run --release --example holt_winters
+//!   cargo run --release --features datasets --example holt_winters
 
 use gannet::{holt_winters, DecomposeMode, HoltWintersOpts};
 
 fn main() {
-    // ── A monthly series: linear trend + seasonal cycle + tiny noise.
-    let period = 12u32;
-    let n = 60usize;
-    let mut rng_state = 42u64;
-    let mut noise = || {
-        rng_state ^= rng_state << 13;
-        rng_state ^= rng_state >> 7;
-        rng_state ^= rng_state << 17;
-        (rng_state as f64 / u64::MAX as f64 - 0.5) * 2.0
-    };
-    let y: Vec<f64> = (0..n)
-        .map(|i| {
-            let trend = 100.0 + 0.5 * i as f64;
-            let phase = 2.0 * std::f64::consts::PI * (i % period as usize) as f64 / period as f64;
-            trend + 10.0 * phase.sin() + 1.5 * noise()
-        })
-        .collect();
+    // ── AirPassengers: monthly, with a trend and a seasonal swing
+    //    that grows with the level.
+    let air = gannet::datasets::air_passengers();
+    let period = air.period.expect("AirPassengers is monthly") as u32;
+    let y = air.values;
+    let n = y.len();
     println!(
         "series: n={n}, period={period}, range=[{:.1}, {:.1}]",
         y.iter().copied().fold(f64::INFINITY, f64::min),
