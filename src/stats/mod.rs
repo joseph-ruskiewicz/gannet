@@ -5,8 +5,8 @@
 //! **Descriptive.** [`mean`], [`variance`], [`std_dev`], [`skewness`],
 //! [`kurtosis`], [`quantile`], [`quantiles`], and [`median`] summarise a
 //! whole series. [`rolling_mean`], [`rolling_sum`], [`rolling_var`],
-//! [`rolling_std`], [`rolling_min`], and [`rolling_max`] do it over a
-//! trailing window.
+//! [`rolling_std`], [`rolling_min`], [`rolling_max`], [`rolling_median`], and
+//! [`rolling_quantile`] do it over a trailing window.
 //!
 //! **Correlation.** [`acovf`], [`acf`], and [`pacf`] give the sample
 //! autocovariance, autocorrelation, and partial autocorrelation
@@ -38,10 +38,11 @@ pub use crate::error::DescriptiveError;
 pub use correlation::{acf, acf_confint, acovf, ccf, pacf};
 pub use descriptive::{
     kurtosis, mean, median, quantile, quantiles, rolling_max, rolling_max_optional, rolling_mean,
-    rolling_mean_optional, rolling_min, rolling_min_optional, rolling_std, rolling_std_optional,
-    rolling_sum, rolling_sum_optional, rolling_var, rolling_var_optional, skewness, std_dev,
-    try_kurtosis, try_mean, try_median, try_quantile, try_quantiles, try_skewness, try_std_dev,
-    try_variance, variance,
+    rolling_mean_optional, rolling_median, rolling_median_optional, rolling_min,
+    rolling_min_optional, rolling_quantile, rolling_quantile_optional, rolling_std,
+    rolling_std_optional, rolling_sum, rolling_sum_optional, rolling_var, rolling_var_optional,
+    skewness, std_dev, try_kurtosis, try_mean, try_median, try_quantile, try_quantiles,
+    try_skewness, try_std_dev, try_variance, variance,
 };
 #[cfg(feature = "models")]
 pub(crate) use distances::{

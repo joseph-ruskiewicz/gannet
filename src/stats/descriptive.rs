@@ -321,7 +321,13 @@ fn quantile_sorted(sorted: &[f64], q: f64) -> f64 {
     let lo = pos.floor() as usize;
     let hi = pos.ceil() as usize;
     let frac = pos - lo as f64;
-    sorted[lo] + (sorted[hi] - sorted[lo]) * frac
+    let (a, b) = (sorted[lo], sorted[hi]);
+    let width = b - a;
+    if width.is_infinite() && a.is_finite() && b.is_finite() {
+        (1.0 - frac) * a + frac * b
+    } else {
+        a + width * frac
+    }
 }
 
 // ----------------------------------------------------------------------
@@ -376,31 +382,19 @@ impl Running {
     }
 }
 
-/// Slides a window of `window` points across `y` and calls `emit` with
-/// the running sums of `f(y)` and `f(y)²` once each window is full.
-fn roll_sums(
-    y: &[f64],
-    window: usize,
-    f: impl Fn(f64) -> f64,
-    emit: impl Fn(f64, f64) -> f64,
-) -> Vec<f64> {
-    let n = y.len();
-    let mut out = vec![f64::NAN; n];
-    if window == 0 || window > n {
+fn rolling_sum_scaled(y: &[f64], window: usize, divisor: f64) -> Vec<f64> {
+    let mut out = vec![f64::NAN; y.len()];
+    if window == 0 || window > y.len() {
         return out;
     }
-    let (mut s1, mut s2) = (Running::default(), Running::default());
-    for i in 0..n {
-        let v = f(y[i]);
-        s1.add(v);
-        s2.add(v * v);
+    let mut sum = Running::default();
+    for (i, &v) in y.iter().enumerate() {
+        sum.add(v);
         if i >= window {
-            let old = f(y[i - window]);
-            s1.remove(old);
-            s2.remove(old * old);
+            sum.remove(y[i - window]);
         }
         if i + 1 >= window {
-            out[i] = emit(s1.value(), s2.value());
+            out[i] = sum.value() / divisor;
         }
     }
     out
@@ -469,7 +463,7 @@ pub fn rolling_max_optional(y: &[f64], window: usize) -> Vec<Option<f64>> {
 /// assert_eq!(&s[1..], &[3.0, 5.0, 7.0]);
 /// ```
 pub fn rolling_sum(y: &[f64], window: usize) -> Vec<f64> {
-    roll_sums(y, window, |v| v, |s1, _| s1)
+    rolling_sum_scaled(y, window, 1.0)
 }
 
 /// Rolling mean over a trailing window: a simple moving average.
@@ -485,8 +479,36 @@ pub fn rolling_sum(y: &[f64], window: usize) -> Vec<f64> {
 /// assert_eq!(&m[2..], &[2.0, 3.0, 4.0]);
 /// ```
 pub fn rolling_mean(y: &[f64], window: usize) -> Vec<f64> {
-    let w = window as f64;
-    roll_sums(y, window, |v| v, |s1, _| s1 / w)
+    rolling_sum_scaled(y, window, window as f64)
+}
+
+// Welford moments relative to the first observation preserve small deviations
+// on a large baseline. A non-finite observation poisons only its own segment.
+#[derive(Clone, Copy, Default)]
+struct Moments {
+    n: usize,
+    origin: f64,
+    mean_offset: f64,
+    m2: f64,
+}
+
+impl Moments {
+    fn add(&mut self, value: f64) {
+        if self.n == 0 {
+            self.origin = value;
+        }
+        self.n += 1;
+        let delta = (value - self.origin) - self.mean_offset;
+        let count = self.n as f64;
+        self.mean_offset += delta / count;
+        self.m2 += delta * (delta * ((count - 1.0) / count));
+    }
+
+    fn combined_m2(&self, other: &Self) -> f64 {
+        let delta = (other.origin - self.origin) + (other.mean_offset - self.mean_offset);
+        let weight = self.n as f64 * (other.n as f64 / (self.n + other.n) as f64);
+        self.m2 + other.m2 + delta * (delta * weight)
+    }
 }
 
 /// Rolling variance over a trailing window, with `ddof` delta degrees of
@@ -503,36 +525,33 @@ pub fn rolling_mean(y: &[f64], window: usize) -> Vec<f64> {
 /// assert_eq!(&v[1..], &[0.5, 2.0, 4.5]);
 /// ```
 pub fn rolling_var(y: &[f64], window: usize, ddof: usize) -> Vec<f64> {
-    if window <= ddof {
-        return vec![f64::NAN; y.len()];
+    let mut out = vec![f64::NAN; y.len()];
+    if window <= ddof || window > y.len() {
+        return out;
     }
-    // Centre on the overall mean first. The window variance doesn't care
-    // about the shift, and it keeps `s2 − s1² / w` from cancelling badly
-    // when the series sits far from zero.
-    let finite = || y.iter().copied().filter(|v| v.is_finite());
-    let count = finite().count();
-    let shift = if count == 0 {
-        0.0
-    } else {
-        finite().sum::<f64>() / count as f64
-    };
-    let w = window as f64;
-    let denom = (window - ddof) as f64;
-    roll_sums(
-        y,
-        window,
-        |v| v - shift,
-        |s1, s2| {
-            // Rounding can leave a tiny negative. `f64::max` would also
-            // turn a NaN window into zero, so clamp by hand.
-            let v = (s2 - s1 * s1 / w) / denom;
-            if v < 0.0 {
-                0.0
-            } else {
-                v
+    // Each window spans at most two blocks. Combine a suffix of the previous
+    // block with a prefix of this one. No subtraction of large expired moments.
+    let mut suffixes: Vec<Moments> = Vec::new();
+    let denominator = (window - ddof) as f64;
+    for (block, values) in y.chunks(window).enumerate() {
+        let mut prefix = Moments::default();
+        for (i, &value) in values.iter().enumerate() {
+            prefix.add(value);
+            if i + 1 == window {
+                out[block * window + i] = prefix.m2 / denominator;
+            } else if let Some(suffix) = suffixes.pop() {
+                out[block * window + i] = suffix.combined_m2(&prefix) / denominator;
             }
-        },
-    )
+        }
+        if (block + 1) * window < y.len() {
+            let mut suffix = Moments::default();
+            for &value in values[1..].iter().rev() {
+                suffix.add(value);
+                suffixes.push(suffix);
+            }
+        }
+    }
+    out
 }
 
 /// Rolling standard deviation: the square root of [`rolling_var`].
@@ -549,6 +568,47 @@ pub fn rolling_std(y: &[f64], window: usize, ddof: usize) -> Vec<f64> {
         *v = v.sqrt();
     }
     out
+}
+
+/// Type-7 quantile over each full trailing window. Non-finite inputs, invalid
+/// windows, and quantile levels outside `[0, 1]` yield NaN. Uses O(window)
+/// working memory and up to O(window) moves per observation.
+pub fn rolling_quantile(y: &[f64], window: usize, q: f64) -> Vec<f64> {
+    let mut out = vec![f64::NAN; y.len()];
+    if window == 0 || window > y.len() || !(0.0..=1.0).contains(&q) {
+        return out;
+    }
+    let mut sorted = Vec::with_capacity(window);
+    for (i, &value) in y.iter().enumerate() {
+        if i >= window && y[i - window].is_finite() {
+            let old = y[i - window];
+            let pos = sorted.partition_point(|v: &f64| v.total_cmp(&old).is_lt());
+            sorted.remove(pos);
+        }
+        if value.is_finite() {
+            let pos = sorted.partition_point(|v| v.total_cmp(&value).is_lt());
+            sorted.insert(pos, value);
+        }
+        if sorted.len() == window {
+            out[i] = quantile_sorted(&sorted, q);
+        }
+    }
+    out
+}
+
+/// Median of each full trailing window. Even windows average the two middle values.
+pub fn rolling_median(y: &[f64], window: usize) -> Vec<f64> {
+    rolling_quantile(y, window, 0.5)
+}
+
+/// Trailing quantiles with undefined positions represented by `None`.
+pub fn rolling_quantile_optional(y: &[f64], window: usize, q: f64) -> Vec<Option<f64>> {
+    into_optional_values(rolling_quantile(y, window, q))
+}
+
+/// Trailing medians with undefined positions represented by `None`.
+pub fn rolling_median_optional(y: &[f64], window: usize) -> Vec<Option<f64>> {
+    rolling_quantile_optional(y, window, 0.5)
 }
 
 /// Rolling minimum over a trailing window.
@@ -779,6 +839,66 @@ mod tests {
             assert!((v[i] - variance(win, 1)).abs() < 1e-7, "var at {i}");
             assert_eq!(lo[i], win.iter().copied().fold(f64::INFINITY, f64::min));
             assert_eq!(hi[i], win.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+        }
+    }
+
+    #[test]
+    fn rolling_variance_is_local_across_level_changes() {
+        let y = [
+            1.,
+            2.,
+            1e12,
+            1e12,
+            1e12 + 1.,
+            f64::NAN,
+            0.1,
+            0.1,
+            0.1,
+            2.,
+            3.,
+        ];
+        for (w, ddof) in [(2, 1), (3, 0), (4, 1)] {
+            let v = rolling_var(&y, w, ddof);
+            let sd = rolling_std(&y, w, ddof);
+            for end in w..=y.len() {
+                let slice = &y[end - w..end];
+                let shifted: Vec<_> = slice.iter().map(|x| x - slice[0]).collect();
+                let expected = variance(&shifted, ddof);
+                if expected.is_nan() {
+                    assert!(v[end - 1].is_nan() && sd[end - 1].is_nan());
+                } else {
+                    assert!((v[end - 1] - expected).abs() <= 1e-14 * expected.max(1.0));
+                    assert_eq!(sd[end - 1], v[end - 1].sqrt());
+                    assert_eq!(v[end - 1], rolling_var(&y[..end], w, ddof)[end - 1]);
+                }
+            }
+        }
+        assert_eq!(rolling_var(&y, 2, 1)[1], 0.5);
+        assert_eq!(rolling_var(&[1e16, 1e16 + 2.0], 2, 1)[1], 2.0);
+    }
+
+    #[test]
+    fn rolling_quantiles_match_finite_window_quantiles() {
+        let y = [3., 1., 1., -0., 0., f64::INFINITY, 9., 4., 4., -7.];
+        for w in 1..=y.len() {
+            for q in [0., 0.25, 0.5, 0.75, 1.] {
+                let got = rolling_quantile_optional(&y, w, q);
+                for (i, result) in got.into_iter().enumerate() {
+                    let expected = (i + 1 >= w)
+                        .then(|| &y[i + 1 - w..=i])
+                        .filter(|win| win.iter().all(|v| v.is_finite()))
+                        .map(|win| quantile(win, q));
+                    assert_eq!(result, expected);
+                }
+            }
+        }
+        assert_eq!(rolling_median(&[-f64::MAX, f64::MAX], 2)[1], 0.);
+        assert_eq!(
+            rolling_median_optional(&[4., 1., 3.], 2),
+            [None, Some(2.5), Some(2.)]
+        );
+        for (w, q) in [(0, 0.5), (y.len() + 1, 0.5), (2, -1.), (2, f64::NAN)] {
+            assert!(rolling_quantile(&y, w, q).iter().all(|v| v.is_nan()));
         }
     }
 

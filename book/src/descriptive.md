@@ -49,13 +49,16 @@ let vol = rolling_std(&y, 12, 1);
 let (lo, hi) = (rolling_min(&y, 12), rolling_max(&y, 12));
 ```
 
-There are six: `rolling_sum`, `rolling_mean`, `rolling_var`,
-`rolling_std`, `rolling_min`, and `rolling_max`. Each uses a trailing
+The rolling functions include `rolling_sum`, `rolling_mean`, `rolling_var`,
+`rolling_std`, `rolling_min`, `rolling_max`, `rolling_median`, and `rolling_quantile`. Each uses a trailing
 window, so entry `i` covers `y[i + 1 - window ..= i]`. The output is as
 long as the input, and the first `window - 1` entries are `NaN`. That
 lines up with pandas' `Series.rolling(window)`.
 
-All six run in time linear in the series length, whatever the window.
+Sums, means, variances, standard deviations, and extrema run in linear time.
+Rolling medians and quantiles keep a sorted window. For example,
+`rolling_quantile(&y, 12, 0.9)` returns the linearly interpolated 90th
+percentile of each 12-point window.
 
 ## Undefined results
 
