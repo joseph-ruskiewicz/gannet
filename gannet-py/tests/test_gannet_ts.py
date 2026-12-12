@@ -495,3 +495,22 @@ def test_lag_regression_expression():
     # One row per coefficient.
     long = out.select("id", "terms", "coefficients").explode("terms", "coefficients")
     assert long.height == 8
+
+
+@pytest.mark.parametrize("start", [dt.datetime(2026, 3, 5, 12), dt.datetime(2026, 10, 29, 12)])
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+def test_zoned_forecast_across_dst(start, unit):
+    times = pl.datetime_range(
+        start, start + dt.timedelta(days=6), "1d",
+        time_unit=unit, time_zone="America/New_York", eager=True,
+    ).alias("ts")
+    # Put the offset change in the forecast, then in the training history.
+    for n in (3, 5):
+        df = pl.DataFrame({"ts": times[:n], "y": range(n)})
+        query = df.lazy().select(
+            gp.naive_forecast("y", by="ts", every="1d", steps=2).alias("fc")
+        ).unnest("fc")
+        assert query.collect_schema()["ts"] == times.dtype
+        result = query.collect()["ts"]
+        assert result.dtype == times.dtype
+        assert result.equals(times[n:n + 2])
