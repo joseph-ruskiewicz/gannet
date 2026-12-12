@@ -836,13 +836,14 @@ pub fn backtest(
         ));
     }
     match level {
-        None => gannet::backtest(y, folds, |train| model.fit(train)),
+        None => gannet::backtest(y, folds, |train| model.fit(train)).map_err(|e| e.to_string()),
         Some(_) if model.point_only() => Err(format!(
             "{} has no prediction intervals; leave `level` unset",
             model.model
         )),
         Some(level) => {
             gannet::backtest_with_intervals(y, folds, alpha(level)?, |train| model.fit(train))
+                .map_err(|e| e.to_string())
         }
     }
 }

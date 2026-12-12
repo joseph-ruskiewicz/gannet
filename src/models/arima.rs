@@ -1,30 +1,15 @@
-//! ARIMA(p, d, q) — non-seasonal AutoRegressive Integrated Moving Average.
+//! ARIMA and seasonal ARIMA, with optional external regressors.
 //!
-//! Fits the model
+//! Use [`arima`] to fit a series from its history. Use [`arima_with_exog`]
+//! to include predictor columns. Both accept seasonal orders through
+//! [`ArimaOpts::seasonal`] and use the estimation method in [`ArimaOpts`].
+//! The default is conditional sum of squares ([`ArimaMethod::Css`]).
 //!
-//! ```text
-//! (1 - φ₁B - ⋯ - φ_p B^p) · (1 - B)^d · (y_t - μ)
-//!     = (1 + θ₁B + ⋯ + θ_q B^q) · ε_t,    ε_t ~ N(0, σ²)
-//! ```
-//!
-//! by minimising the Conditional Sum of Squares (CSS) objective with an
-//! in-tree Nelder-Mead optimiser. To enforce stationarity of the AR
-//! polynomial and invertibility of the MA polynomial, parameters are
-//! reparameterised through partial autocorrelations (Jones 1980): the
-//! optimiser sees an unconstrained ℝ^(p+q) space, and the
-//! `tanh`-mapped → PACF → polynomial transformation guarantees the
-//! resulting φ / θ satisfy stationarity / invertibility by construction.
-//!
-//! Starting values are seeded by the Hannan-Rissanen two-step OLS
-//! procedure: a high-order AR is fitted by OLS to estimate the
-//! innovations, then `y` is regressed on its own lags plus the estimated
-//! lagged innovations to recover initial (φ, θ).
-//!
-//! This module is non-seasonal and does not currently accept exogenous
-//! regressors.
+//! For a fit with external predictors, pass their future values to
+//! [`ArimaFit::forecast_exog`] in the same column order used for fitting.
 
 use crate::error::ArimaError;
-use crate::models::forecaster::ForecastResult;
+use crate::models::forecaster::{validate_predictors, ForecastInputError, ForecastResult};
 use crate::stats::distributions::inv_phi;
 use crate::validation::check_finite;
 
@@ -242,9 +227,10 @@ pub struct ArimaFit {
     pub beta_se: Vec<f64>,
     /// Intercept. For an exog-free fit this is the mean of the
     /// differenced series (`0.0` if `include_constant = false`). For an
-    /// exog fit it is the OLS intercept of the level regression
+    /// exog fit it is the level intercept returned by the joint optimizer
     /// (`β_0`); the inner ARIMA is fitted on the residuals with no
-    /// additional constant.
+    /// additional constant. Differencing removes the level intercept from the
+    /// fitting objective, so differenced data cannot identify it.
     pub intercept: f64,
     /// Innovation variance. For [`ArimaMethod::Css`], the sum of squared
     /// innovations over the observations the recursion doesn't
@@ -287,22 +273,18 @@ pub struct ArimaFit {
 
 const MAX_ORDER: u32 = 10;
 
-/// Fit an ARIMA(p, d, q) model by Conditional Sum of Squares.
+/// Fit an ARIMA or seasonal ARIMA model using the method in `opts`.
 pub fn arima(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
     arima_with_exog(y, &[], opts)
 }
 
-/// Fit an ARIMAX(p, d, q) model by two-stage Conditional Sum of Squares.
+/// Fit a regression with ARIMA or seasonal ARIMA errors.
 ///
-/// Stage 1: regress `y` on `[1, exog]` by OLS to recover the level
-/// intercept `β₀` and exogenous slopes `β`. Stage 2: fit a centered
-/// ARIMA(p, d, q) by CSS on the residuals `y − β₀ − exog·β`.
-///
-/// This is the simpler of the two standard ARIMAX estimators; R's
-/// `forecast::Arima(xreg=)` and statsmodels' SARIMAX would jointly
-/// maximise the likelihood instead. The two-stage estimator gives
-/// consistent (φ, θ, β) but slightly less efficient β when the
-/// residual process has strong autocorrelation.
+/// Ordinary least squares supplies starting values for the regression
+/// coefficients. The optimizer then fits the regression and ARIMA coefficients
+/// jointly. [`ArimaMethod::Css`] minimizes conditional sum of squares (default).
+/// [`ArimaMethod::Mle`] uses the Gaussian likelihood from the Kalman filter.
+/// [`ArimaMethod::CssMle`] initializes the likelihood fit with a CSS fit.
 ///
 /// `exog` is a slice of regressor columns, each of length `y.len()`.
 /// Empty `exog` is allowed and equivalent to [`arima`].
@@ -336,16 +318,8 @@ pub fn arima_with_exog(
     arima_joint_exog(y, exog, opts)
 }
 
-/// Joint MLE for the ARIMAX model: `(β₀, β, φ, Φ, θ, Θ)` are fitted
-/// simultaneously against the same likelihood, instead of the older
-/// two-stage "OLS for β, ARMA on residuals" approach. Joint estimation
-/// is more efficient when residual ARMA is strongly autocorrelated —
-/// matches what R's `arima(xreg=)` and statsmodels' SARIMAX do.
-///
-/// Seed values come from the two-stage approach (OLS on `[1, exog]` for
-/// `(β₀, β)`; Hannan-Rissanen on the OLS residuals for `(φ, θ)`).
-/// That keeps the optimiser starting from a sensible region without
-/// any added machinery.
+/// Joint CSS or likelihood fit, initialized by OLS on the predictor columns
+/// and Hannan-Rissanen on the differenced OLS residuals.
 fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
     let p = opts.p as usize;
     let q = opts.q as usize;
@@ -668,8 +642,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
     })
 }
 
-/// Internal: ARIMA fit with no exog. Pulled out so `arima_with_exog`
-/// can reuse the body after stage 1. Handles both non-seasonal
+/// Fit a series without external regressors. Handles both non-seasonal
 /// ARIMA(p, d, q) and seasonal ARIMA(p, d, q)(P, D, Q)[m] uniformly via
 /// polynomial convolution.
 fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
@@ -969,26 +942,50 @@ impl ArimaFit {
     /// model with differencing, the recursion runs on the centered
     /// differenced scale and then re-integrates against the last `d`
     /// observed values.
+    ///
+    /// # Panics
+    /// Panics on a fit with external predictors. Supply future values with [`Self::try_forecast`].
     pub fn forecast(&self, steps: usize) -> Vec<f64> {
-        // No-exog path: equivalent to forecast_exog with an empty matrix.
-        self.forecast_exog_impl(steps, &[])
+        self.try_forecast(steps, &[])
+            .expect("invalid ARIMA forecast inputs")
     }
 
-    /// Multi-step forecast for an ARIMAX model. `exog_future` is one
-    /// regressor column per stored `beta` slot; each must have length
-    /// `steps`.
-    pub fn forecast_exog(&self, exog_future: &[&[f64]]) -> Vec<f64> {
-        debug_assert_eq!(exog_future.len(), self.beta.len());
-        let steps = exog_future.first().map(|c| c.len()).unwrap_or(0);
-        self.forecast_exog_impl(steps, exog_future)
+    /// Forecast exactly `steps` rows. Supply one finite predictor column of
+    /// that length per fitted coefficient, in training order.
+    pub fn try_forecast(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+    ) -> Result<Vec<f64>, ForecastInputError> {
+        validate_predictors(future, self.beta.len(), steps)?;
+        Ok(self.forecast_exog_impl(steps, future))
     }
 
-    /// Multi-step forecast with prediction intervals for an ARIMAX model.
-    pub fn forecast_intervals_exog(&self, exog_future: &[&[f64]], alpha: f64) -> ForecastResult {
-        debug_assert_eq!(exog_future.len(), self.beta.len());
-        let steps = exog_future.first().map(|c| c.len()).unwrap_or(0);
-        let mean = self.forecast_exog_impl(steps, exog_future);
-        self.intervals_for(mean, steps, alpha)
+    /// Forecast with future predictors, taking the horizon from the first column.
+    /// Panics on invalid predictors. Use [`Self::try_forecast`] for a checked result.
+    pub fn forecast_exog(&self, future: &[&[f64]]) -> Vec<f64> {
+        let steps = future.first().map_or(0, |col| col.len());
+        self.try_forecast(steps, future)
+            .expect("invalid ARIMA forecast inputs")
+    }
+
+    /// Checked interval forecast for an explicit horizon and future predictor matrix.
+    pub fn try_forecast_with_intervals(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+        alpha: f64,
+    ) -> Result<ForecastResult, ForecastInputError> {
+        let mean = self.try_forecast(steps, future)?;
+        Ok(self.intervals_for(mean, steps, alpha))
+    }
+
+    /// Interval forecast with the horizon taken from the first predictor column.
+    /// Panics on invalid predictors. Use [`Self::try_forecast_with_intervals`] for a checked result.
+    pub fn forecast_intervals_exog(&self, future: &[&[f64]], alpha: f64) -> ForecastResult {
+        let steps = future.first().map_or(0, |col| col.len());
+        self.try_forecast_with_intervals(steps, future, alpha)
+            .expect("invalid ARIMA forecast inputs")
     }
 
     fn forecast_exog_impl(&self, steps: usize, exog_future: &[&[f64]]) -> Vec<f64> {
@@ -1110,6 +1107,22 @@ impl ArimaFit {
     /// parameters as known (i.e., they capture innovation uncertainty
     /// but not parameter uncertainty — same convention as R `predict.Arima`
     /// and statsmodels' default).
+    ///
+    /// This method panics for fits with external predictors. For those fits use
+    /// [`Self::forecast_intervals_exog`].
+    ///
+    /// ```rust
+    /// use gannet::{arima, ArimaOpts};
+    ///
+    /// let y = [10., 12., 11., 13., 12., 15., 14., 13., 15., 17., 16., 18.];
+    /// let fit = arima(&y, ArimaOpts::new(0, 1, 0))?;
+    /// let bands = fit.forecast_with_intervals(24, 0.05);
+    /// assert_eq!(bands.mean.len(), 24);
+    /// assert_eq!(bands.variance.len(), 24);
+    /// assert_eq!(bands.lower.len(), 24);
+    /// assert_eq!(bands.upper.len(), 24);
+    /// # Ok::<(), gannet::error::ArimaError>(())
+    /// ```
     pub fn forecast_with_intervals(&self, steps: usize, alpha: f64) -> ForecastResult {
         let mean = self.forecast(steps);
         self.intervals_for(mean, steps, alpha)

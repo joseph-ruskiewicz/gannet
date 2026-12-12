@@ -152,10 +152,11 @@ def test_backtest_matches_the_array_backtest(frame, window):
     settings = dict(horizon=6, initial_train=120, step=12, gap=1, window=window, level=90.0)
     want = gt.backtest(y, "theta", period=12, **settings)
     got = unpack(frame, gp.backtest("y", "theta", period=12, **settings))
-    assert got.columns == ["fold", "step", "actual", "forecast", "lower", "upper"]
+    assert got.columns == ["fold", "step", "lead", "actual", "forecast", "lower", "upper"]
     assert got.height == len(want) * 6
     assert got["fold"].to_list() == [i for i in range(len(want)) for _ in range(6)]
     assert got["step"].to_list() == list(range(1, 7)) * len(want)
+    assert got["lead"].to_list() == list(range(2, 8)) * len(want)
     for name in ("actual", "forecast", "lower", "upper"):
         assert_allclose(got[name].to_numpy(), getattr(want, name).ravel(), rtol=1e-12)
 
@@ -164,8 +165,9 @@ def test_backtest_dates_its_rows_and_orders_shuffled_input(frame, shuffled):
     settings = dict(horizon=6, initial_train=120, period=12)
     want = gt.backtest(frame["y"].to_numpy(), "holt_winters", **settings)
     got = unpack(shuffled, gp.backtest("y", "holt_winters", by="month", every="1mo", **settings))
-    assert got.columns == ["fold", "step", "month", "actual", "forecast"]
+    assert got.columns == ["fold", "step", "lead", "month", "actual", "forecast"]
     assert_allclose(got["forecast"].to_numpy(), want.forecast.ravel(), rtol=1e-12)
+    assert got["lead"].equals(got["step"])
     months = frame["month"]
     tests = [i for fold in want.folds for i in range(fold.test.start, fold.test.stop)]
     assert got["month"].to_list() == [months[i] for i in tests]

@@ -617,6 +617,34 @@ fn arimax_forecast_uses_future_exog() {
     let x_future: Vec<f64> = (n..n + 5).map(|i| i as f64 * 0.1).collect();
     let f = fit.forecast_exog(&[&x_future]);
     assert_eq!(f.len(), 5);
+    use crate::ForecastInputError;
+    assert!(matches!(
+        fit.try_forecast(5, &[]),
+        Err(ForecastInputError::ColumnCount {
+            expected: 1,
+            actual: 0
+        })
+    ));
+    assert!(matches!(
+        fit.try_forecast(5, &[&x_future, &x_future]),
+        Err(ForecastInputError::ColumnCount {
+            expected: 1,
+            actual: 2
+        })
+    ));
+    assert!(matches!(
+        fit.try_forecast_with_intervals(6, &[&x_future], 0.05),
+        Err(ForecastInputError::ColumnLength {
+            column: 0,
+            expected: 6,
+            actual: 5
+        })
+    ));
+    assert!(std::panic::catch_unwind(|| fit.forecast(5)).is_err());
+    assert!(std::panic::catch_unwind(|| fit.forecast_with_intervals(5, 0.05)).is_err());
+    assert!(fit.try_forecast(0, &[&[]]).unwrap().is_empty());
+    let zero = fit.try_forecast(5, &[&[0.0; 5]]).unwrap();
+    assert!(f[0] - zero[0] > 50.0);
     // forecast should be ≈ 5 + 2 * x_future_t (plus small AR effect).
     for (h, fc) in f.iter().enumerate() {
         let expected = 5.0 + 2.0 * x_future[h];

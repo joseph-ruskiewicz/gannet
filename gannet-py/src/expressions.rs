@@ -682,6 +682,7 @@ fn backtest_fields(input_fields: &[Field], kwargs: BacktestKwargs) -> PolarsResu
     let mut fields = vec![
         Field::new("fold".into(), DataType::UInt32),
         Field::new("step".into(), DataType::UInt32),
+        Field::new("lead".into(), DataType::UInt32),
     ];
     if let Some(by) = input_fields.get(1) {
         let name = match &kwargs.index {
@@ -718,6 +719,7 @@ fn backtest(inputs: &[Series], kwargs: BacktestKwargs) -> PolarsResult<Series> {
     let rows = run.folds.len() * kwargs.horizon;
     let mut fold = Vec::with_capacity(rows);
     let mut step = Vec::with_capacity(rows);
+    let mut lead = Vec::with_capacity(rows);
     let mut at: Vec<IdxSize> = Vec::with_capacity(rows);
     let pool = |pick: fn(&gannet::BacktestFold) -> &Vec<f64>| -> Vec<f64> {
         run.folds
@@ -729,12 +731,14 @@ fn backtest(inputs: &[Series], kwargs: BacktestKwargs) -> PolarsResult<Series> {
         for (h, row) in f.split.test.clone().enumerate() {
             fold.push(i as u32);
             step.push(h as u32 + 1);
+            lead.push((row - f.split.train.end + 1) as u32);
             at.push(row as IdxSize);
         }
     }
     let mut fields = vec![
         Series::new("fold".into(), fold),
         Series::new("step".into(), step),
+        Series::new("lead".into(), lead),
     ];
     if let Some(by) = inputs.get(1) {
         let name = match &kwargs.index {
