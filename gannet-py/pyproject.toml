@@ -22,7 +22,7 @@ polars = ["polars>=2.2"]
 
 [project.urls]
 Repository = "https://github.com/joseph-ruskiewicz/gannet"
-Documentation = "https://joseph-ruskiewicz.github.io/gannet/"
+Documentation = "https://gannet-ts.dev/"
 
 [tool.maturin]
 module-name = "gannet_ts._internal"

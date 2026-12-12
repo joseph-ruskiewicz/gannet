@@ -111,7 +111,7 @@
 //! # }
 //! ```
 //!
-//! See the [user guide](https://joseph-ruskiewicz.github.io/gannet/) for
+//! See the [user guide](https://gannet-ts.dev/) for
 //! longer worked examples.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]

@@ -8,7 +8,7 @@ catch22 feature set.
 ## Documentation
 
 - **API reference** — <https://docs.rs/gannet>
-- **User guide** — <https://joseph-ruskiewicz.github.io/gannet/>
+- **User guide** — <https://gannet-ts.dev/>
   (worked examples per module; the long-form companion to the API
   reference)
 
@@ -183,7 +183,7 @@ let parts = stl(&air.values, StlOpts::new(period)).unwrap();
 `co2`, `sunspots`, `lynx`, and `nile` load the same way, and
 `datasets::cbf(n_per_class, seed)` generates the labeled
 Cylinder-Bell-Funnel set for clustering. See the
-[Datasets chapter](https://joseph-ruskiewicz.github.io/gannet/datasets.html).
+[Datasets chapter](https://gannet-ts.dev/datasets.html).
 
 ## Features
 
