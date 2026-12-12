@@ -1,4 +1,4 @@
-"""Reference values for gannet::models::regression.
+"""Reference values for gannet::models::regressors.
 
 OLS from statsmodels (coefficients, standard errors, p-values, R²).
 Ridge from scikit-learn's Ridge with the Cholesky solver, and lasso

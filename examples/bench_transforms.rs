@@ -9,14 +9,14 @@
 //!
 //!   cargo run --release --example bench_transforms
 //!
-//! `center`, `z_score`, and `min_max_scale` always go through the
+//! `center`, `standardize`, and `min_max_scale` always go through the
 //! hand-rolled `core::arch` SIMD kernels (AVX2+FMA on x86_64, NEON on
 //! aarch64); Box-Cox and Holt-Winters are scalar (`powf` / `ln` have
 //! no SIMD intrinsics in `core::arch`, and Holt-Winters' recurrence
 //! has a hard data dependency between steps).
 
 use gannet::models::{holt_winters, DecomposeMode, HoltWintersOpts};
-use gannet::transforms::{box_cox, center, min_max_scale, z_score};
+use gannet::transforms::{box_cox, center, min_max_scale, standardize};
 use std::time::Instant;
 
 // xorshift64 RNG — same one used by examples/bench.rs.
@@ -94,17 +94,17 @@ fn bench_center() {
 }
 
 // ──────────────────────────────────────────────────────────────────────
-// z_score  ↔  R `scale(x)` (ddof = 1),
+// standardize  ↔  R `scale(x)` (ddof = 1),
 //             sklearn `StandardScaler` (ddof = 0; not strictly equal)
 // ──────────────────────────────────────────────────────────────────────
 
-fn bench_z_score() {
+fn bench_standardize() {
     for &(n, iters) in &[(10_000usize, 200), (100_000, 100), (1_000_000, 30)] {
         let y = gaussian(n, 0xC2);
         let secs = time_iters(iters, || {
-            let _ = z_score(&y);
+            let _ = standardize(&y);
         });
-        report("z_score", n, "", secs);
+        report("standardize", n, "", secs);
     }
 }
 
@@ -198,11 +198,11 @@ fn bench_holt_winters() {
 
 fn main() {
     println!("# gannet transforms + Holt-Winters benchmark");
-    println!("# (core::arch runtime ISA dispatch for center / z_score / min_max_scale)");
+    println!("# (core::arch runtime ISA dispatch for center / standardize / min_max_scale)");
     println!();
     bench_center();
     println!();
-    bench_z_score();
+    bench_standardize();
     println!();
     bench_min_max();
     println!();

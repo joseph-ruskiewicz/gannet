@@ -110,6 +110,54 @@ fn combined_diff_then_integrate_roundtrips() {
     }
 }
 
+/// ARIMA keeps its own differencing helpers. They must agree with the
+/// public transforms, so a user who differences by hand sees the same
+/// series the model fits.
+#[test]
+fn differencing_agrees_with_public_transforms() {
+    use crate::transforms::{difference, seasonal_difference, Differencer, SeasonalDifferencer};
+    let y: Vec<f64> = (0..72)
+        .map(|i| (i as f64 * 0.4).sin() * 3.0 + 0.02 * (i * i) as f64)
+        .collect();
+    let (train, test) = y.split_at(60);
+    for (d, big_d, m) in [
+        (1, 0, 1),
+        (2, 0, 1),
+        (0, 1, 4),
+        (0, 2, 7),
+        (1, 1, 4),
+        (2, 1, 12),
+        (1, 2, 4),
+    ] {
+        let ctx = format!("d={d}, D={big_d}, m={m}");
+
+        // Forward: seasonal first, then regular.
+        let want = super::full_difference(&y, d, big_d, m);
+        let got = difference(&seasonal_difference(&y, m, big_d).unwrap(), d);
+        assert_eq!(got, want, "forward, {ctx}");
+
+        // Forecast integration from the end of the training series.
+        let total = d + big_d * m;
+        let w_future = &want[want.len() - test.len()..];
+        let arima =
+            super::full_integrate_from_tail(w_future, &train[train.len() - total..], d, big_d, m);
+        let sdiff = SeasonalDifferencer::fit(train, m, big_d).unwrap();
+        let diff = Differencer::fit(&sdiff.transform(train), d).unwrap();
+        let public = sdiff.inverse_forecast(&diff.inverse_forecast(w_future));
+        assert_eq!(arima.len(), public.len(), "forecast length, {ctx}");
+        for ((a, b), truth) in arima.iter().zip(public.iter()).zip(test.iter()) {
+            assert!(
+                (a - b).abs() < 1e-8,
+                "forecast, {ctx}: arima={a}, public={b}"
+            );
+            assert!(
+                (b - truth).abs() < 1e-8,
+                "forecast, {ctx}: public={b}, y={truth}"
+            );
+        }
+    }
+}
+
 #[test]
 fn diff_d0_is_identity() {
     let y = vec![1.0, 2.0, 3.0, 4.0];
@@ -818,4 +866,323 @@ fn aic_bic_finite() {
     assert!(fit.aic.is_finite(), "aic={}", fit.aic);
     assert!(fit.bic.is_finite(), "bic={}", fit.bic);
     assert!(fit.bic >= fit.aic - 1e-9, "BIC penalises more than AIC");
+}
+
+/// A trend plus a yearly cycle, differenced once: the Hannan-Rissanen
+/// seed has AR and MA roots that nearly cancel, and exact likelihood
+/// started there used to slide to the MA unit root. statsmodels and R
+/// both find the interior optimum that CSS-ML reaches.
+#[test]
+fn exact_likelihood_does_not_stop_at_the_ma_unit_root() {
+    let mut state = 7u64;
+    let y: Vec<f64> = (0..144)
+        .map(|t| {
+            // Sum of four uniforms: roughly normal, unit variance.
+            let mut noise = 0.0;
+            for _ in 0..4 {
+                state = (state * 1103515245 + 12345) % 2147483648;
+                noise += state as f64 / 2147483648.0 - 0.5;
+            }
+            let t = t as f64;
+            50.0 + 0.3 * t + 6.0 * (std::f64::consts::TAU * t / 12.0).sin() + noise * 3f64.sqrt()
+        })
+        .collect();
+    let opts = ArimaOpts::new(1, 1, 1).with_include_constant(true);
+    let mle = arima(&y, opts.clone().with_method(ArimaMethod::Mle)).unwrap();
+    let css_mle = arima(&y, opts.with_method(ArimaMethod::CssMle)).unwrap();
+    assert!(mle.theta[0] > -0.9, "theta = {}", mle.theta[0]);
+    assert!(
+        mle.log_likelihood > css_mle.log_likelihood - 1e-4,
+        "{} vs {}",
+        mle.log_likelihood,
+        css_mle.log_likelihood
+    );
+    assert!((mle.phi[0] - css_mle.phi[0]).abs() < 1e-3);
+    assert!((mle.theta[0] - css_mle.theta[0]).abs() < 1e-3);
+}
+
+#[test]
+fn residuals_of_a_differenced_model_are_one_step_errors() {
+    // A random walk with drift, fitted as ARIMA(0, 1, 0) with a
+    // constant. The one-step forecast is the last value plus the
+    // drift, so each residual is that step's change minus the drift.
+    let mut s = 7u64;
+    let mut y = vec![10.0f64];
+    for _ in 1..200 {
+        s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let u = (s >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+        y.push(y[y.len() - 1] + 0.4 + u);
+    }
+    let fit = arima(&y, ArimaOpts::new(0, 1, 0)).unwrap();
+    assert_eq!(fit.residuals[0], 0.0);
+    for t in 1..y.len() {
+        let step = y[t] - y[t - 1] - fit.intercept;
+        assert!(
+            (fit.residuals[t] - step).abs() < 1e-9,
+            "t = {t}: {} vs {step}",
+            fit.residuals[t]
+        );
+    }
+
+    // With a seasonal difference too, the residuals still average
+    // to nothing and their spread is the innovation variance. Built
+    // from earlier fitted values, they would wander off instead.
+    let seasonal: Vec<f64> = y
+        .iter()
+        .enumerate()
+        .map(|(t, v)| v + 3.0 * (std::f64::consts::TAU * t as f64 / 12.0).sin())
+        .collect();
+    let fit = arima(&seasonal, ArimaOpts::seasonal(1, 1, 0, 0, 1, 1, 12)).unwrap();
+    let tail = &fit.residuals[40..];
+    let mean = tail.iter().sum::<f64>() / tail.len() as f64;
+    let var = tail.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / tail.len() as f64;
+    assert!(mean.abs() < 0.1, "mean {mean}");
+    assert!(var < 2.0 * fit.sigma2, "var {var} vs sigma2 {}", fit.sigma2);
+}
+
+#[test]
+fn standard_errors_match_statsmodels_on_a_differenced_model() {
+    // An ARMA(2, 1) series, integrated once with drift.
+    let mut state = 99u64;
+    let mut normal = || {
+        // Sum of twelve uniforms, centred: close to a standard normal.
+        let mut total = -6.0;
+        for _ in 0..12 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            total += (state >> 11) as f64 / (1u64 << 53) as f64;
+        }
+        total
+    };
+    let n = 600;
+    let e: Vec<f64> = (0..n).map(|_| normal()).collect();
+    let mut a = vec![0.0f64; n];
+    for t in 2..n {
+        a[t] = 0.6 * a[t - 1] - 0.2 * a[t - 2] + e[t] + 0.4 * e[t - 1];
+    }
+    let mut level = 0.0;
+    let y: Vec<f64> = a
+        .iter()
+        .map(|v| {
+            level += v + 0.2;
+            level
+        })
+        .collect();
+
+    let fit = arima(&y, ArimaOpts::new(2, 1, 1).with_method(ArimaMethod::Mle)).unwrap();
+    // For a correctly specified ARMA(2, 1) with these coefficients and
+    // 599 differences, the asymptotic standard errors are about 0.08,
+    // 0.065, and 0.08, which is what statsmodels reports (`oim`) on
+    // series like this one. Before, a differenced model gave NaN, and
+    // an undifferenced one gave values too small by a factor of √2.
+    for (name, se, want) in [
+        ("phi 1", fit.phi_se[0], 0.080),
+        ("phi 2", fit.phi_se[1], 0.065),
+        ("theta 1", fit.theta_se[0], 0.079),
+    ] {
+        assert!(
+            (se - want).abs() < 0.02,
+            "{name}: standard error {se}, expected about {want}"
+        );
+    }
+    // The drift's standard error is the long-run standard deviation of
+    // the differences over √n.
+    let long_run = (1.0 + fit.theta[0]) / (1.0 - fit.phi[0] - fit.phi[1]);
+    let want = fit.sigma2.sqrt() * long_run / (599.0f64).sqrt();
+    assert!(
+        (fit.intercept_se - want).abs() < 0.15 * want,
+        "drift: standard error {}, expected about {want}",
+        fit.intercept_se
+    );
+
+    // No constant: nothing to report for it, and the rest still come out.
+    let fixed = arima(&y, ArimaOpts::new(2, 1, 1).with_include_constant(false)).unwrap();
+    assert!(fixed.intercept_se.is_nan());
+    assert!(fixed.phi_se.iter().all(|v| v.is_finite() && *v > 0.0));
+}
+
+/// A near-normal draw from a fixed stream: twelve uniforms, centred.
+fn css_test_noise(state: &mut u64) -> f64 {
+    let mut total = -6.0;
+    for _ in 0..12 {
+        *state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        total += (*state >> 11) as f64 / (1u64 << 53) as f64;
+    }
+    total
+}
+
+#[test]
+fn css_standard_errors_are_finite_on_a_heavily_seasonal_fit() {
+    // A trend, a yearly cycle, and noise. The seasonal AR and MA terms
+    // nearly cancel, so the Kalman likelihood's Hessian at the CSS
+    // optimum isn't positive definite. The CSS Hessian is.
+    let mut state = 42u64;
+    let y: Vec<f64> = (0..240)
+        .map(|t| {
+            let t = t as f64;
+            50.0 + 0.3 * t
+                + 6.0 * (2.0 * std::f64::consts::PI * t / 12.0).sin()
+                + css_test_noise(&mut state)
+        })
+        .collect();
+    let opts = ArimaOpts::new(0, 0, 3)
+        .with_seasonal_p(2)
+        .with_seasonal_d(1)
+        .with_seasonal_q(2)
+        .with_seasonal_period(12)
+        .with_method(ArimaMethod::Css);
+    let fit = arima(&y, opts).unwrap();
+    let all = fit
+        .theta_se
+        .iter()
+        .chain(&fit.seasonal_phi_se)
+        .chain(&fit.seasonal_theta_se)
+        .chain(std::iter::once(&fit.intercept_se));
+    for se in all {
+        assert!(se.is_finite() && *se > 0.0, "standard error {se}");
+    }
+}
+
+#[test]
+fn css_standard_errors_match_r() {
+    let mut state = 7u64;
+    let n = 600;
+    let e: Vec<f64> = (0..n).map(|_| css_test_noise(&mut state)).collect();
+    let mut y = vec![0.0f64; n];
+    for t in 2..n {
+        y[t] = 0.6 * y[t - 1] - 0.2 * y[t - 2] + e[t] + 0.4 * e[t - 1];
+    }
+    for v in &mut y {
+        *v += 10.0;
+    }
+    let fit = arima(&y, ArimaOpts::new(2, 0, 1).with_method(ArimaMethod::Css)).unwrap();
+    // R: arima(y, order = c(2, 0, 1), method = "CSS"), coefficients and
+    // sqrt(diag(var.coef)). R estimates the mean jointly and gannet
+    // uses the sample mean, which moves the last digits.
+    for (name, got, want, tol) in [
+        ("phi 1", fit.phi[0], 0.582930197, 1e-3),
+        ("phi 2", fit.phi[1], -0.189543326, 1e-3),
+        ("theta 1", fit.theta[0], 0.404393743, 1e-3),
+        ("phi 1 se", fit.phi_se[0], 0.092586139, 5e-4),
+        ("phi 2 se", fit.phi_se[1], 0.074090887, 5e-4),
+        ("theta 1 se", fit.theta_se[0], 0.091516604, 5e-4),
+        ("intercept se", fit.intercept_se, 0.095747276, 5e-4),
+    ] {
+        assert!((got - want).abs() < tol, "{name}: {got}, R gives {want}");
+    }
+}
+
+/// A trend, a yearly cycle, and noise: 240 months.
+fn seasonal_test_series() -> Vec<f64> {
+    let mut state = 42u64;
+    (0..240)
+        .map(|t| {
+            let t = t as f64;
+            50.0 + 0.3 * t
+                + 6.0 * (2.0 * std::f64::consts::PI * t / 12.0).sin()
+                + css_test_noise(&mut state)
+        })
+        .collect()
+}
+
+/// An ARMA(2, 1) around 10: 600 values.
+fn arma_test_series() -> Vec<f64> {
+    let mut state = 7u64;
+    let n = 600;
+    let e: Vec<f64> = (0..n).map(|_| css_test_noise(&mut state)).collect();
+    let mut y = vec![0.0f64; n];
+    for t in 2..n {
+        y[t] = 0.6 * y[t - 1] - 0.2 * y[t - 2] + e[t] + 0.4 * e[t - 1];
+    }
+    y.iter().map(|v| v + 10.0).collect()
+}
+
+fn assert_near(name: &str, got: f64, want: f64, tol: f64) {
+    assert!((got - want).abs() < tol, "{name}: {got}, R gives {want}");
+}
+
+#[test]
+fn css_fit_of_the_airline_model_matches_r() {
+    // R: arima(ts(y, frequency = 12), order = c(0, 1, 1),
+    //          seasonal = c(0, 1, 1), method = "CSS").
+    // The MA terms reach back 13 steps. Conditioning on those, as
+    // gannet once did, drops 13 of the 227 differences and lands on
+    // other coefficients.
+    let opts = ArimaOpts::new(0, 1, 1)
+        .with_seasonal_d(1)
+        .with_seasonal_q(1)
+        .with_seasonal_period(12)
+        .with_include_constant(false)
+        .with_method(ArimaMethod::Css);
+    let fit = arima(&seasonal_test_series(), opts).unwrap();
+    assert_eq!(fit.n_obs, 227);
+    assert_near("theta", fit.theta[0], -0.8080229622, 1e-4);
+    assert_near("seasonal theta", fit.seasonal_theta[0], -0.687613675, 1e-4);
+    assert_near("theta se", fit.theta_se[0], 0.03253155788, 1e-4);
+    assert_near(
+        "seasonal theta se",
+        fit.seasonal_theta_se[0],
+        0.05387669597,
+        1e-4,
+    );
+    assert_near("sigma2", fit.sigma2, 1.490315606, 1e-5);
+    assert_near("log-likelihood", fit.log_likelihood, -367.3841752, 1e-4);
+    assert_near("aic", fit.aic, 740.7683504, 2e-4);
+    assert_near("aicc", fit.aicc, 740.8759737, 2e-4);
+    assert_near("bic", fit.bic, 751.0432005, 2e-4);
+}
+
+#[test]
+fn log_likelihood_and_criteria_match_r() {
+    // R: arima(y, order = c(2, 0, 1), method = m), with
+    // k = length(coef) + 1, n = nobs, aic = -2 loglik + 2 k,
+    // aicc = aic + 2 k (k + 1) / (n - k - 1), bic = aic + k (log(n) - 2).
+    let y = arma_test_series();
+    for (method, sigma2, log_lik, aic, aicc, bic) in [
+        (
+            ArimaMethod::Css,
+            1.027532435,
+            -859.5111902,
+            1729.02238,
+            1729.12339,
+            1751.007029,
+        ),
+        (
+            ArimaMethod::Mle,
+            1.024091102,
+            -859.0027158,
+            1728.005432,
+            1728.106442,
+            1749.99008,
+        ),
+    ] {
+        let fit = arima(&y, ArimaOpts::new(2, 0, 1).with_method(method)).unwrap();
+        assert_eq!(fit.n_obs, 600);
+        assert_near("sigma2", fit.sigma2, sigma2, 1e-4);
+        assert_near("log-likelihood", fit.log_likelihood, log_lik, 2e-3);
+        assert_near("aic", fit.aic, aic, 4e-3);
+        assert_near("aicc", fit.aicc, aicc, 4e-3);
+        assert_near("bic", fit.bic, bic, 4e-3);
+    }
+    // The exact likelihood of a seasonal model, where the start-up
+    // variances matter most.
+    let opts = ArimaOpts::new(0, 1, 1)
+        .with_seasonal_d(1)
+        .with_seasonal_q(1)
+        .with_seasonal_period(12)
+        .with_include_constant(false)
+        .with_method(ArimaMethod::Mle);
+    let fit = arima(&seasonal_test_series(), opts).unwrap();
+    assert_near(
+        "airline log-likelihood",
+        fit.log_likelihood,
+        -346.6021945,
+        5e-3,
+    );
+    assert_near("airline aicc", fit.aicc, 699.3120124, 1e-2);
 }

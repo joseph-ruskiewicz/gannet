@@ -13,6 +13,12 @@
 //! functions. [`acf_confint`] gives confidence intervals for the ACF,
 //! and [`ccf`] the cross-correlation between two series.
 //!
+//! **Distances.** [`euclidean`], [`dtw`], [`dtw_with_window`],
+//! [`dtw_path`], [`soft_dtw`], [`soft_dtw_divergence`], and [`sbd`]
+//! measure how far apart two series are, and [`lb_keogh`] bounds DTW
+//! from below. [`pairwise_distances`] and [`cross_distances`] fill a
+//! matrix under a chosen [`Metric`].
+//!
 //! **Spectral.** `periodogram` and `welch` estimate the power spectral
 //! density, and `rfft`, `irfft`, and `rfftfreq` are the FFT helpers
 //! under them. These need the `spectral` Cargo feature (on by default),
@@ -23,6 +29,8 @@
 
 mod correlation;
 mod descriptive;
+mod distances;
+pub(crate) mod distributions;
 #[cfg(feature = "spectral")]
 mod spectral;
 
@@ -34,6 +42,15 @@ pub use descriptive::{
     rolling_sum, rolling_sum_optional, rolling_var, rolling_var_optional, skewness, std_dev,
     try_kurtosis, try_mean, try_median, try_quantile, try_quantiles, try_skewness, try_std_dev,
     try_variance, variance,
+};
+#[cfg(feature = "models")]
+pub(crate) use distances::{
+    check_collection, check_values, dtw_sq_bounded, envelope, euclidean_sq, lb_keogh_sq,
+    pairwise_unchecked, soft_dtw_grad, soft_dtw_unchecked, Aligner, Prepared, Xcorr,
+};
+pub use distances::{
+    cross_distances, dtw, dtw_path, dtw_with_window, euclidean, lb_keogh, pairwise_distances, sbd,
+    sbd_with_shift, soft_dtw, soft_dtw_divergence, DistanceError, Metric,
 };
 #[cfg(feature = "spectral")]
 #[cfg_attr(docsrs, doc(cfg(feature = "spectral")))]

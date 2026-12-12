@@ -6,7 +6,7 @@
 //! NaN handling, sorting, or duplicate-x are not portable to our 1D
 //! integer-indexed, single-pass `loess` API and are omitted.
 
-use gannet::smoothing::loess;
+use gannet::transforms::smoothing::loess;
 
 /// Source: TestLowess.test_flat — y = zeros, lowess(y) = zeros.
 #[test]

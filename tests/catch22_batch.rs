@@ -8,8 +8,8 @@
 
 #![cfg(feature = "catch22")]
 
-use gannet::features::catch22::features as k;
-use gannet::features::catch22::{
+use gannet::transforms::features::catch22::features as k;
+use gannet::transforms::features::catch22::{
     catch22, catch22_batch, catch24, catch24_batch, features_batch, Catch22, Feature, Workspace,
     CATCH22_NAMES, CATCH22_SHORT_NAMES, CATCH24_EXTRA_NAMES, CATCH24_EXTRA_SHORT_NAMES,
 };
@@ -199,6 +199,142 @@ fn free_functions_match_on_both_sides_of_the_pool_cutoff() {
         assert_rows_match("catch22", i, y.len(), &want[..22], &catch22(y));
         assert_rows_match("catch24", i, y.len(), &want, &catch24(y));
     }
+}
+
+#[test]
+fn parallel_panels_match_on_every_length() {
+    // `par_catch24` spreads the feature groups across threads whatever the
+    // length, so this covers short series the free functions keep serial.
+    let mut ws = Workspace::new();
+    for (i, y) in corpus().iter().enumerate() {
+        let want = from_kernels(y);
+        let got = Catch22::with_workspace(y, &mut ws).par_catch24();
+        assert_rows_match("par_catch24", i, y.len(), &want, &got);
+        let got = Catch22::new(y).par_catch22();
+        assert_rows_match("par_catch22", i, y.len(), &want[..22], &got);
+
+        // Part of the panel first, then the rest in parallel.
+        let mut c = Catch22::with_workspace(y, &mut ws);
+        let _ = c.feature(Feature::WelchCentroid);
+        let _ = c.feature(Feature::OutlierTimingNeg);
+        assert_rows_match("serial then parallel", i, y.len(), &want, &c.par_catch24());
+    }
+}
+
+#[test]
+fn calls_nested_inside_a_thread_pool_agree() {
+    // Each call below is long enough to hand work to the pool and wait. While
+    // it waits, its thread can pick up another of these calls, which then
+    // finds the thread's workspace in use and has to manage without it.
+    use rayon::prelude::*;
+    let mut rng = Rng(0xABCD_EF01);
+    let series: Vec<Vec<f64>> = (0..48)
+        .map(|k| family(k % KINDS, 2_000 + 37 * k, &mut rng))
+        .collect();
+    let want: Vec<[f64; 24]> = series.iter().map(|y| Catch22::new(y).catch24()).collect();
+    for _ in 0..3 {
+        let got: Vec<[f64; 24]> = series.par_iter().map(|y| catch24(y)).collect();
+        for (i, (w, g)) in want.iter().zip(&got).enumerate() {
+            assert_rows_match("nested catch24", i, series[i].len(), w, g);
+        }
+    }
+}
+
+#[test]
+fn very_short_series_give_the_same_values_on_every_route() {
+    // Lengths 0 to 12 run into every early exit: features that need three,
+    // four, or five points, and the fluctuation features that need many more.
+    let mut rng = Rng(0x5EED_0001);
+    let mut ws = Workspace::new();
+    for len in 0..=12usize {
+        for kind in 0..KINDS {
+            let y = family(kind, len, &mut rng);
+            let want = from_kernels(&y);
+            assert_rows_match("catch24", kind, len, &want, &catch24(&y));
+            assert_rows_match("Catch22", kind, len, &want, &Catch22::new(&y).catch24());
+            let got = Catch22::with_workspace(&y, &mut ws).par_catch24();
+            assert_rows_match("par_catch24", kind, len, &want, &got);
+            assert_rows_match("batch", kind, len, &want, &catch24_batch(&[&y[..]])[0]);
+            // The extras never depend on anything but the raw values.
+            assert!(same(want[22], k::dn_mean(&y)) && same(want[23], k::dn_spread_std(&y)));
+        }
+    }
+    // Two distinct points can be z-scored, and most features still have
+    // nothing to say about them.
+    let two = catch24(&[1.0, 3.0]);
+    let finite: Vec<Feature> = Feature::CATCH24
+        .into_iter()
+        .filter(|f| two[f.index()].is_finite())
+        .collect();
+    assert_eq!(two[Feature::Mean.index()], 2.0);
+    assert!(finite.contains(&Feature::Trev) && finite.contains(&Feature::Periodicity));
+    assert!(two[Feature::OutlierTimingPos.index()].is_nan());
+    assert!(two[Feature::EntropyPairs.index()].is_nan());
+    assert!(two[Feature::Dfa.index()].is_nan());
+}
+
+/// In a release build a series with a non-finite entry has no usable
+/// standard deviation and gets the constant-series result on every route.
+#[test]
+#[cfg(not(debug_assertions))]
+fn non_finite_input_gets_the_constant_series_result_in_release() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for len in [3usize, 50, 300, 3_000] {
+            let mut y: Vec<f64> = (0..len).map(|i| (i as f64 * 0.4).sin()).collect();
+            y[len / 2] = bad;
+            let got = catch24(&y);
+            assert_rows_match("non-finite", 0, len, &from_kernels(&y), &got);
+            assert_rows_match("non-finite", 0, len, &got, &Catch22::new(&y).catch24());
+            assert_rows_match("non-finite", 0, len, &got, &catch24_batch(&[&y[..]])[0]);
+            for feature in Feature::CATCH22 {
+                let zero = matches!(
+                    feature,
+                    Feature::AcfTimescale | Feature::AcfFirstMin | Feature::Periodicity
+                );
+                let value = got[feature.index()];
+                assert!(if zero { value == 0.0 } else { value.is_nan() });
+            }
+            assert!(!got[Feature::SpreadStd.index()].is_finite());
+        }
+    }
+}
+
+/// In a debug build the same input is refused.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "non-finite")]
+fn non_finite_input_panics_in_debug() {
+    let mut y: Vec<f64> = (0..50).map(|i| (i as f64 * 0.4).sin()).collect();
+    y[25] = f64::INFINITY;
+    let _ = Catch22::new(&y);
+}
+
+#[test]
+fn reference_conventions_are_kept() {
+    // Three places where the reference is surprising. They are pinned here
+    // so that a tidy-up cannot quietly "fix" them.
+    //
+    // A sine with period p scores p − 1 on the periodicity feature: the
+    // reference reports the index of the peak in a list that starts at lag 1.
+    for period in [8usize, 20, 37] {
+        let y: Vec<f64> = (0..600)
+            .map(|i| (std::f64::consts::TAU * i as f64 / period as f64).sin())
+            .collect();
+        let got = catch22(&y)[Feature::Periodicity.index()];
+        assert_eq!(got, (period - 1) as f64, "period {period}");
+    }
+    // The longest-stretch features measure the gap between the points that
+    // end a stretch and leave out the last point, so a run of four above the
+    // mean scores five, and pycatch22 agrees (5 and 2 for this series).
+    let y = [
+        0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 3.0, -1.0, 2.0,
+    ];
+    let panel = catch22(&y);
+    assert_eq!(panel[Feature::StretchHigh.index()], 5.0);
+    assert_eq!(panel[Feature::StretchDecreasing.index()], 2.0);
+    // pycatch22's short names for the two Welch features are swapped.
+    assert_eq!(Feature::WelchLowBandArea.short_name(), "centroid_freq");
+    assert_eq!(Feature::WelchCentroid.short_name(), "low_freq_power");
 }
 
 #[test]

@@ -23,7 +23,7 @@ pub fn mean(y: &[f64]) -> f64 {
     if y.is_empty() {
         return f64::NAN;
     }
-    y.iter().sum::<f64>() / y.len() as f64
+    crate::linalg::sum_map(y, |v| v) / y.len() as f64
 }
 
 /// Checked arithmetic mean. Rejects empty or non-finite input and non-finite results.
@@ -91,8 +91,21 @@ pub fn try_std_dev(y: &[f64], ddof: usize) -> Result<f64, DescriptiveError> {
 fn central_moments(y: &[f64]) -> (f64, f64, f64) {
     let n = y.len() as f64;
     let m = mean(y);
-    let (mut m2, mut m3, mut m4) = (0.0, 0.0, 0.0);
-    for v in y {
+    // Four lanes per moment, so the sums vectorise.
+    let (mut m2, mut m3, mut m4) = ([0.0f64; 4], [0.0f64; 4], [0.0f64; 4]);
+    let mut chunks = y.chunks_exact(4);
+    for c in &mut chunks {
+        for i in 0..4 {
+            let d = c[i] - m;
+            let d2 = d * d;
+            m2[i] += d2;
+            m3[i] += d2 * d;
+            m4[i] += d2 * d2;
+        }
+    }
+    let fold = |a: [f64; 4]| (a[0] + a[2]) + (a[1] + a[3]);
+    let (mut m2, mut m3, mut m4) = (fold(m2), fold(m3), fold(m4));
+    for v in chunks.remainder() {
         let d = v - m;
         let d2 = d * d;
         m2 += d2;
@@ -215,8 +228,7 @@ pub fn quantiles(y: &[f64], qs: &[f64]) -> Vec<f64> {
     if y.is_empty() || y.iter().any(|v| v.is_nan()) {
         return vec![f64::NAN; qs.len()];
     }
-    let mut sorted = y.to_vec();
-    sorted.sort_unstable_by(f64::total_cmp);
+    let sorted = order_for_quantiles(y, qs);
     qs.iter().map(|&q| quantile_sorted(&sorted, q)).collect()
 }
 
@@ -226,8 +238,7 @@ pub fn try_quantiles(y: &[f64], qs: &[f64]) -> Result<Vec<f64>, DescriptiveError
     if let Some(&q) = qs.iter().find(|&&q| !(0.0..=1.0).contains(&q)) {
         return Err(DescriptiveError::InvalidQuantile(q));
     }
-    let mut sorted = y.to_vec();
-    sorted.sort_unstable_by(f64::total_cmp);
+    let sorted = order_for_quantiles(y, qs);
     let values: Vec<f64> = qs.iter().map(|&q| quantile_sorted(&sorted, q)).collect();
     if values.iter().any(|v| !v.is_finite()) {
         return Err(DescriptiveError::NonFiniteResult);
@@ -267,6 +278,39 @@ fn finite_result(value: f64) -> Result<f64, DescriptiveError> {
     } else {
         Err(DescriptiveError::NonFiniteResult)
     }
+}
+
+/// A copy of `y` ordered well enough for [`quantile_sorted`] to read
+/// the quantiles `qs` from it.
+///
+/// A few quantiles need only a few order statistics, and selecting
+/// those is `O(n)` each where a sort is `O(n log n)`. So for a handful
+/// of levels this places just the needed positions, each within the
+/// part of the slice the previous selection left unsorted. For many
+/// levels it sorts.
+fn order_for_quantiles(y: &[f64], qs: &[f64]) -> Vec<f64> {
+    let mut data = y.to_vec();
+    let n = data.len();
+    let mut wanted: Vec<usize> = qs
+        .iter()
+        .filter(|q| (0.0..=1.0).contains(*q))
+        .flat_map(|&q| {
+            let pos = q * (n - 1) as f64;
+            [pos.floor() as usize, pos.ceil() as usize]
+        })
+        .collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    if n < 64 || wanted.len() > 16 {
+        data.sort_unstable_by(f64::total_cmp);
+        return data;
+    }
+    let mut from = 0;
+    for k in wanted {
+        data[from..].select_nth_unstable_by(k - from, f64::total_cmp);
+        from = k + 1;
+    }
+    data
 }
 
 fn quantile_sorted(sorted: &[f64], q: f64) -> f64 {
@@ -537,6 +581,37 @@ pub fn rolling_max(y: &[f64], window: usize) -> Vec<f64> {
     rolling_extreme(y, window, |a, b| a >= b)
 }
 
+/// Rolling extreme of a NaN-free series by the van Herk / Gil-Werman
+/// method.
+///
+/// Cut the series into blocks of `window`. Within each block keep the
+/// running extreme from the block's start (`prefix`) and from its end
+/// (`suffix`). Any window spans at most two blocks, so its extreme is
+/// the better of one suffix value and one prefix value. That is three
+/// comparisons per element whatever the window, with no queue and no
+/// data-dependent branches.
+fn rolling_extreme_blocks(y: &[f64], window: usize, wins: impl Fn(f64, f64) -> bool) -> Vec<f64> {
+    let n = y.len();
+    let pick = |a: f64, b: f64| if wins(a, b) { a } else { b };
+    let mut prefix = y.to_vec();
+    let mut suffix = y.to_vec();
+    for block in prefix.chunks_mut(window) {
+        for i in 1..block.len() {
+            block[i] = pick(block[i], block[i - 1]);
+        }
+    }
+    for block in suffix.chunks_mut(window) {
+        for i in (0..block.len() - 1).rev() {
+            block[i] = pick(block[i], block[i + 1]);
+        }
+    }
+    let mut out = vec![f64::NAN; n];
+    for i in window - 1..n {
+        out[i] = pick(suffix[i + 1 - window], prefix[i]);
+    }
+    out
+}
+
 /// Monotonic-queue rolling extreme. `wins(a, b)` says the newer value
 /// `a` makes the older value `b` irrelevant.
 fn rolling_extreme(y: &[f64], window: usize, wins: impl Fn(f64, f64) -> bool) -> Vec<f64> {
@@ -544,6 +619,9 @@ fn rolling_extreme(y: &[f64], window: usize, wins: impl Fn(f64, f64) -> bool) ->
     let mut out = vec![f64::NAN; n];
     if window == 0 || window > n {
         return out;
+    }
+    if !y.iter().any(|v| v.is_nan()) {
+        return rolling_extreme_blocks(y, window, wins);
     }
     // Indices of candidate extremes, best at the front.
     let mut queue = std::collections::VecDeque::<usize>::new();
@@ -736,5 +814,62 @@ mod tests {
         // Windows past the NaN match a series that never had one.
         let clean = series(10);
         assert_eq!(rolling_mean(&y, 3)[7..], rolling_mean(&clean[5..], 3)[2..]);
+    }
+
+    #[test]
+    fn selected_quantiles_match_sorted_quantiles() {
+        let mut s = 7u64;
+        let mut next = || {
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((s >> 11) as f64 / (1u64 << 53) as f64 * 40.0).floor() / 4.0
+        };
+        for n in [1, 2, 63, 64, 65, 500, 4097] {
+            // Rounded values, so there are many ties.
+            let y: Vec<f64> = (0..n).map(|_| next()).collect();
+            let mut sorted = y.clone();
+            sorted.sort_unstable_by(f64::total_cmp);
+            let qs = [0.0, 0.1, 0.25, 0.5, 0.5, 0.75, 0.999, 1.0, 0.25];
+            let got = quantiles(&y, &qs);
+            for (g, &q) in got.iter().zip(&qs) {
+                assert_eq!(*g, quantile_sorted(&sorted, q), "n={n} q={q}");
+            }
+            assert_eq!(median(&y), quantile_sorted(&sorted, 0.5));
+            // Out-of-range levels still give NaN beside valid ones.
+            let mixed = quantiles(&y, &[0.5, 1.5]);
+            assert!(mixed[0] == got[3] && mixed[1].is_nan());
+            // More levels than the selection path takes.
+            let many: Vec<f64> = (0..=40).map(|i| i as f64 / 40.0).collect();
+            for (g, &q) in quantiles(&y, &many).iter().zip(&many) {
+                assert_eq!(*g, quantile_sorted(&sorted, q));
+            }
+        }
+    }
+
+    #[test]
+    fn rolling_extremes_match_a_direct_scan() {
+        let y: Vec<f64> = (0..300)
+            .map(|i| ((i * 37 % 101) as f64 * 0.7).sin() * 9.0)
+            .collect();
+        for window in [1, 2, 3, 7, 50, 299, 300] {
+            let (lo, hi) = (rolling_min(&y, window), rolling_max(&y, window));
+            for i in 0..y.len() {
+                if i + 1 < window {
+                    assert!(lo[i].is_nan() && hi[i].is_nan());
+                    continue;
+                }
+                let w = &y[i + 1 - window..=i];
+                assert_eq!(lo[i], w.iter().copied().fold(f64::INFINITY, f64::min));
+                assert_eq!(hi[i], w.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+            }
+        }
+        // A NaN takes the other path and blanks every window it sits in.
+        let mut gappy = y.clone();
+        gappy[100] = f64::NAN;
+        let hi = rolling_max(&gappy, 7);
+        assert!(hi[100..107].iter().all(|v| v.is_nan()) && hi[107] == rolling_max(&y, 7)[107]);
+        assert!(rolling_max(&y, 0).iter().all(|v| v.is_nan()));
+        assert!(rolling_max(&y, 301).iter().all(|v| v.is_nan()));
     }
 }

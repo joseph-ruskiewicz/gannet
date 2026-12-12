@@ -3,8 +3,7 @@
 Tools for checking model residuals and deciding how to difference a
 series. Most of these are used internally by [`auto_arima`](./auto_arima.md);
 they're also `pub` so you can run them yourself. They all live in
-`gannet::diagnostics`. `nsdiffs` and `seasonal_strength` decompose the
-series, so they need the `models` feature (on by default).
+`gannet::diagnostics`.
 
 ## Ljung-Box test
 

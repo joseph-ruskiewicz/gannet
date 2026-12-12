@@ -78,12 +78,12 @@ columns of length `steps`.
 | `seasonal_phi`, `seasonal_theta` | Seasonal AR / MA coefficients. |
 | `beta` | Exogenous-regressor coefficients (empty for `arima`). |
 | `intercept` | Mean of the differenced series (or OLS intercept for ARIMAX). |
-| `*_se` | Standard errors via numerical Hessian of the Kalman concentrated NLL. |
-| `sigma2` | Innovation variance `σ² = SSE / n_effective`. |
-| `log_likelihood`, `aic`, `aicc`, `bic` | Information criteria. |
+| `*_se` | Standard errors from the numerical Hessian of the objective the fit minimised: the conditional sum of squares for CSS, the Kalman likelihood otherwise. |
+| `sigma2` | Innovation variance. For CSS, the sum of squared innovations over the observations the recursion doesn't condition on. Otherwise the Kalman filter's estimate. |
+| `log_likelihood`, `aic`, `aicc`, `bic` | Gaussian log-likelihood and the criteria built on it. Conditional for CSS, exact for MLE and CSS-ML. They match R's `arima`. |
 | `fitted` | Kalman one-step-ahead predictions on the original scale, same length as `y`. |
 | `residuals` | `y − fitted`. |
-| `n_obs` | Effective observations used in the CSS objective. |
+| `n_obs` | Observations left after differencing, `n - d - D·m`. |
 | `opts` | The `ArimaOpts` that produced this fit. |
 
 `fit.ljung_box(lags)` returns a Ljung-Box test on the residuals, with

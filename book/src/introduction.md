@@ -2,8 +2,8 @@
 
 `gannet` is a pure-Rust statistical modeling library — `statsmodels`
 in spirit, without the Python or BLAS dependency. It targets time-series
-workloads: smoothing, decomposition, forecasting, and feature
-extraction.
+workloads: smoothing, decomposition, forecasting, clustering, and
+feature extraction.
 
 This guide is the long-form companion to the
 [API reference on docs.rs](https://docs.rs/gannet). The API
@@ -22,11 +22,13 @@ tells you when to reach for each one and how the pieces fit together.
 | Forecasting | [`naive`, `seasonal_naive`, `drift`, `historic_average`](./baselines.md) | You want a baseline to judge other models against. |
 | Forecasting | [`linear_regression`, `ridge`, `lasso`, `lag_regression`](./regression.md) | You want to predict a series from other columns or from its own lags. |
 | Forecasting | [`holt_winters`](./holt_winters.md) | You want exponential smoothing with α, β, γ you set. |
+| Clustering | [`kmeans`, `kshape`, `kmedoids`](./clustering.md) | You want to group series by shape, with no labels. |
 | Features | [`catch22`](./catch22.md) | You need a canonical time-series feature vector. |
-| Transforms | [`box_cox`, scalers](./transforms.md) | You need to stabilise variance or scale inputs. |
+| Transforms | [`box_cox`, `yeo_johnson`, scalers, differencing](./transforms.md) | You need to stabilise variance, scale inputs, or remove a trend. |
 | Statistics | [`mean`, `quantile`, `rolling_mean`](./descriptive.md) | You want summary numbers for a series or a moving window. |
 | Statistics | [`acf`, `pacf`, `ccf`](./stats.md) | You want to see how a series relates to its own past or to another series. |
 | Statistics | [`periodogram`, `welch`](./spectral.md) | You want to find the cycles in a series. |
+| Statistics | [`dtw`, `soft_dtw`, `sbd`](./distances.md) | You want to measure how far apart two series are when one is shifted or stretched. |
 | Evaluation | [`mae`, `mase`, `pinball_loss`](./metrics.md) | You want to score forecasts against what happened. |
 | Evaluation | [`ExpandingWindowSplit`, `SlidingWindowSplit`](./cross_validation.md) | You want to cross-validate a forecaster without leaking the future. |
 | Diagnostics | [`ljung_box`, `kpss`, `adf`](./diagnostics.md) | You want to check residuals or stationarity. |

@@ -278,6 +278,107 @@ def bench_models():
         report("models", "auto_arima (period 12)", len(y), "pmdarima", lambda: pm.auto_arima(y, m=12))
 
 
+def bench_transforms():
+    import pandas as pd
+    import scipy.signal
+    import scipy.stats
+    from sklearn import preprocessing as pre
+
+    n = 1_000_000
+    y = ar1(n, 1)
+    col = y.reshape(-1, 1)
+    s = pd.Series(y)
+    report("transforms", "standardize", n, "scikit-learn", lambda: pre.StandardScaler().fit_transform(col))
+    report("transforms", "min_max_scale", n, "scikit-learn", lambda: pre.MinMaxScaler().fit_transform(col))
+    report("transforms", "robust_scale", n, "scikit-learn", lambda: pre.RobustScaler().fit_transform(col))
+    report("transforms", "difference", n, "numpy", lambda: np.diff(y))
+    report("transforms", "ewma (alpha 0.3)", n, "pandas", lambda: s.ewm(alpha=0.3, adjust=False).mean())
+    report("transforms", "sma (window 51)", n, "pandas", lambda: s.rolling(51, center=True).mean())
+    report("transforms", "detrend (linear)", n, "scipy", lambda: scipy.signal.detrend(y))
+    gappy = y.copy()
+    gappy[3::10] = np.nan
+    g = pd.Series(gappy)
+    report("transforms", "forward_fill", n, "pandas", lambda: g.ffill())
+    report("transforms", "backward_fill", n, "pandas", lambda: g.bfill())
+    report("transforms", "linear_interpolate", n, "pandas", lambda: g.interpolate(limit_direction="both"))
+    for n in [10_000, 100_000]:
+        y = ar1(n, 1)
+        col = y.reshape(-1, 1)
+        report(
+            "transforms",
+            "quantile_transform (normal)",
+            n,
+            "scikit-learn",
+            lambda: pre.QuantileTransformer(output_distribution="normal", subsample=None).fit_transform(col),
+        )
+        positive = np.exp(0.5 * y)
+        report("transforms", "box_cox (lambda by MLE)", n, "scipy", lambda: scipy.stats.boxcox(positive))
+        report("transforms", "yeo_johnson (lambda by MLE)", n, "scipy", lambda: scipy.stats.yeojohnson(y))
+    sf = optional("statsforecast")
+    for n in [2_016, 8_064]:
+        t = np.arange(n)
+        y = (
+            10.0
+            + 0.002 * t
+            + 3.0 * np.sin(2.0 * math.pi * (t % 24) / 24.0)
+            + 2.0 * np.cos(2.0 * math.pi * (t % 168) / 168.0)
+            + noise(n, 5)
+        )
+        from statsmodels.tsa.seasonal import MSTL
+
+        report("transforms", "mstl (periods 24, 168)", n, "statsmodels", lambda: MSTL(y, periods=(24, 168)).fit())
+        if sf:
+            from statsforecast.mstl import mstl as sf_mstl
+
+            report("transforms", "mstl (periods 24, 168)", n, "statsforecast", lambda: sf_mstl(y, [24, 168]))
+
+
+def bench_new_models():
+    from statsmodels.tsa.forecasting.theta import ThetaModel
+
+    sf = optional("statsforecast")
+    for n in [240, 2_400, 24_000]:
+        y = seasonal(n, 8, 12)
+        report("models", "theta (period 12)", n, "statsmodels", lambda: ThetaModel(y, period=12).fit())
+        if sf:
+            from statsforecast.models import DynamicTheta, Theta
+
+            report("models", "theta (period 12)", n, "statsforecast", lambda: Theta(season_length=12).fit(y))
+            report(
+                "models",
+                "dynamic_theta (period 12)",
+                n,
+                "statsforecast",
+                lambda: DynamicTheta(season_length=12).fit(y),
+            )
+    if sf:
+        from statsforecast.models import TSB, CrostonClassic, CrostonSBA
+
+        for n in [1_000, 100_000]:
+            u = noise(n, 9)
+            demand = np.where(u > 0.3, np.ceil(u * 20.0), 0.0)
+            report("models", "croston (classic)", n, "statsforecast", lambda: CrostonClassic().fit(demand))
+            report("models", "croston (sba)", n, "statsforecast", lambda: CrostonSBA().fit(demand))
+            report("models", "croston (tsb)", n, "statsforecast", lambda: TSB(alpha_d=0.1, alpha_p=0.1).fit(demand))
+
+
+def bench_interval_metrics():
+    from sklearn import metrics as skm
+
+    n = 1_000_000
+    actual = ar1(n, 1)
+    forecast = actual + noise(n, 2)
+    lower, upper = forecast - 0.4, forecast + 0.4
+    report("evaluation", "r2_score", n, "scikit-learn", lambda: skm.r2_score(actual, forecast))
+    report("evaluation", "coverage", n, "numpy", lambda: np.mean((actual >= lower) & (actual <= upper)))
+
+    def winkler():
+        miss = np.clip(lower - actual, 0, None) + np.clip(actual - upper, 0, None)
+        return np.mean((upper - lower) + 20.0 * miss)
+
+    report("evaluation", "winkler_score (alpha 0.1)", n, "numpy", winkler)
+
+
 def fmt(ms):
     if ms >= 100:
         return f"{ms:,.0f}".replace(",", " ")
@@ -313,7 +414,10 @@ if __name__ == "__main__":
     bench_stats()
     bench_diagnostics()
     bench_evaluation()
+    bench_interval_metrics()
+    bench_transforms()
     bench_models()
+    bench_new_models()
     if len(sys.argv) > 1:
         merged(sys.argv[1])
     else:
