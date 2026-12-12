@@ -514,8 +514,10 @@ def backtest(
     forecasts beside what happened.
 
     The folds and the settings are those of :func:`gannet_ts.backtest`.
-    The result has one struct row per fold and step ahead, with fields
-    ``fold`` (from 0), ``step`` (from 1), ``actual``, and ``forecast``.
+    The result has one struct row per test observation, with fields
+    ``fold`` (from 0), ``step`` (position in the test window, from 1),
+    ``lead`` (steps from the training cutoff, equal to ``gap + step``),
+    ``actual``, and ``forecast``.
     With ``by`` it also has the timestamp each row forecasts, under the
     ``by`` column's name, and with ``level`` it has ``lower`` and
     ``upper``. Score it with the metric expressions::

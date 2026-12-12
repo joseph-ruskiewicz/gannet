@@ -6,6 +6,61 @@ use crate::models::baselines::BaselineFit;
 use crate::models::holt_winters::HoltWintersFit;
 use crate::models::theta::ThetaFit;
 
+/// An invalid matrix of predictor columns for a forecast or backtest.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ForecastInputError {
+    /// Predictor count differs from the fitted model.
+    #[error("expected {expected} predictor columns, got {actual}")]
+    ColumnCount {
+        /// Number of predictors in the fitted model.
+        expected: usize,
+        /// Number of supplied columns.
+        actual: usize,
+    },
+    /// Column length differs from the required number of rows.
+    #[error("predictor column {column} needs {expected} rows, got {actual}")]
+    ColumnLength {
+        /// Zero-based predictor index.
+        column: usize,
+        /// Required row count.
+        expected: usize,
+        /// Supplied row count.
+        actual: usize,
+    },
+    /// A predictor contains a NaN or infinity.
+    #[error("predictor column {column} contains a non-finite value")]
+    NonFinite {
+        /// Zero-based predictor index.
+        column: usize,
+    },
+}
+
+pub(crate) fn validate_predictors(
+    columns: &[&[f64]],
+    count: usize,
+    rows: usize,
+) -> Result<(), ForecastInputError> {
+    if columns.len() != count {
+        return Err(ForecastInputError::ColumnCount {
+            expected: count,
+            actual: columns.len(),
+        });
+    }
+    for (column, values) in columns.iter().enumerate() {
+        if values.len() != rows {
+            return Err(ForecastInputError::ColumnLength {
+                column,
+                expected: rows,
+                actual: values.len(),
+            });
+        }
+        if values.iter().any(|v| !v.is_finite()) {
+            return Err(ForecastInputError::NonFinite { column });
+        }
+    }
+    Ok(())
+}
+
 /// Forecast result including pointwise prediction intervals.
 #[derive(Debug, Clone)]
 pub struct ForecastResult {
@@ -19,12 +74,12 @@ pub struct ForecastResult {
     pub upper: Vec<f64>,
 }
 
-/// A fitted model that can forecast from the end of its training
-/// series with no further input.
+/// A fitted model that forecasts from the end of its training series.
+/// Use the checked methods in generic code when a fit may require predictors.
 ///
 /// Implemented for [`ArimaFit`], [`HoltWintersFit`], [`BaselineFit`],
 /// [`ThetaFit`], and [`StlForecast`](crate::models::composite::StlForecast).
-/// Each of those also has the two methods as inherent methods, so the
+/// Each of those also has the point and interval methods as inherent methods, so the
 /// trait only needs importing to write code generic over models, or to
 /// implement it for your own type and use that with
 /// [`stl_forecast`](crate::models::composite::stl_forecast).
@@ -37,6 +92,26 @@ pub trait Forecaster {
 
     /// Point forecasts with `(1 − alpha)` prediction intervals.
     fn forecast_with_intervals(&self, steps: usize, alpha: f64) -> ForecastResult;
+    /// Checked point forecast with one future column per fitted predictor.
+    fn try_forecast(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+    ) -> Result<Vec<f64>, ForecastInputError> {
+        validate_predictors(future, 0, steps)?;
+        Ok(self.forecast(steps))
+    }
+
+    /// Checked interval forecast with one future column per fitted predictor.
+    fn try_forecast_with_intervals(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+        alpha: f64,
+    ) -> Result<ForecastResult, ForecastInputError> {
+        validate_predictors(future, 0, steps)?;
+        Ok(self.forecast_with_intervals(steps, alpha))
+    }
 }
 
 macro_rules! impl_forecaster {
@@ -51,7 +126,32 @@ macro_rules! impl_forecaster {
         }
     )+};
 }
-impl_forecaster!(ArimaFit, HoltWintersFit, BaselineFit, ThetaFit);
+impl_forecaster!(HoltWintersFit, BaselineFit, ThetaFit);
+
+impl Forecaster for ArimaFit {
+    fn forecast(&self, steps: usize) -> Vec<f64> {
+        self.forecast(steps)
+    }
+    fn forecast_with_intervals(&self, steps: usize, alpha: f64) -> ForecastResult {
+        self.forecast_with_intervals(steps, alpha)
+    }
+
+    fn try_forecast(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+    ) -> Result<Vec<f64>, ForecastInputError> {
+        self.try_forecast(steps, future)
+    }
+    fn try_forecast_with_intervals(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+        alpha: f64,
+    ) -> Result<ForecastResult, ForecastInputError> {
+        self.try_forecast_with_intervals(steps, future, alpha)
+    }
+}
 
 /// A boxed forecaster is a forecaster, so models chosen at run time
 /// (`Box<dyn Forecaster>`) work with
@@ -63,6 +163,22 @@ impl<F: Forecaster + ?Sized> Forecaster for Box<F> {
     }
     fn forecast_with_intervals(&self, steps: usize, alpha: f64) -> ForecastResult {
         (**self).forecast_with_intervals(steps, alpha)
+    }
+
+    fn try_forecast(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+    ) -> Result<Vec<f64>, ForecastInputError> {
+        (**self).try_forecast(steps, future)
+    }
+    fn try_forecast_with_intervals(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+        alpha: f64,
+    ) -> Result<ForecastResult, ForecastInputError> {
+        (**self).try_forecast_with_intervals(steps, future, alpha)
     }
 }
 

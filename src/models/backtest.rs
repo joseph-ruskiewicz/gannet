@@ -20,8 +20,20 @@
 //! assert!(bt.mean_score(mae) < 1e-9); // drift is exact on a line
 //! ```
 
-use crate::models::forecaster::Forecaster;
+use crate::models::forecaster::{ForecastInputError, Forecaster};
 use crate::splitters::Split;
+use std::collections::BTreeMap;
+
+/// A model fit failed or the supplied predictor matrix could not be used.
+#[derive(Debug, PartialEq, thiserror::Error)]
+pub enum BacktestError<E> {
+    /// Error returned by the fitting closure.
+    #[error("{0}")]
+    Fit(E),
+    /// Predictor validation error from the input data or fitted model.
+    #[error(transparent)]
+    Predictors(#[from] ForecastInputError),
+}
 
 /// One fold of a [`Backtest`].
 #[derive(Debug, Clone, PartialEq)]
@@ -69,7 +81,8 @@ impl Backtest {
         scores.iter().sum::<f64>() / scores.len() as f64
     }
 
-    /// Score the pooled forecasts by how far ahead they were made.
+    /// Score by position within the test window. For forecast leads that include
+    /// the gap, use [`Self::scores_by_lead`].
     /// Entry `h` scores every fold's forecast for its `h + 1`-th test
     /// period, which shows how accuracy falls off with the horizon.
     /// Folds with a shorter test range don't contribute past their end.
@@ -85,6 +98,24 @@ impl Backtest {
                     .unzip();
                 metric(&actual, &forecast)
             })
+            .collect()
+    }
+
+    /// Pool forecasts at the same distance from the end of training.
+    /// Returns observed (one-based lead, score) pairs in ascending lead order.
+    pub fn scores_by_lead(&self, metric: impl Fn(&[f64], &[f64]) -> f64) -> Vec<(usize, f64)> {
+        let mut buckets = BTreeMap::<usize, (Vec<f64>, Vec<f64>)>::new();
+        for fold in &self.folds {
+            let first = fold.split.test.start - fold.split.train.end + 1;
+            for (i, (&actual, &forecast)) in fold.actual.iter().zip(&fold.forecast).enumerate() {
+                let (actuals, forecasts) = buckets.entry(first + i).or_default();
+                actuals.push(actual);
+                forecasts.push(forecast);
+            }
+        }
+        buckets
+            .into_iter()
+            .map(|(lead, (actual, forecast))| (lead, metric(&actual, &forecast)))
             .collect()
     }
 
@@ -135,7 +166,8 @@ impl Backtest {
 ///
 /// # Errors
 ///
-/// Returns the first error `fit_model` gives, and stops there.
+/// Returns [`BacktestError::Fit`] if fitting fails, or [`BacktestError::Predictors`]
+/// if the fit needs external predictors. Use [`backtest_with_exog`] to supply them.
 ///
 /// # Panics
 ///
@@ -144,13 +176,13 @@ impl Backtest {
 pub fn backtest<F, E, M>(
     y: &[f64],
     splits: impl IntoIterator<Item = Split>,
-    fit_model: M,
-) -> Result<Backtest, E>
+    mut fit_model: M,
+) -> Result<Backtest, BacktestError<E>>
 where
     F: Forecaster,
     M: FnMut(&[f64]) -> Result<F, E>,
 {
-    run(y, splits, None, fit_model)
+    backtest_with_exog(y, &[], splits, None, |train, _| fit_model(train))
 }
 
 /// Like [`backtest`], and also keep each fold's `(1 − alpha)`
@@ -160,25 +192,55 @@ pub fn backtest_with_intervals<F, E, M>(
     y: &[f64],
     splits: impl IntoIterator<Item = Split>,
     alpha: f64,
-    fit_model: M,
-) -> Result<Backtest, E>
+    mut fit_model: M,
+) -> Result<Backtest, BacktestError<E>>
 where
     F: Forecaster,
     M: FnMut(&[f64]) -> Result<F, E>,
 {
-    run(y, splits, Some(alpha), fit_model)
+    backtest_with_exog(y, &[], splits, Some(alpha), |train, _| fit_model(train))
 }
 
-fn run<F, E, M>(
+/// Backtest using predictor columns aligned with `y`. Training receives only
+/// the training rows. Forecasting receives rows from the training cutoff
+/// through the test end, including the gap. Only pass predictors that would
+/// have been known at each cutoff. Set `alpha` to request intervals.
+///
+/// ```
+/// use gannet::{arima_with_exog, backtest_with_exog, ArimaOpts};
+/// use gannet::splitters::SlidingWindowSplit;
+/// use gannet::metrics::mae;
+///
+/// let x: Vec<_> = (0..48).map(|i| (i % 7) as f64).collect();
+/// let y: Vec<_> = x.iter().enumerate().map(|(i, v)| 2.0*v + (i%3) as f64 * 0.1).collect();
+/// let folds = SlidingWindowSplit::new(24, 4).with_gap(2).split_iter(y.len());
+/// let bt = backtest_with_exog(&y, &[&x], folds, Some(0.05), |train, predictors| {
+///     arima_with_exog(train, predictors, ArimaOpts::new(0, 0, 0))
+/// })?;
+/// assert_eq!(bt.scores_by_lead(mae)[0].0, 3);
+/// # Ok::<(), gannet::BacktestError<gannet::ArimaError>>(())
+/// ```
+pub fn backtest_with_exog<F, E, M>(
     y: &[f64],
+    predictors: &[&[f64]],
     splits: impl IntoIterator<Item = Split>,
     alpha: Option<f64>,
     mut fit_model: M,
-) -> Result<Backtest, E>
+) -> Result<Backtest, BacktestError<E>>
 where
     F: Forecaster,
-    M: FnMut(&[f64]) -> Result<F, E>,
+    M: FnMut(&[f64], &[&[f64]]) -> Result<F, E>,
 {
+    for (column, values) in predictors.iter().enumerate() {
+        if values.len() != y.len() {
+            return Err(ForecastInputError::ColumnLength {
+                column,
+                expected: y.len(),
+                actual: values.len(),
+            }
+            .into());
+        }
+    }
     let mut folds = Vec::new();
     for split in splits {
         assert!(
@@ -186,17 +248,25 @@ where
             "a fold must train before it tests"
         );
         let (train, actual) = split.slices(y);
-        let model = fit_model(train)?;
+        let training: Vec<_> = predictors
+            .iter()
+            .map(|col| &col[split.train.clone()])
+            .collect();
+        let future: Vec<_> = predictors
+            .iter()
+            .map(|col| &col[split.train.end..split.test.end])
+            .collect();
+        let model = fit_model(train, &training).map_err(BacktestError::Fit)?;
         let skip = split.test.start - split.train.end;
         let steps = skip + actual.len();
         let (forecast, lower, upper) = match alpha {
             None => (
-                model.forecast(steps)[skip..].to_vec(),
+                model.try_forecast(steps, &future)?[skip..].to_vec(),
                 Vec::new(),
                 Vec::new(),
             ),
             Some(alpha) => {
-                let f = model.forecast_with_intervals(steps, alpha);
+                let f = model.try_forecast_with_intervals(steps, &future, alpha)?;
                 (
                     f.mean[skip..].to_vec(),
                     f.lower[skip..].to_vec(),
@@ -231,6 +301,106 @@ mod tests {
         (0..n)
             .map(|t| 20.0 + 0.1 * t as f64 + ((t * 37 % 11) as f64 - 5.0))
             .collect()
+    }
+
+    #[test]
+    fn arimax_backtest_checks_future_inputs_and_keeps_the_correct_rows() {
+        use crate::{arima_with_exog, ArimaOpts};
+        let x: Vec<_> = (0..80).map(|i| ((i * 17) % 23) as f64).collect();
+        let y: Vec<_> = x
+            .iter()
+            .enumerate()
+            .map(|(i, v)| 10.0 + 2.0 * v + (i % 3) as f64 / 10.0)
+            .collect();
+        let opts = ArimaOpts::new(0, 0, 0);
+        let fold = Split {
+            train: 5..45,
+            test: 48..53,
+        };
+        let model = arima_with_exog(&y[5..45], &[&x[5..45]], opts).unwrap();
+        let wanted = model
+            .try_forecast_with_intervals(8, &[&x[45..53]], 0.1)
+            .unwrap();
+
+        for alpha in [None, Some(0.1)] {
+            let result = backtest_with_exog(&y, &[&x], [fold.clone()], alpha, |train, cols| {
+                assert_eq!(cols[0], &x[5..45]);
+                arima_with_exog(train, cols, opts)
+            })
+            .unwrap();
+            assert_eq!(result.folds[0].forecast, wanted.mean[3..]);
+            if alpha.is_some() {
+                assert_eq!(result.folds[0].lower, wanted.lower[3..]);
+                assert_eq!(result.folds[0].upper, wanted.upper[3..]);
+            }
+        }
+        let boxed = |train: &[f64]| {
+            arima_with_exog(train, &[&x[5..45]], opts).map(|f| Box::new(f) as Box<dyn Forecaster>)
+        };
+        for error in [
+            backtest(&y, [fold.clone()], boxed).unwrap_err(),
+            backtest_with_intervals(&y, [fold.clone()], 0.1, boxed).unwrap_err(),
+        ] {
+            assert_eq!(
+                error,
+                BacktestError::Predictors(ForecastInputError::ColumnCount {
+                    expected: 1,
+                    actual: 0
+                })
+            );
+        }
+        let mut bad = x.clone();
+        bad[45] = f64::INFINITY; // A gap row still needs valid predictors.
+        assert!(matches!(
+            backtest_with_exog(&y, &[&bad], [fold.clone()], None, |train, cols| {
+                arima_with_exog(train, cols, opts)
+            }),
+            Err(BacktestError::Predictors(ForecastInputError::NonFinite {
+                column: 0
+            }))
+        ));
+        assert!(matches!(
+            backtest_with_exog(&y, &[&x[1..]], [fold], None, |train, cols| arima_with_exog(
+                train, cols, opts
+            )),
+            Err(BacktestError::Predictors(
+                ForecastInputError::ColumnLength {
+                    expected: 80,
+                    actual: 79,
+                    ..
+                }
+            ))
+        ));
+    }
+
+    #[test]
+    fn score_by_lead_pools_different_test_positions() {
+        let y = line(20);
+        let splits = [
+            Split {
+                train: 0..8,
+                test: 8..12,
+            },
+            Split {
+                train: 0..9,
+                test: 12..14,
+            },
+        ];
+        let bt = backtest(&y, splits, naive).unwrap();
+        let scores = bt.scores_by_lead(|actual, forecast| {
+            assert_eq!(actual.len(), forecast.len());
+            actual.iter().sum::<f64>()
+        });
+        assert_eq!(
+            scores,
+            [
+                (1, y[8]),
+                (2, y[9]),
+                (3, y[10]),
+                (4, y[11] + y[12]),
+                (5, y[13])
+            ]
+        );
     }
 
     #[test]
@@ -339,7 +509,7 @@ mod tests {
                 Ok::<_, &str>(naive(train).unwrap())
             }
         });
-        assert_eq!(out.unwrap_err(), "too long");
+        assert_eq!(out.unwrap_err(), BacktestError::Fit("too long"));
         assert_eq!(calls, 3);
     }
 

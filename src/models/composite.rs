@@ -12,7 +12,7 @@
 //! already do, and so does [`StlForecast`] itself.
 
 use crate::error::{StlError, StlForecastError};
-use crate::models::forecaster::{ForecastResult, Forecaster};
+use crate::models::forecaster::{ForecastInputError, ForecastResult, Forecaster};
 use crate::transforms::decomposition::{stl, DecomposeMode, Decomposition, StlOpts};
 
 /// An STL decomposition paired with a model fitted to the seasonally
@@ -73,6 +73,10 @@ impl<F: Forecaster> StlForecast<F> {
     /// pattern as known, so they understate the uncertainty a little.
     pub fn forecast_with_intervals(&self, steps: usize, alpha: f64) -> ForecastResult {
         let inner = self.model.forecast_with_intervals(steps, alpha);
+        self.restore_intervals(inner, steps)
+    }
+
+    fn restore_intervals(&self, inner: ForecastResult, steps: usize) -> ForecastResult {
         let seasonal = self.seasonal_forecast(steps);
         let variance = match self.mode {
             DecomposeMode::Additive => inner.variance,
@@ -100,6 +104,25 @@ impl<F: Forecaster> Forecaster for StlForecast<F> {
     }
     fn forecast_with_intervals(&self, steps: usize, alpha: f64) -> ForecastResult {
         StlForecast::forecast_with_intervals(self, steps, alpha)
+    }
+    fn try_forecast(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+    ) -> Result<Vec<f64>, ForecastInputError> {
+        let inner = self.model.try_forecast(steps, future)?;
+        Ok(self.reseasonalize(&inner, &self.seasonal_forecast(steps)))
+    }
+    fn try_forecast_with_intervals(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+        alpha: f64,
+    ) -> Result<ForecastResult, ForecastInputError> {
+        let inner = self
+            .model
+            .try_forecast_with_intervals(steps, future, alpha)?;
+        Ok(self.restore_intervals(inner, steps))
     }
 }
 
