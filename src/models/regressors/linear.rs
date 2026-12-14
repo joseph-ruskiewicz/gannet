@@ -11,7 +11,7 @@
 //!   zero, which picks out the regressors that matter.
 //!
 //! Regressors are passed as columns, one slice per variable, the same
-//! way [`arima_with_exog`](crate::models::arima_with_exog) takes them.
+//! way [`arima_with_predictors`](crate::models::arima_with_predictors) takes them.
 //! For forecasting, the columns are typically lags of the series and
 //! outside variables known in advance.
 

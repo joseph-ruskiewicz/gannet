@@ -1,4 +1,4 @@
-//! ARIMAX example: forecasting with exogenous regressors.
+//! ARIMAX example: forecasting with predictors.
 //!
 //! The setting: weekly retail sales driven by
 //!
@@ -11,9 +11,9 @@
 //!
 //! We:
 //!   1. Simulate two years of weekly history with known coefficients.
-//!   2. Fit `arima_with_exog` and check that β₀, β₁, β₂, φ are recovered.
+//!   2. Fit `arima_with_predictors` and check that β₀, β₁, β₂, φ are recovered.
 //!   3. Forecast the next 12 weeks given a planned promotion schedule.
-//!   4. Compare to the same series fitted *without* exog — naive ARIMA
+//!   4. Compare to the same series fitted *without* predictors — naive ARIMA
 //!      doesn't know about the holiday/promotion bumps, so its
 //!      forecast intervals must be wider.
 //!
@@ -23,7 +23,7 @@
 //!
 //!   cargo run --release --example arimax
 
-use gannet::{arima, arima_with_exog, ArimaOpts};
+use gannet::{arima, arima_with_predictors, ArimaOpts};
 
 fn main() {
     // ── 1. Simulate two years of weekly history. ────────────────────
@@ -94,9 +94,9 @@ fn main() {
         promo.iter().filter(|&&v| v == 1.0).count(),
     );
 
-    // ── 2. Fit ARIMAX. The exog matrix is two columns of length n. ──
-    let exog: &[&[f64]] = &[&holiday, &promo];
-    let fit = arima_with_exog(&y, exog, ArimaOpts::new(1, 0, 0)).unwrap();
+    // ── 2. Fit ARIMAX. The predictor matrix is two columns of length n. ──
+    let predictors: &[&[f64]] = &[&holiday, &promo];
+    let fit = arima_with_predictors(&y, predictors, ArimaOpts::new(1, 0, 0)).unwrap();
 
     println!("\nFitted ARIMAX(1, 0, 0):");
     println!(
@@ -128,7 +128,7 @@ fn main() {
     let h = 12usize;
     let future_holiday: Vec<f64> = (0..h).map(|i| if i == 8 { 1.0 } else { 0.0 }).collect();
     let future_promo: Vec<f64> = (0..h).map(|i| if i == 3 { 1.0 } else { 0.0 }).collect();
-    let f = fit.forecast_intervals_exog(&[&future_holiday, &future_promo], 0.05);
+    let f = fit.forecast_intervals_with_predictors(&[&future_holiday, &future_promo], 0.05);
 
     println!("\nForecast (12 weeks ahead, 95% intervals):");
     println!("  h    hol  promo      mean     [    lower,    upper ]");
@@ -148,7 +148,7 @@ fn main() {
     println!("(Note the bumps at h=4 (promo) and h=9 (holiday) — the model");
     println!(" predicts the level shift cleanly because we tell it the X.)");
 
-    // ── 4. Naive ARIMA without exog: it sees the same y but no X. ───
+    // ── 4. Naive ARIMA without predictors: it sees the same y but no X. ───
     //    The holiday/promo effects get absorbed into the residual,
     //    inflating σ² and producing much wider prediction intervals.
     let naive = arima(&y, ArimaOpts::new(1, 0, 0)).unwrap();
@@ -157,7 +157,7 @@ fn main() {
     let arimax_width = f.upper[5] - f.lower[5];
     let naive_width = f_naive.upper[5] - f_naive.lower[5];
     println!(
-        "\nNaive ARIMA(1, 0, 0) without exog: σ² = {:.3} (vs ARIMAX σ² = {:.3})",
+        "\nNaive ARIMA(1, 0, 0) without predictors: σ² = {:.3} (vs ARIMAX σ² = {:.3})",
         naive.sigma2, fit.sigma2,
     );
     println!(

@@ -132,11 +132,11 @@ pub enum BreuschPaganForm {
 /// variables.
 ///
 /// Regresses the squared residuals on a constant and the columns of
-/// `exog`, and tests whether those columns explain any of the
+/// `predictors`, and tests whether those columns explain any of the
 /// variation. A rejection says the error variance changes with at least
 /// one of them.
 ///
-/// `exog` holds one slice per variable, each as long as `resid`. Leave
+/// `predictors` holds one slice per variable, each as long as `resid`. Leave
 /// the constant out; it is added for you. Good choices are the model's
 /// regressors, its fitted values, or a time index to test for variance
 /// that grows over the sample.
@@ -145,15 +145,15 @@ pub enum BreuschPaganForm {
 /// exact combinations of the others. With [`BreuschPaganForm::Koenker`]
 /// this matches statsmodels' `het_breuschpagan(resid, X)`, and with
 /// [`BreuschPaganForm::Original`] its `robust=False` form, where `X` is
-/// `exog` with a constant column added.
+/// `predictors` with a constant column added.
 ///
-/// The result is `NaN` when `exog` is empty or holds only constants,
+/// The result is `NaN` when `predictors` is empty or holds only constants,
 /// there are too few observations, the squared residuals are constant,
 /// or the input holds a non-finite value.
 ///
 /// # Panics
 ///
-/// Panics if a column of `exog` differs in length from `resid`.
+/// Panics if a column of `predictors` differs in length from `resid`.
 ///
 /// ```
 /// use gannet::diagnostics::{breusch_pagan, BreuschPaganForm};
@@ -170,13 +170,13 @@ pub enum BreuschPaganForm {
 /// ```
 pub fn breusch_pagan(
     resid: &[f64],
-    exog: &[&[f64]],
+    predictors: &[&[f64]],
     form: BreuschPaganForm,
 ) -> HeteroskedasticityTest {
-    check_lengths(resid, exog);
+    check_lengths(resid, predictors);
     let n = resid.len();
-    if !all_finite_inputs(resid, exog) {
-        return HeteroskedasticityTest::undefined(exog.len());
+    if !all_finite_inputs(resid, predictors) {
+        return HeteroskedasticityTest::undefined(predictors.len());
     }
     let mut sq: Vec<f64> = resid.iter().map(|e| e * e).collect();
     if form == BreuschPaganForm::Original {
@@ -185,9 +185,9 @@ pub fn breusch_pagan(
             *v /= mean;
         }
     }
-    let cols: Vec<Vec<f64>> = exog.iter().map(|c| c.to_vec()).collect();
+    let cols: Vec<Vec<f64>> = predictors.iter().map(|c| c.to_vec()).collect();
     let Some(f) = fit(&cols, &sq) else {
-        return HeteroskedasticityTest::undefined(exog.len());
+        return HeteroskedasticityTest::undefined(predictors.len());
     };
     let statistic = match form {
         BreuschPaganForm::Koenker => n as f64 * f.r_squared(),
@@ -199,28 +199,28 @@ pub fn breusch_pagan(
 /// White's general test for heteroskedasticity.
 ///
 /// Regresses the squared residuals on a constant, the columns of
-/// `exog`, their squares, and every pairwise product, and returns
+/// `predictors`, their squares, and every pairwise product, and returns
 /// `n · R²`. Because of the squares and products it detects variance
 /// that depends on the variables in a curved or interacting way, with
 /// no need to guess the form in advance.
 ///
-/// `exog` holds one slice per variable, each as long as `resid`,
+/// `predictors` holds one slice per variable, each as long as `resid`,
 /// without a constant. With `k` variables the regression has
 /// `k(k + 3) / 2` terms, so the test needs plenty of data when `k` is
 /// more than a few, and loses power as terms are added. Terms that
 /// duplicate others, such as the square of a 0/1 dummy, are dropped and
 /// don't count toward the degrees of freedom.
 ///
-/// Matches statsmodels' `het_white(resid, X)`, where `X` is `exog` with
+/// Matches statsmodels' `het_white(resid, X)`, where `X` is `predictors` with
 /// a constant column added.
 ///
-/// The result is `NaN` when `exog` is empty or holds only constants,
+/// The result is `NaN` when `predictors` is empty or holds only constants,
 /// there are too few observations for the regression, the squared
 /// residuals are constant, or the input holds a non-finite value.
 ///
 /// # Panics
 ///
-/// Panics if a column of `exog` differs in length from `resid`.
+/// Panics if a column of `predictors` differs in length from `resid`.
 ///
 /// ```
 /// use gannet::diagnostics::white;
@@ -234,19 +234,25 @@ pub fn breusch_pagan(
 ///     .collect();
 /// assert!(white(&e, &[&x]).reject_homoskedasticity);
 /// ```
-pub fn white(resid: &[f64], exog: &[&[f64]]) -> HeteroskedasticityTest {
-    check_lengths(resid, exog);
+pub fn white(resid: &[f64], predictors: &[&[f64]]) -> HeteroskedasticityTest {
+    check_lengths(resid, predictors);
     let n = resid.len();
-    let k = exog.len();
+    let k = predictors.len();
     let terms = k * (k + 3) / 2;
-    if !all_finite_inputs(resid, exog) {
+    if !all_finite_inputs(resid, predictors) {
         return HeteroskedasticityTest::undefined(terms);
     }
     let sq: Vec<f64> = resid.iter().map(|e| e * e).collect();
-    let mut cols: Vec<Vec<f64>> = exog.iter().map(|c| c.to_vec()).collect();
+    let mut cols: Vec<Vec<f64>> = predictors.iter().map(|c| c.to_vec()).collect();
     for i in 0..k {
         for j in i..k {
-            cols.push(exog[i].iter().zip(exog[j]).map(|(a, b)| a * b).collect());
+            cols.push(
+                predictors[i]
+                    .iter()
+                    .zip(predictors[j])
+                    .map(|(a, b)| a * b)
+                    .collect(),
+            );
         }
     }
     match fit(&cols, &sq) {
@@ -256,18 +262,18 @@ pub fn white(resid: &[f64], exog: &[&[f64]]) -> HeteroskedasticityTest {
 }
 
 #[track_caller]
-fn check_lengths(resid: &[f64], exog: &[&[f64]]) {
-    for (i, c) in exog.iter().enumerate() {
+fn check_lengths(resid: &[f64], predictors: &[&[f64]]) {
+    for (i, c) in predictors.iter().enumerate() {
         assert_eq!(
             c.len(),
             resid.len(),
-            "exog column {i} must be as long as resid"
+            "predictor column {i} must be as long as resid"
         );
     }
 }
 
-fn all_finite_inputs(resid: &[f64], exog: &[&[f64]]) -> bool {
-    all_finite(resid) && all_finite_columns(exog.iter().copied())
+fn all_finite_inputs(resid: &[f64], predictors: &[&[f64]]) -> bool {
+    all_finite(resid) && all_finite_columns(predictors.iter().copied())
 }
 
 /// What the tests need from a regression of `y` on a constant and some
@@ -539,14 +545,14 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "exog column 1 must be as long as resid")]
+    #[should_panic(expected = "predictor column 1 must be as long as resid")]
     fn breusch_pagan_rejects_ragged_columns() {
         let (time, x2, _) = regressors();
         breusch_pagan(&flat(), &[&time, &x2[..10]], BreuschPaganForm::Koenker);
     }
 
     #[test]
-    #[should_panic(expected = "exog column 0 must be as long as resid")]
+    #[should_panic(expected = "predictor column 0 must be as long as resid")]
     fn white_rejects_ragged_columns() {
         let (time, _, _) = regressors();
         white(&flat()[..50], &[&time]);

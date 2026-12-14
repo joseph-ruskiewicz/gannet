@@ -167,7 +167,7 @@ pub fn lag_regression(
     exog: &[&[f64]],
     spec: &LagSpec,
 ) -> Result<LagRegressionFit, String> {
-    gannet::lag_regression_with_exog(y, exog, spec.opts()?).map_err(|e| e.to_string())
+    gannet::lag_regression_with_predictors(y, exog, spec.opts()?).map_err(|e| e.to_string())
 }
 
 /// Forecast from a fitted lag regression. With outside regressors the
@@ -179,10 +179,10 @@ pub fn lag_forecast(
     level: f64,
 ) -> Result<ForecastResult, String> {
     let alpha = alpha(level)?;
-    if fit.n_exog == 0 {
+    if fit.n_predictors == 0 {
         fit.forecast_with_intervals(steps, alpha)
     } else {
-        fit.forecast_intervals_exog(exog_future, alpha)
+        fit.forecast_intervals_with_predictors(exog_future, alpha)
     }
     .map_err(|e| e.to_string())
 }
