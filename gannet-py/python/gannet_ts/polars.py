@@ -183,10 +183,12 @@ def _forecast(
     model: _spec.Spec | None = None,
     predictors: tuple[str, ...] = (),
     future_predictors: list[list[float]] | None = None,
+    schedules: tuple[pl.Expr, ...] = (),
 ) -> pl.Expr:
     if by is not None and every is None:
         raise ValueError("a forecast with `by` also needs `every`, to date the forecast rows")
     args = _args(value, by, every)
+    args.extend(schedules)
     if predictors:
         args[1:1] = [pl.col(column) for column in predictors]
     return register_plugin_function(
@@ -202,6 +204,7 @@ def _forecast(
             "lag": lag,
             "model": model,
             "future_predictors": future_predictors or [],
+            "schedules": len(schedules),
         },
         changes_length=True,
     )
@@ -562,6 +565,7 @@ def arima_forecast(
     order: tuple[int, int, int],
     predictors: Iterable[str] | None = None,
     future_predictors: pl.DataFrame | None = None,
+    group_by: str | None = None,
     seasonal_order: tuple[int, int, int, int] | None = None,
     include_constant: bool = True,
     method: str = "css",
@@ -573,17 +577,22 @@ def arima_forecast(
     ahead. ``order`` is ``(p, d, q)`` and ``seasonal_order`` is ``(P,
     D, Q, period)``. For ARIMAX, supply historical column names in
     ``predictors`` and the same columns in ``future_predictors``, one row
-    per step in forecast order. Groups share the future schedule.
+    per step in forecast order. Set ``group_by`` to the grouping column
+    shared by history and future to use a separate schedule per group.
+    Otherwise all groups share the same schedule.
     """
     if (predictors is None) != (future_predictors is None):
         raise ValueError("predictors and future_predictors go together")
+    if group_by is not None and future_predictors is None:
+        raise ValueError("group_by requires future_predictors")
+    schedules: tuple[pl.Expr, ...] = ()
     names: tuple[str, ...] = ()
     future: list[list[float]] = []
     if predictors is not None and future_predictors is not None:
         names = (predictors,) if isinstance(predictors, str) else tuple(predictors)
         if not names or len(set(names)) != len(names):
             raise ValueError("predictors must contain distinct column names")
-        if future_predictors.height != steps:
+        if group_by is None and future_predictors.height != steps:
             raise ValueError("future_predictors must have one row per forecast step")
         for name in names:
             if name not in future_predictors:
@@ -591,14 +600,34 @@ def arima_forecast(
             values = future_predictors[name].cast(pl.Float64)
             if values.null_count() or not values.is_finite().all():
                 raise ValueError(f"future_predictors column {name!r} must be finite")
-            future.append(values.to_list())
+            if group_by is None:
+                future.append(values.to_list())
+        if group_by is not None:
+            if group_by not in future_predictors or group_by in names:
+                raise ValueError("group_by must name a separate column in future_predictors")
+            if future_predictors[group_by].null_count():
+                raise ValueError("future_predictors group keys cannot be null")
+            grouped = future_predictors.group_by(group_by).agg(pl.col(*names).cast(pl.Float64))
+            if not grouped.height or (grouped[names[0]].list.len() != steps).any():
+                raise ValueError("future_predictors must have exactly steps rows per group")
+            # Resolve one list per key inside each Polars aggregation. A mixed
+            # history yields more than one list and fails the horizon check.
+            keys = pl.lit(grouped[group_by]).implode()
+            schedules = tuple(
+                pl.col(group_by).unique().replace_strict(
+                    keys, pl.lit(grouped[name]).implode(),
+                    default=pl.lit(None, dtype=pl.List(pl.Float64)),
+                    return_dtype=pl.List(pl.Float64),
+                ).explode()
+                for name in names
+            )
     spec = _spec.model_spec("arima", dict(
         order=order, seasonal_order=seasonal_order,
         include_constant=include_constant, method=method,
     ))
     return _forecast(
         "forecast", value, by, every, 0, steps, level, model=spec,
-        predictors=names, future_predictors=future,
+        predictors=names, future_predictors=future, schedules=schedules,
     )
 
 

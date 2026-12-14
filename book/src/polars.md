@@ -36,8 +36,32 @@ plain ARIMA. Give a computed predictor an alias matching its future
 column, for example `(col("discount") * lit(100.0)).alias("percent")`.
 
 Use `.group_by([col("store")]).agg([fc])` in place of `.select([fc])`
-to fit one model per store. Each store gets a list of forecasts and
-uses the same future schedule.
+to fit one model per store with a shared future schedule.
+
+### A different schedule for each store
+
+Add `store` to the future frame and match it to the grouping key in
+history. Both columns must have the same type. Each store needs exactly
+12 rows for a 12-week forecast. Stores can be interleaved. Within each
+store, put the rows in forecast order.
+
+```rust,no_run
+let fc = col("sales")
+    .arima(ArimaOpts::new(1, 1, 1))
+    .with_predictors([col("holiday"), col("promo")], &future)
+    .group_by("store")
+    .forecast(12)
+    .alias("fc");
+
+let result = history.lazy()
+    .group_by([col("store")])
+    .agg([fc])
+    .collect()?;
+```
+
+The outer `group_by` fits one model per store. The inner `group_by`
+selects that store's schedule. Each result row contains the store key
+and a list of forecasts. Missing schedules and null keys raise errors.
 
 ## Single-series
 

@@ -313,6 +313,9 @@ struct ForecastKwargs {
     /// One future column per historical predictor, in the same order.
     #[serde(default)]
     future_predictors: Vec<Vec<f64>>,
+    /// Number of per-group schedules after the historical inputs and optional time axis.
+    #[serde(default)]
+    schedules: usize,
 }
 
 impl ForecastKwargs {
@@ -326,7 +329,11 @@ impl ForecastKwargs {
 /// One row per step ahead. The first field is the future timestamp when
 /// `by` was given, and the step number (1, 2, …) when it was not.
 fn forecast_fields(input_fields: &[Field], kwargs: ForecastKwargs) -> PolarsResult<Field> {
-    let index = match input_fields.get(1 + kwargs.future_predictors.len()) {
+    let index = match kwargs
+        .index
+        .as_ref()
+        .and_then(|_| input_fields.get(1 + kwargs.future_predictors.len() + kwargs.schedules))
+    {
         Some(by) => Field::new(index_name(&kwargs, by.name()), by.dtype().clone()),
         None => Field::new("step".into(), DataType::UInt32),
     };
@@ -373,9 +380,12 @@ fn floats_series(name: &str, values: Vec<f64>) -> Series {
 /// Forecast with the model the kwargs name.
 #[polars_expr(output_type_func_with_kwargs=forecast_fields)]
 fn forecast(inputs: &[Series], kwargs: ForecastKwargs) -> PolarsResult<Series> {
-    let arity = 1 + kwargs.future_predictors.len();
-    polars_ensure!(inputs.len() == arity + usize::from(kwargs.every.is_some()),
+    let arity = 1 + kwargs.future_predictors.len() + kwargs.schedules;
+    polars_ensure!(inputs.len() == arity + usize::from(kwargs.every.is_some()) + kwargs.schedules,
         ComputeError: "expected one historical column per future predictor");
+    let (inputs, schedules) = inputs.split_at(inputs.len() - kwargs.schedules);
+    polars_ensure!(schedules.iter().all(|c| c.len() == kwargs.steps && c.null_count() == 0),
+            ComputeError: "each history group must match one future schedule");
     let plan = Plan::new(inputs.get(arity), kwargs.every.as_deref(), inputs[0].len())?;
     let y = Values::strict(&plan.sorted(&inputs[0])?)?;
     let prepared = Prepared { y, plan };
@@ -391,7 +401,15 @@ fn forecast(inputs: &[Series], kwargs: ForecastKwargs) -> PolarsResult<Series> {
             .map(|column| Values::strict(&prepared.plan.sorted(column)?))
             .collect::<PolarsResult<Vec<_>>>()?;
         let predictors: Vec<&[f64]> = columns.iter().map(|c| &**c).collect();
-        let future: Vec<&[f64]> = kwargs.future_predictors.iter().map(Vec::as_slice).collect();
+        let grouped = schedules
+            .iter()
+            .map(Values::strict)
+            .collect::<PolarsResult<Vec<_>>>()?;
+        let future: Vec<&[f64]> = if grouped.is_empty() {
+            kwargs.future_predictors.iter().map(Vec::as_slice).collect()
+        } else {
+            grouped.iter().map(|c| &**c).collect()
+        };
         model.arima_with_predictors(
             &prepared.y,
             &predictors,

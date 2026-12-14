@@ -1,5 +1,6 @@
 use crate::{arima_with_predictors, ArimaOpts};
 use polars::prelude::*;
+use std::collections::HashMap;
 
 /// Gannet methods on Polars expressions. Sort history before fitting.
 pub trait GannetExpr {
@@ -13,6 +14,7 @@ impl GannetExpr for Expr {
             inputs: vec![self],
             opts,
             future: DataFrame::default(),
+            group: None,
         }
     }
 }
@@ -23,6 +25,7 @@ pub struct ArimaExpr {
     inputs: Vec<Expr>,
     opts: ArimaOpts,
     future: DataFrame,
+    group: Option<PlSmallStr>,
 }
 
 fn numeric(column: &Column) -> PolarsResult<Series> {
@@ -38,9 +41,55 @@ fn slices(columns: &[Series]) -> PolarsResult<Vec<&[f64]>> {
     columns.iter().map(|s| s.f64()?.cont_slice()).collect()
 }
 
+// Index once when constructing the expression, preserving the input row
+// order even when future rows for different groups are interleaved.
+struct Schedules {
+    dtype: DataType,
+    rows: HashMap<AnyValue<'static>, Vec<IdxSize>>,
+}
+
+impl Schedules {
+    fn new(keys: &Column, steps: usize) -> PolarsResult<Self> {
+        polars_ensure!(keys.null_count() == 0, ComputeError: "future group keys cannot be null");
+        let mut rows = HashMap::<_, Vec<_>>::new();
+        for (row, key) in keys.as_materialized_series().iter().enumerate() {
+            rows.entry(key.into_static())
+                .or_default()
+                .push(row as IdxSize);
+        }
+        for (key, indices) in &rows {
+            polars_ensure!(indices.len() == steps, ComputeError:
+                "expected {} future rows for group {}, got {}", steps, key, indices.len());
+        }
+        Ok(Self {
+            dtype: keys.dtype().clone(),
+            rows,
+        })
+    }
+
+    fn select(&self, keys: &Column, future: &[Series]) -> PolarsResult<Vec<Series>> {
+        polars_ensure!(keys.dtype() == &self.dtype, ComputeError: "history and future group key types differ");
+        polars_ensure!(keys.null_count() == 0 && keys.n_unique()? == 1,
+            ComputeError: "each history group needs exactly one non-null schedule key");
+        let key = keys.get(0)?.into_static();
+        let rows = self.rows.get(&key).ok_or_else(|| {
+            polars_err!(ComputeError:
+            "no future schedule for group {}", key)
+        })?;
+        future.iter().map(|s| s.take_slice(rows)).collect()
+    }
+}
+
 impl ArimaExpr {
+    /// Match the grouping column in history to the same column in the
+    /// future frame. Use the same key type and one row per forecast step.
+    pub fn group_by(mut self, key: impl Into<PlSmallStr>) -> Self {
+        self.group = Some(key.into());
+        self
+    }
+
     /// Match each expression's output name to a column in the future frame.
-    /// Rows must be in forecast order. Groups share the same schedule.
+    /// Rows must be in forecast order. Groups share a schedule unless you call `group_by`.
     pub fn with_predictors(
         mut self,
         predictors: impl IntoIterator<Item = Expr>,
@@ -66,10 +115,30 @@ impl ArimaExpr {
                 numeric(self.future.column(name)?)
             })
             .collect::<PolarsResult<Vec<_>>>();
+        let mut inputs = self.inputs;
+        let schedules = self.group.map(|key| {
+            inputs.push(col(key.clone()));
+            polars_ensure!(inputs.len() > 2, ComputeError: "group_by requires predictors");
+            if let Ok(columns) = &future {
+                polars_ensure!(columns.iter().all(|c| c.name() != &key),
+                    ComputeError: "group_by must name a separate column in future predictors");
+            }
+            Schedules::new(self.future.column(&key)?, steps)
+        });
         apply_multiple(
             move |columns| {
                 let future = future.as_ref().map_err(Clone::clone)?;
-                polars_ensure!(columns.len() == future.len()+1, ComputeError: "expected one column per predictor");
+                let selected;
+                let (columns, future) = if let Some(index) = &schedules {
+                    let (keys, history) = columns
+                        .split_last()
+                        .ok_or_else(|| polars_err!(ComputeError: "missing group key"))?;
+                    selected = index.as_ref().map_err(Clone::clone)?.select(keys, future)?;
+                    (history, &selected)
+                } else {
+                    (&*columns, future)
+                };
+                polars_ensure!(columns.len() == future.len() + 1, ComputeError: "expected one column per predictor");
                 let data = columns
                     .iter()
                     .map(numeric)
@@ -91,7 +160,7 @@ impl ArimaExpr {
                         .into_column(),
                 )
             },
-            self.inputs,
+            inputs,
             |_, fields| {
                 Ok(Field::new(
                     fields[0].name().clone(),

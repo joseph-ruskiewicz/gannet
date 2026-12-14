@@ -561,3 +561,59 @@ def test_arima_predictors_polars():
         with pytest.raises(ValueError, match="future_predictors"):
             gp.arima_forecast("sales", order=(0, 0, 0), steps=3, predictors=["promo"],
                               future_predictors=invalid)
+
+
+@pytest.mark.parametrize("keys", [("east", "west"), (10, 20)])
+def test_arima_store_schedules(keys):
+    t = np.arange(120)
+    history = pl.DataFrame({
+        "sales": t % 7 + 10 * (t % 2) + 4 * (t % 3),
+        "promo": t % 2, "holiday": t % 3,
+        "day": pl.date_range(dt.date(2025, 1, 1), dt.date(2025, 4, 30), eager=True),
+    })
+    stores = pl.concat([history.with_columns(store=pl.lit(key)) for key in keys])
+    future = pl.DataFrame({
+        "store": list(reversed(keys)) * 3,
+        "promo": [1, 0, 1, 1, 0, 1], "holiday": [0, 0, 1, 0, 1, 1],
+    })
+
+    def forecast(schedule, group_by=None):
+        return gp.arima_forecast(
+            "sales", order=(1, 1, 1), steps=3, predictors=["holiday", "promo"],
+            future_predictors=schedule, group_by=group_by, by="day", every="1d",
+        ).alias("fc")
+
+    query = (stores.reverse().lazy().group_by("store").agg(forecast(future, "store"))
+             .explode("fc").unnest("fc"))
+    assert query.collect_schema()["day"] == pl.Date
+    result = query.collect()
+    for key in keys:
+        expected = history.select(forecast(future.filter(pl.col("store") == key))).unnest("fc")
+        assert result.filter(pl.col("store") == key).drop("store").equals(expected)
+    with pytest.raises(ValueError, match="per group"):
+        forecast(future.head(5), "store")
+    with pytest.raises(ValueError, match="null"):
+        forecast(future.with_columns(store=pl.lit(None)), "store")
+    with pytest.raises(pl.exceptions.PolarsError, match="one future schedule"):
+        stores.group_by("store").agg(forecast(future.filter(pl.col("store") == keys[0]), "store"))
+    with pytest.raises(pl.exceptions.PolarsError, match="one future schedule"):
+        stores.select(forecast(future, "store"))
+
+    with pytest.raises(pl.exceptions.PolarsError, match="one future schedule"):
+        stores.with_columns(store=pl.lit(None, dtype=stores.schema["store"])).select(
+            forecast(future, "store")
+        )
+
+
+def test_single_store_schedule_without_dates():
+    history = pl.DataFrame({"sales": monthly(), "promo": np.arange(72) % 2}).with_columns(
+        store=pl.lit("west")
+    )
+    future = pl.DataFrame({"store": ["west"], "promo": [1]})
+    fc = gp.arima_forecast(
+        "sales", order=(1, 1, 1), steps=1, predictors="promo",
+        future_predictors=future, group_by="store",
+    ).alias("fc")
+    result = history.lazy().select(fc).unnest("fc").collect()
+    assert result.columns == ["step", "mean", "lower", "upper"]
+    assert result["step"].to_list() == [1]

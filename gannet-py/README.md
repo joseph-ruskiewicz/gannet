@@ -418,7 +418,7 @@ forecasts = (
 
 For ARIMA with predictors, supply a Polars DataFrame with one row per
 future step in chronological order. Gannet matches the columns by name.
-Grouped forecasts use the same schedule for each group.
+Grouped forecasts share a schedule unless you pass `group_by`.
 
 ```python
 future = pl.DataFrame({"holiday": [0, 0, 1], "promo": [0, 1, 1]})
@@ -428,6 +428,31 @@ forecast = history.select(
         predictors=["holiday", "promo"], future_predictors=future,
     ).alias("fc")
 ).unnest("fc")
+```
+
+To give each store its own schedule, use the same key in the aggregation
+and in `arima_forecast`. Supply one row per step per store. Gannet keeps
+the order of each store's future rows even when stores are interleaved.
+The `by` and `every` options apply to history only.
+
+```python
+future = pl.DataFrame({
+    "store": ["east", "west", "east", "west"],
+    "promo": [1, 0, 0, 1],
+})
+forecasts = (
+    history.lazy()
+    .group_by("store")
+    .agg(
+        gp.arima_forecast(
+            "sales", order=(1, 1, 1), steps=2,
+            predictors=["promo"], future_predictors=future, group_by="store",
+        ).alias("fc")
+    )
+    .explode("fc")
+    .unnest("fc")
+    .collect()
+)
 ```
 
 Every forecast in the table above has an expression with the same

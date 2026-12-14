@@ -899,3 +899,58 @@ fn arima_expression_matches_slice_forecast() -> PolarsResult<()> {
     assert!(forecast(&df!("promo" => [0,1,0])?, 3).is_err());
     Ok(())
 }
+
+#[cfg(feature = "polars-lazy")]
+#[test]
+fn arima_group_schedules() -> PolarsResult<()> {
+    use gannet::{polars_compat::GannetExpr, ArimaOpts};
+    let history = df!(
+        "sales" => (0..240).map(|i| (i%120)%7 + 10*(i%2)).collect::<Vec<_>>(),
+        "promo" => (0..240).map(|i| i%2).collect::<Vec<_>>(),
+        "store" => (0..240).map(|i| if i<120 {"a"} else {"b"}).collect::<Vec<_>>()
+    )?;
+    let future = df!("store"=>["b","a","b","a"], "promo"=>[1,0,0,1])?;
+    let forecast = |schedule: &DataFrame| {
+        col("sales")
+            .arima(ArimaOpts::new(0, 0, 0))
+            .with_predictors([col("promo")], schedule)
+            .group_by("store")
+            .forecast(2)
+            .alias("fc")
+    };
+    let grouped = |schedule: &DataFrame| {
+        history
+            .clone()
+            .lazy()
+            .group_by([col("store")])
+            .agg([forecast(schedule)])
+            .collect()
+    };
+    let result = grouped(&future)?;
+    assert_eq!(result.height(), 2);
+    for row in 0..result.height() {
+        let means = result
+            .column("fc")?
+            .list()?
+            .get_as_series(row)
+            .unwrap()
+            .struct_()?
+            .field_by_name("mean")?;
+        let m = means.f64()?.cont_slice()?;
+        let effect = if result.column("store")?.str()?.get(row) == Some("a") {
+            10.
+        } else {
+            -10.
+        };
+        assert!((m[1] - m[0] - effect).abs() < 0.2);
+    }
+    assert!(grouped(&df!("store"=>[Some("a"),None], "promo"=>[0,1])?).is_err());
+    assert!(grouped(&future.head(Some(3))).is_err());
+    assert!(grouped(&df!("store"=>["a","a"], "promo"=>[0,1])?).is_err());
+    assert!(history
+        .lazy()
+        .select([forecast(&future)])
+        .collect()
+        .is_err());
+    Ok(())
+}
