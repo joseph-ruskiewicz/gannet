@@ -203,7 +203,7 @@ impl LagModel {
 
     /// Number of outside regressors.
     fn n_exog(&self) -> usize {
-        self.fit.n_exog
+        self.fit.n_predictors
     }
 
     /// The underlying regression, as `regression` returns it.
@@ -220,7 +220,7 @@ impl LagModel {
         level: f64,
         exog_future: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<(Array<'py>, Array<'py>, Array<'py>)> {
-        let exog_future = columns(exog_future.as_slice()?, self.fit.n_exog)?;
+        let exog_future = columns(exog_future.as_slice()?, self.fit.n_predictors)?;
         let f = core::lag_forecast(&self.fit, &exog_future, steps, level).map_err(value_error)?;
         Ok((
             f.mean.into_pyarray(py),

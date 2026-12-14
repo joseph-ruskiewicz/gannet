@@ -14,7 +14,9 @@
 pub mod lag;
 pub mod linear;
 
+#[allow(deprecated)]
+pub use lag::lag_regression_with_exog;
 pub use lag::{
-    lag_regression, lag_regression_with_exog, LagRegressionFit, LagRegressionOpts, Penalty,
+    lag_regression, lag_regression_with_predictors, LagRegressionFit, LagRegressionOpts, Penalty,
 };
 pub use linear::{lasso, linear_regression, ridge, RegressionFit, RegressionOpts};

@@ -85,7 +85,7 @@ pub struct ForecastResult {
 /// [`stl_forecast`](crate::models::composite::stl_forecast).
 ///
 /// `LagRegressionFit` is not a `Forecaster`: its forecast can fail
-/// when the model has outside regressors, so it returns a `Result`.
+/// when the model has outside predictors, so it returns a `Result`.
 pub trait Forecaster {
     /// Point forecasts for the next `steps` periods.
     fn forecast(&self, steps: usize) -> Vec<f64>;

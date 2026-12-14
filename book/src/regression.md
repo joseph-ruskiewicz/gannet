@@ -6,7 +6,7 @@ feature, which is on by default. The functions are also re-exported at
 the crate root.
 
 Regressors go in as columns, one slice per variable, the same way
-[`arima_with_exog`](./arima.md) takes them.
+[`arima_with_predictors`](./arima.md) takes them.
 
 ## Ordinary least squares
 
@@ -112,7 +112,7 @@ Coefficients, standard errors, p-values, and R² match statsmodels'
 scikit-learn's `Ridge(alpha = lambda)`, and lasso coefficients its
 `Lasso(alpha = lambda)`, zeros included. Lag regressions match
 statsmodels' `AutoReg`, with trend, seasonal dummies, Fourier terms,
-and outside regressors.
+and outside predictors.
 
 ## Errors
 
@@ -152,7 +152,7 @@ likelihood and can difference the series.
 The fit keeps the underlying regression in `fit.regression`, so the
 coefficients, standard errors, and R² described above are all there.
 The coefficients come in this order: lags as given, rolling means,
-trend, seasonal dummies, Fourier terms, then outside regressors.
+trend, seasonal dummies, Fourier terms, then outside predictors.
 
 ### More features
 
@@ -189,27 +189,27 @@ and a full set of Fourier terms (`k = period / 2`) describe the same
 pattern, so using both for one period is `Singular`.
 
 The same columns are available on their own in `gannet::transforms::features`,
-for `linear_regression` or as `exog` for ARIMA:
+for `linear_regression` or as `predictors` for ARIMA:
 `linear_trend(n, start)`, `seasonal_dummies(n, period, start)`, and
 `fourier_terms(n, period, k, start)`. Build the fitting columns with
 `start = 0` and the forecast columns with `start = n`.
 
-### With outside regressors
+### With outside predictors
 
 ```rust,no_run
-use gannet::{lag_regression_with_exog, LagRegressionOpts};
+use gannet::{lag_regression_with_predictors, LagRegressionOpts};
 
-let fit = lag_regression_with_exog(&sales, &[&promo, &price], LagRegressionOpts::ar(2))?;
+let fit = lag_regression_with_predictors(&sales, &[&promo, &price], LagRegressionOpts::ar(2))?;
 
 // Forecasting needs the regressors for the forecast period.
-let forecast = fit.forecast_exog(&[&next_promo, &next_price])?;
+let forecast = fit.forecast_with_predictors(&[&next_promo, &next_price])?;
 # Ok::<(), gannet::RegressionError>(())
 ```
 
-Row `t` of each regressor goes with `sales[t]`, so the regressors
+Row `t` of each predictor goes with `sales[t]`, so the predictors
 have to be known in advance: calendar terms, planned prices,
-scheduled promotions. `forecast_intervals_exog` adds intervals, which
-take the future regressor values as known.
+scheduled promotions. `forecast_intervals_with_predictors` adds intervals, which
+take the future predictor values as known.
 
 ### Prediction intervals
 

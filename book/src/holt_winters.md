@@ -178,4 +178,4 @@ term) so that different parameters give different fits.
 - Speed matters and ARIMA is overkill.
 
 Reach for [`arima`](./arima.md) or [`auto_arima`](./auto_arima.md) when
-you want AIC-based model selection or exogenous regressors.
+you want AIC-based model selection or predictors.

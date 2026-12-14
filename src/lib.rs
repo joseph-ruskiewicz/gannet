@@ -31,7 +31,7 @@
 //!     kernel, and builders for trend, seasonal-dummy, Fourier, and
 //!     lag ([`fn@lag_matrix`]) regressor columns.
 //! - [`models`] — forecasting models:
-//!   - [`mod@models::arima`] — [`fn@arima`], [`fn@arima_with_exog`],
+//!   - [`mod@models::arima`] — [`fn@arima`], [`fn@arima_with_predictors`],
 //!     [`fn@auto_arima`], with
 //!     [`ArimaFit::forecast`](models::arima::ArimaFit::forecast) and
 //!     prediction intervals.
@@ -149,16 +149,19 @@ pub use error::{
 };
 #[cfg(feature = "models")]
 pub use models::{
-    arima, arima_with_exog, auto_arima, auto_holt_winters, backtest, backtest_with_exog,
-    backtest_with_intervals, croston, drift, dynamic_theta, historic_average, holt_winters, kmeans,
-    kmedoids, kshape, lag_regression, lag_regression_with_exog, lasso, linear_regression, naive,
-    ridge, seasonal_naive, stl_forecast, theta, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts,
-    AutoHoltWintersOpts, Backtest, BacktestError, BacktestFold, Baseline, BaselineFit, CrostonFit,
-    CrostonOpts, CrostonVariant, ForecastInputError, ForecastResult, Forecaster, HoltWintersFit,
-    HoltWintersOpts, KMeansFit, KMeansOpts, KMedoidsFit, KMedoidsInit, KMedoidsOpts, KShapeFit,
-    KShapeOpts, LagRegressionFit, LagRegressionOpts, Penalty, RegressionFit, RegressionOpts,
-    StlForecast, ThetaFit, ThetaOpts,
+    arima, arima_with_predictors, auto_arima, auto_holt_winters, backtest, backtest_with_intervals,
+    backtest_with_predictors, croston, drift, dynamic_theta, historic_average, holt_winters,
+    kmeans, kmedoids, kshape, lag_regression, lag_regression_with_predictors, lasso,
+    linear_regression, naive, ridge, seasonal_naive, stl_forecast, theta, ArimaFit, ArimaMethod,
+    ArimaOpts, AutoArimaOpts, AutoHoltWintersOpts, Backtest, BacktestError, BacktestFold, Baseline,
+    BaselineFit, CrostonFit, CrostonOpts, CrostonVariant, ForecastInputError, ForecastResult,
+    Forecaster, HoltWintersFit, HoltWintersOpts, KMeansFit, KMeansOpts, KMedoidsFit, KMedoidsInit,
+    KMedoidsOpts, KShapeFit, KShapeOpts, LagRegressionFit, LagRegressionOpts, Penalty,
+    RegressionFit, RegressionOpts, StlForecast, ThetaFit, ThetaOpts,
 };
+#[cfg(feature = "models")]
+#[allow(deprecated)]
+pub use models::{arima_with_exog, lag_regression_with_exog};
 pub use transforms::{
     backward_fill, box_cox, center, deseasonalize, detrend, difference, ewma,
     features::{lag_matrix, LagMatrix},

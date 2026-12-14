@@ -7,7 +7,7 @@
 //!
 //! Use them as regressors in
 //! [`linear_regression`](crate::models::regressors::linear_regression)
-//! or as `exog` in `arima_with_exog`.
+//! or as `predictors` in `arima_with_predictors`.
 //! [`lag_regression`](crate::models::regressors::lag_regression)
 //! builds them itself when asked.
 

@@ -222,7 +222,7 @@ fn main() {
         let n = 10_000;
         let e = noise(n, 4);
         let (a, b, c) = (noise(n, 5), noise(n, 6), noise(n, 7));
-        let exog: [&[f64]; 3] = [&a, &b, &c];
+        let predictors: [&[f64]; 3] = [&a, &b, &c];
         report(
             "diagnostics",
             "arch_lm (10 lags)",
@@ -233,13 +233,13 @@ fn main() {
             "diagnostics",
             "breusch_pagan (3 regressors)",
             n,
-            time(|| breusch_pagan(&e, &exog, BreuschPaganForm::Koenker)),
+            time(|| breusch_pagan(&e, &predictors, BreuschPaganForm::Koenker)),
         );
         report(
             "diagnostics",
             "white (3 regressors)",
             n,
-            time(|| white(&e, &exog)),
+            time(|| white(&e, &predictors)),
         );
     }
     {
