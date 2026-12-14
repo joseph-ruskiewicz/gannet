@@ -173,6 +173,13 @@ pub fn try_smape(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::
     check_lengths(actual, forecast)?;
     Ok(100.0
         * mean_of(actual, forecast, |a, p| {
+            // Scaling both operands by a power of two preserves the ratio
+            // and leaves room for twice the difference of opposite signs.
+            let (a, p) = if a.abs().max(p.abs()) > f64::MAX / 4.0 {
+                (a * 0.25, p * 0.25)
+            } else {
+                (a, p)
+            };
             let denom = a.abs() + p.abs();
             if denom == 0.0 {
                 0.0
@@ -370,10 +377,14 @@ pub fn r2_score(actual: &[f64], forecast: &[f64]) -> f64 {
 pub fn try_r2_score(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::MetricError> {
     check_lengths(actual, forecast)?;
     use crate::linalg::{sum_map, sum_map2};
+    // A rounded mean can give a constant series a tiny positive variance.
+    if actual.is_empty() || actual.iter().all(|&v| v == actual[0]) {
+        return Ok(f64::NAN);
+    }
     let mean = sum_map(actual, |a| a) / actual.len() as f64;
     let total = sum_map(actual, |a| (a - mean) * (a - mean));
     let residual = sum_map2(actual, forecast, |a, p| (a - p) * (a - p));
-    // `!(total > 0.0)` also catches an empty or NaN-bearing input.
+    // Also catches NaN-bearing input.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     if !(total > 0.0) {
         return Ok(f64::NAN);
@@ -426,15 +437,15 @@ pub fn try_coverage(
     upper: &[f64],
 ) -> Result<f64, crate::error::MetricError> {
     check_interval(actual, lower, upper)?;
-    // Comparisons with a NaN are false, so a NaN would count as a miss.
-    // Adding `0·(a + l + u)` makes it poison the sum instead.
     let sum = crate::linalg::sum_map3(actual, lower, upper, |a, l, u| {
-        let hit = if l <= a && a <= u { 1.0 } else { 0.0 };
-        hit + 0.0 * (a + l + u)
+        if !a.is_finite() || !l.is_finite() || !u.is_finite() {
+            f64::NAN
+        } else if l <= a && a <= u {
+            1.0
+        } else {
+            0.0
+        }
     });
-    if !sum.is_finite() {
-        return Ok(f64::NAN);
-    }
     Ok(sum / actual.len() as f64)
 }
 
@@ -507,6 +518,29 @@ mod tests {
 
     fn close(got: f64, want: f64) {
         assert!((got - want).abs() < 1e-12, "got {got}, want {want}");
+    }
+
+    #[test]
+    fn smape_avoids_overflow_in_both_numerator_and_denominator() {
+        close(smape(&[1e308], &[9e307]), 200.0 / 19.0);
+        assert_eq!(smape(&[f64::MAX], &[0.0]), 200.0);
+        assert_eq!(smape(&[f64::MAX], &[-f64::MAX]), 200.0);
+        assert!(smape(&[f64::INFINITY], &[1.0]).is_nan());
+    }
+
+    #[test]
+    fn r2_is_undefined_for_constants_even_when_the_mean_rounds() {
+        assert!(r2_score(&[0.1; 3], &[0.1; 3]).is_nan());
+        assert!(r2_score(&[0.1; 3], &[0.2; 3]).is_nan());
+        let varying = [0.1, 0.1, 0.1 + f64::EPSILON];
+        assert_eq!(r2_score(&varying, &varying), 1.0);
+    }
+
+    #[test]
+    fn coverage_distinguishes_large_finite_values_from_infinity() {
+        assert_eq!(coverage(&[1e308], &[1e308], &[1e308]), 1.0);
+        assert_eq!(coverage(&[f64::MAX], &[0.0], &[1e308]), 0.0);
+        assert!(coverage(&[1.0], &[0.0], &[f64::INFINITY]).is_nan());
     }
 
     #[test]
