@@ -651,3 +651,8 @@ pub fn centroids_frame(centroids: &[Vec<f64>]) -> Result<DataFrame, PolarsCompat
         .collect();
     DataFrame::new(height, columns).map_err(PolarsCompatError::Polars)
 }
+
+#[cfg(feature = "polars-lazy")]
+mod arima;
+#[cfg(feature = "polars-lazy")]
+pub use arima::{ArimaExpr, GannetExpr};

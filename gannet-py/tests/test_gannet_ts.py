@@ -333,12 +333,12 @@ def test_lag_regression_forecast_options():
 
     # Outside regressors: the trend and dummies passed in by hand.
     t = np.arange(208)
-    exog = np.column_stack([t + 1.0] + [(t % 4 == s) * 1.0 for s in (1, 2, 3)])
-    by_hand = gt.lag_regression_forecast(y, lags=[1], exog=exog[:200], exog_future=exog[200:])
+    predictors = np.column_stack([t + 1.0] + [(t % 4 == s) * 1.0 for s in (1, 2, 3)])
+    by_hand = gt.lag_regression_forecast(y, lags=[1], predictors=predictors[:200], future_predictors=predictors[200:])
     np.testing.assert_allclose(by_hand.mean, seasonal.mean, atol=1e-7)
 
     with pytest.raises(ValueError, match="go together"):
-        gt.lag_regression_forecast(y, 5, lags=[1], exog=exog[:200])
+        gt.lag_regression_forecast(y, 5, lags=[1], predictors=predictors[:200])
     with pytest.raises(ValueError, match="steps"):
         gt.lag_regression_forecast(y, lags=[1])
     with pytest.raises(ValueError, match="not both"):
@@ -403,31 +403,31 @@ def test_lag_regression_model():
 
     with pytest.raises(ValueError, match="steps"):
         model.forecast()
-    with pytest.raises(ValueError, match="without `exog`"):
-        model.forecast(3, exog_future=np.ones((3, 1)))
+    with pytest.raises(ValueError, match="without `predictors`"):
+        model.forecast(3, future_predictors=np.ones((3, 1)))
 
 
-def test_lag_regression_model_with_exog():
+def test_lag_regression_model_with_predictors():
     y = _ar_series()
     rng = np.random.default_rng(9)
     promo = (rng.random(206) < 0.2) * 1.0
     y = y + 2.0 * promo[:200]
-    model = gt.lag_regression(y, lags=[1, 2], exog=promo[:200])
-    assert model.terms == ["lag_1", "lag_2", "exog_0"]
-    assert model.coefficients["exog_0"] == pytest.approx(2.0, abs=0.3)
-    fc = model.forecast(exog_future=promo[200:])
+    model = gt.lag_regression(y, lags=[1, 2], predictors=promo[:200])
+    assert model.terms == ["lag_1", "lag_2", "predictor_0"]
+    assert model.coefficients["predictor_0"] == pytest.approx(2.0, abs=0.3)
+    fc = model.forecast(future_predictors=promo[200:])
     assert fc.mean.shape == (6,)
     # A promotion in a step lifts that step by about the coefficient.
     flipped = promo[200:].copy()
     flipped[0] = 1.0 - flipped[0]
-    other = model.forecast(exog_future=flipped)
-    assert abs(other.mean[0] - fc.mean[0]) == pytest.approx(model.coefficients["exog_0"])
-    with pytest.raises(ValueError, match="needs `exog_future`"):
+    other = model.forecast(future_predictors=flipped)
+    assert abs(other.mean[0] - fc.mean[0]) == pytest.approx(model.coefficients["predictor_0"])
+    with pytest.raises(ValueError, match="needs `future_predictors`"):
         model.forecast(6)
     with pytest.raises(ValueError, match="steps is 4"):
-        model.forecast(4, exog_future=promo[200:])
+        model.forecast(4, future_predictors=promo[200:])
     with pytest.raises(ValueError, match="rows"):
-        gt.lag_regression(y, lags=[1], exog=promo[:50])
+        gt.lag_regression(y, lags=[1], predictors=promo[:50])
 
 
 def test_regression_expressions():
@@ -514,3 +514,50 @@ def test_zoned_forecast_across_dst(start, unit):
         result = query.collect()["ts"]
         assert result.dtype == times.dtype
         assert result.equals(times[n:n + 2])
+
+
+def test_legacy_predictor_keywords():
+    y = monthly()
+    x = np.arange(len(y)) % 5
+    future = np.array([1., 2.])
+    expected = gt.lag_regression_forecast(y, lags=[1], predictors=x, future_predictors=future)
+    with pytest.warns(DeprecationWarning, match="exog"):
+        model = gt.lag_regression(y, lags=[1], exog=x)
+    assert "exog_0" in model.coefficients
+    with pytest.warns(DeprecationWarning, match="exog_future"):
+        np.testing.assert_allclose(model.forecast(exog_future=future).mean, expected.mean)
+    with pytest.warns(DeprecationWarning):
+        legacy = gt.lag_regression_forecast(y, lags=[1], exog=x, exog_future=future)
+    np.testing.assert_allclose(legacy.mean, expected.mean)
+    with pytest.raises(TypeError, match="only one"):
+        gt.lag_regression(y, lags=[1], exog=x, predictors=x)
+    for test in (gt.white, gt.breusch_pagan):
+        with pytest.warns(DeprecationWarning):
+            assert test(y, exog=x) == test(y, predictors=x)
+
+
+def test_arima_predictors_polars():
+    t = np.arange(120)
+    df = pl.DataFrame({
+        "day": pl.date_range(dt.date(2025, 1, 1), dt.date(2025, 4, 30), eager=True),
+        "sales": t % 7 + 10 * (t % 2) + 4 * (t % 3),
+        "promo": t % 2, "holiday": t % 3, "shop": t // 60,
+    })
+    future = pl.DataFrame({"holiday": [0, 0, 1], "promo": [0, 1, 1]})
+    def forecast(**kwargs):
+        return gp.arima_forecast(
+            "sales", order=(0, 0, 0), steps=3, predictors=["promo", "holiday"],
+            future_predictors=future, **kwargs,
+        ).alias("fc")
+    result = df.lazy().select(forecast()).unnest("fc").collect()
+    assert result.columns == ["step", "mean", "lower", "upper"]
+    np.testing.assert_allclose(np.diff(result["mean"]), [10, 4], atol=0.2)
+    dated = df.reverse().lazy().select(forecast(by="day", every="1d")).unnest("fc").collect()
+    assert dated["day"][0] == dt.date(2025, 5, 1)
+    np.testing.assert_allclose(dated["mean"], result["mean"])
+    grouped = df.group_by("shop").agg(forecast()).explode("fc").unnest("fc")
+    assert grouped.height == 6
+    for invalid in (future.head(1), future.drop("promo"), future.with_columns(promo=pl.lit(None))):
+        with pytest.raises(ValueError, match="future_predictors"):
+            gp.arima_forecast("sales", order=(0, 0, 0), steps=3, predictors=["promo"],
+                              future_predictors=invalid)

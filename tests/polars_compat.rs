@@ -825,3 +825,77 @@ fn zero_column_transforms_preserve_height() {
         }
     }
 }
+
+#[cfg(feature = "polars-lazy")]
+#[test]
+fn arima_expressions() -> PolarsResult<()> {
+    use gannet::{polars_compat::GannetExpr, ArimaOpts};
+    let history = df!(
+        "sales" => (0..120).map(|i| i%7 + 10*(i%2)).collect::<Vec<_>>(),
+        "promo" => (0..120).map(|i| i%2).collect::<Vec<_>>(),
+        "store" => (0..120).map(|i| i/60).collect::<Vec<_>>()
+    )?;
+    let future = df!("promo" => [0,1])?;
+    let fc = col("sales")
+        .arima(ArimaOpts::new(0, 0, 0))
+        .with_predictors([col("promo")], &future)
+        .forecast(2)
+        .alias("fc");
+    let out = history.clone().lazy().select([fc.clone()]).collect()?;
+    let means = out.column("fc")?.struct_()?.field_by_name("mean")?;
+    let m = means.f64()?.cont_slice()?;
+    assert_eq!(m.len(), 2);
+    assert!((m[1] - m[0] - 10.).abs() < 0.2);
+    let groups = history
+        .clone()
+        .lazy()
+        .group_by([col("store")])
+        .agg([fc])
+        .collect()?;
+    assert_eq!(groups.height(), 2);
+    for group in groups.column("fc")?.list()?.iter() {
+        assert_eq!(group.unwrap().len(), 2);
+    }
+    let plain = col("sales").arima(ArimaOpts::new(1, 1, 1)).forecast(3);
+    assert_eq!(history.lazy().select([plain]).collect()?.height(), 3);
+    Ok(())
+}
+
+#[cfg(feature = "polars-lazy")]
+#[test]
+fn arima_expression_matches_slice_forecast() -> PolarsResult<()> {
+    use gannet::{arima_with_predictors, polars_compat::GannetExpr, ArimaOpts};
+    let sales = series_with_seasonality(96, 12, 42);
+    let holiday: Vec<_> = (0..96).map(|i| (i % 11 == 0) as u8 as f64).collect();
+    let promo: Vec<_> = (0..96).map(|i| (i % 5) as f64).collect();
+    let history = df!("sales" => &sales, "holiday" => &holiday, "discount" => &promo)?;
+    let future = df!("promo" => [1,2,0], "holiday" => [0,0,1])?;
+    let opts = ArimaOpts::new(1, 1, 1);
+    let forecast = |frame: &DataFrame, steps| {
+        history
+            .clone()
+            .lazy()
+            .select([col("sales")
+                .arima(opts)
+                .with_predictors([col("holiday"), col("discount").alias("promo")], frame)
+                .forecast(steps)
+                .alias("fc")])
+            .collect()
+    };
+    let fit = arima_with_predictors(&sales, &[&holiday, &promo], opts).unwrap();
+    let expected = fit
+        .try_forecast_with_intervals(3, &[&[0., 0., 1.], &[1., 2., 0.]], 0.05)
+        .unwrap();
+    let out = forecast(&future, 3)?;
+    let fc = out.column("fc")?.struct_()?;
+    for (field, values) in [
+        ("mean", expected.mean),
+        ("lower", expected.lower),
+        ("upper", expected.upper),
+    ] {
+        assert_eq!(fc.field_by_name(field)?.f64()?.cont_slice()?, values);
+    }
+    assert!(forecast(&future, 2).is_err());
+    assert!(forecast(&df!("promo" => [0,1,0])?, 3).is_err());
+    Ok(())
+}

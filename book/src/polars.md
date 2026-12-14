@@ -10,6 +10,35 @@ Same shape as the [Arrow adapter](./arrow.md), but the input is a
 Polars `Series` or `DataFrame` and the output is too. Cost: one
 `rechunk` per call (free for single-chunk, no-null `Series`).
 
+## Lazy ARIMA forecasts
+
+Enable Gannet's `polars-lazy` feature and import `GannetExpr`. Sort the
+history by time before fitting. Here `history` contains weekly sales and
+two predictors. Each row of `future` gives the holiday and promotion flags
+for one upcoming week, in order.
+
+```rust,no_run
+use gannet::{polars_compat::GannetExpr, ArimaOpts};
+use polars::prelude::*;
+
+let fc = col("sales")
+    .arima(ArimaOpts::new(1, 1, 1))
+    .with_predictors([col("holiday"), col("promo")], &future)
+    .forecast(future.height())
+    .alias("fc");
+
+let result = history.lazy().select([fc]).collect()?;
+```
+
+Each row contains a struct with `step`, `mean`, `lower` and `upper`. The
+bounds give a 95% prediction interval. Omit `.with_predictors(...)` for
+plain ARIMA. Give a computed predictor an alias matching its future
+column, for example `(col("discount") * lit(100.0)).alias("percent")`.
+
+Use `.group_by([col("store")]).agg([fc])` in place of `.select([fc])`
+to fit one model per store. Each store gets a list of forecasts and
+uses the same future schedule.
+
 ## Single-series
 
 ```rust,no_run

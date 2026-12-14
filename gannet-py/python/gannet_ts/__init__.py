@@ -19,7 +19,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from gannet_ts import _internal
-from gannet_ts._common import Decomposition, Forecast, _flat, _matrix, _series
+from gannet_ts._common import Decomposition, Forecast, _flat, _matrix, _predictors, _series
 from gannet_ts._features import LagMatrix, fourier_terms, lag_matrix, linear_trend, seasonal_dummies
 from gannet_ts._metrics import (
     coverage,
@@ -407,7 +407,7 @@ class LagRegression:
         #: first observation with a full history.
         self.regression: Regression = _regression_result(model.regression())
         #: A name for each coefficient: ``lag_1``, ``rolling_mean_7``,
-        #: ``trend``, ``season_1``, ``sin_1``, ``cos_1``, ``exog_0``.
+        #: ``trend``, ``season_1``, ``sin_1``, ``cos_1``, ``predictor_0``.
         self.terms: list[str] = model.terms()
 
     @property
@@ -423,29 +423,31 @@ class LagRegression:
         self,
         steps: int | None = None,
         *,
+        future_predictors: ArrayLike | None = None,
         exog_future: ArrayLike | None = None,
         level: float = 95.0,
     ) -> Forecast:
         """Forecast ``steps`` ahead, feeding each prediction back in as
         the next step's lag.
 
-        A model fitted with ``exog`` needs ``exog_future``, the same
+        A model fitted with ``predictors`` needs ``future_predictors``, the same
         columns for the forecast period. Its row count is the number of
         steps.
         """
-        n_exog = self._model.n_exog()
-        if n_exog == 0:
-            if exog_future is not None:
-                raise ValueError("the model was fitted without `exog`")
+        future_predictors = _predictors(future_predictors, exog_future, future=True)
+        n_predictors = self._model.n_predictors()
+        if n_predictors == 0:
+            if future_predictors is not None:
+                raise ValueError("the model was fitted without `predictors`")
             if steps is None:
                 raise ValueError("`steps` is required")
             future = np.empty((0, 0))
         else:
-            if exog_future is None:
-                raise ValueError("the model was fitted with `exog`, so it needs `exog_future`")
-            future = _matrix(exog_future, n_exog)
+            if future_predictors is None:
+                raise ValueError("the model was fitted with `predictors`, so it needs `future_predictors`")
+            future = _matrix(future_predictors, n_predictors)
             if steps is not None and steps != future.shape[0]:
-                raise ValueError(f"steps is {steps} but exog_future has {future.shape[0]} rows")
+                raise ValueError(f"steps is {steps} but future_predictors has {future.shape[0]} rows")
             steps = future.shape[0]
         return Forecast(*self._model.forecast(steps, level, _flat(future)))
 
@@ -464,6 +466,7 @@ def lag_regression(
     ridge: float = 0.0,
     lasso: float = 0.0,
     fit_intercept: bool = True,
+    predictors: ArrayLike | None = None,
     exog: ArrayLike | None = None,
 ) -> LagRegression:
     """Regress a series on its own lags.
@@ -480,14 +483,15 @@ def lag_regression(
     - ``fourier=(365.25, 3)`` adds 3 sine and cosine pairs of that period.
     - ``ridge`` or ``lasso`` set a penalty. Lasso drops weak lags.
 
-    ``exog`` holds outside regressors, one row per observation.
+    ``predictors`` holds outside regressors, one row per observation.
     Forecasting then needs their future values.
     """
     y = _series(y)
     terms = _lag_terms(lags, rolling_means, trend, seasonal_dummies, fourier, ridge, lasso, fit_intercept)
-    past = np.empty((0, 0)) if exog is None else _matrix(exog)
-    if exog is not None and past.shape[0] != len(y):
-        raise ValueError(f"exog has {past.shape[0]} rows but y has {len(y)} values")
+    predictors = _predictors(predictors, exog)
+    past = np.empty((0, 0)) if predictors is None else _matrix(predictors)
+    if predictors is not None and past.shape[0] != len(y):
+        raise ValueError(f"predictors has {past.shape[0]} rows but y has {len(y)} values")
     model = _internal.lag_regression(
         y,
         terms["lags"],
@@ -500,7 +504,11 @@ def lag_regression(
         _flat(past),
         past.shape[1],
     )
-    return LagRegression(model, len(y))
+    result = LagRegression(model, len(y))
+    if exog is not None:
+        # Preserve coefficient keys for callers using the legacy keyword.
+        result.terms = [name.replace("predictor_", "exog_") for name in result.terms]
+    return result
 
 
 def lag_regression_forecast(
@@ -515,16 +523,20 @@ def lag_regression_forecast(
     ridge: float = 0.0,
     lasso: float = 0.0,
     fit_intercept: bool = True,
+    predictors: ArrayLike | None = None,
+    future_predictors: ArrayLike | None = None,
     exog: ArrayLike | None = None,
     exog_future: ArrayLike | None = None,
     level: float = 95.0,
 ) -> Forecast:
     """Fit :func:`lag_regression` and forecast in one call. The options
-    are the same. ``exog`` and ``exog_future`` go together."""
-    if (exog is None) != (exog_future is None):
-        raise ValueError("`exog` and `exog_future` go together")
-    if exog is None and steps is None:
-        raise ValueError("`steps` is required without `exog_future`")
+    are the same. ``predictors`` and ``future_predictors`` go together."""
+    predictors = _predictors(predictors, exog)
+    future_predictors = _predictors(future_predictors, exog_future, future=True)
+    if (predictors is None) != (future_predictors is None):
+        raise ValueError("`predictors` and `future_predictors` go together")
+    if predictors is None and steps is None:
+        raise ValueError("`steps` is required without `future_predictors`")
     model = lag_regression(
         y,
         lags=lags,
@@ -535,9 +547,9 @@ def lag_regression_forecast(
         ridge=ridge,
         lasso=lasso,
         fit_intercept=fit_intercept,
-        exog=exog,
+        predictors=predictors,
     )
-    return model.forecast(steps, exog_future=exog_future, level=level)
+    return model.forecast(steps, future_predictors=future_predictors, level=level)
 
 
 def auto_arima_forecast(

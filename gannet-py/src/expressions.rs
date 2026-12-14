@@ -310,6 +310,9 @@ struct ForecastKwargs {
     /// The model, for the general `forecast` expression.
     #[serde(default)]
     model: Option<core::ModelSpec>,
+    /// One future column per historical predictor, in the same order.
+    #[serde(default)]
+    future_predictors: Vec<Vec<f64>>,
 }
 
 impl ForecastKwargs {
@@ -323,7 +326,7 @@ impl ForecastKwargs {
 /// One row per step ahead. The first field is the future timestamp when
 /// `by` was given, and the step number (1, 2, …) when it was not.
 fn forecast_fields(input_fields: &[Field], kwargs: ForecastKwargs) -> PolarsResult<Field> {
-    let index = match input_fields.get(1) {
+    let index = match input_fields.get(1 + kwargs.future_predictors.len()) {
         Some(by) => Field::new(index_name(&kwargs, by.name()), by.dtype().clone()),
         None => Field::new("step".into(), DataType::UInt32),
     };
@@ -370,14 +373,34 @@ fn floats_series(name: &str, values: Vec<f64>) -> Series {
 /// Forecast with the model the kwargs name.
 #[polars_expr(output_type_func_with_kwargs=forecast_fields)]
 fn forecast(inputs: &[Series], kwargs: ForecastKwargs) -> PolarsResult<Series> {
-    let prepared = prepare(inputs, kwargs.every.as_deref())?;
+    let arity = 1 + kwargs.future_predictors.len();
+    polars_ensure!(inputs.len() == arity + usize::from(kwargs.every.is_some()),
+        ComputeError: "expected one historical column per future predictor");
+    let plan = Plan::new(inputs.get(arity), kwargs.every.as_deref(), inputs[0].len())?;
+    let y = Values::strict(&plan.sorted(&inputs[0])?)?;
+    let prepared = Prepared { y, plan };
     let model = kwargs
         .model
         .as_ref()
         .ok_or_else(|| compute_error("missing the model".into()))?;
-    let forecast = model
-        .forecast(&prepared.y, kwargs.steps, kwargs.level)
-        .map_err(compute_error)?;
+    let forecast = if arity == 1 {
+        model.forecast(&prepared.y, kwargs.steps, kwargs.level)
+    } else {
+        let columns = inputs[1..arity]
+            .iter()
+            .map(|column| Values::strict(&prepared.plan.sorted(column)?))
+            .collect::<PolarsResult<Vec<_>>>()?;
+        let predictors: Vec<&[f64]> = columns.iter().map(|c| &**c).collect();
+        let future: Vec<&[f64]> = kwargs.future_predictors.iter().map(Vec::as_slice).collect();
+        model.arima_with_predictors(
+            &prepared.y,
+            &predictors,
+            &future,
+            kwargs.steps,
+            kwargs.level,
+        )
+    }
+    .map_err(compute_error)?;
     forecast_series(&prepared, &kwargs, forecast)
 }
 

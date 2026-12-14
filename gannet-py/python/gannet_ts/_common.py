@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -53,3 +54,15 @@ def _matrix(x: ArrayLike, columns: int | None = None) -> Array:
 def _flat(x: np.ndarray) -> Array:
     """Column after column, the layout the extension reads."""
     return np.ascontiguousarray(x.ravel(order="F"))
+
+
+def _predictors(
+    current: ArrayLike | None, legacy: ArrayLike | None, *, future: bool = False
+) -> ArrayLike | None:
+    if legacy is None:
+        return current
+    old, new = ("exog_future", "future_predictors") if future else ("exog", "predictors")
+    if current is not None:
+        raise TypeError(f"pass only one of {new} and {old}")
+    warnings.warn(f"{old} is deprecated. Use {new} instead.", DeprecationWarning, stacklevel=3)
+    return legacy

@@ -33,6 +33,7 @@ datasets = []
 # Apache Arrow and Polars adapters. Both wrap `models` routines.
 arrow   = ["models", "dep:arrow"]
 polars  = ["models", "dep:polars"]
+polars-lazy = ["polars", "polars/lazy", "polars/dtype-struct"]
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }

@@ -11,7 +11,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from gannet_ts import _internal, _spec
-from gannet_ts._common import Array, Decomposition, _flat, _matrix, _series
+from gannet_ts._common import Array, Decomposition, _flat, _matrix, _predictors, _series
 
 
 def _run(name: str, y: ArrayLike, **fields: Any) -> dict[str, Any]:
@@ -381,34 +381,43 @@ class HeteroskedasticityResult:
     reject_homoskedasticity: bool
 
 
-def _against(name: str, residuals: ArrayLike, exog: ArrayLike, **fields: Any) -> dict[str, Any]:
-    residuals, exog = _series(residuals), _matrix(exog)
-    if exog.shape[0] != len(residuals):
-        raise ValueError(f"exog has {exog.shape[0]} rows but there are {len(residuals)} residuals")
-    spec = _spec.test(name, n_series=exog.shape[1] + 1, **fields)
-    return _internal.run_test(json.dumps(spec), residuals, _flat(exog), exog.shape[1])
+def _against(name: str, residuals: ArrayLike, predictors: ArrayLike, **fields: Any) -> dict[str, Any]:
+    residuals, predictors = _series(residuals), _matrix(predictors)
+    if predictors.shape[0] != len(residuals):
+        raise ValueError(f"predictors has {predictors.shape[0]} rows but there are {len(residuals)} residuals")
+    spec = _spec.test(name, n_series=predictors.shape[1] + 1, **fields)
+    return _internal.run_test(json.dumps(spec), residuals, _flat(predictors), predictors.shape[1])
 
 
 def breusch_pagan(
-    residuals: ArrayLike, exog: ArrayLike, *, form: str = "koenker"
+    residuals: ArrayLike, predictors: ArrayLike | None = None, *,
+    form: str = "koenker", exog: ArrayLike | None = None,
 ) -> HeteroskedasticityResult:
     """Breusch-Pagan test: does the variance of the residuals move with
     the regressors?
 
-    ``exog`` holds the regressors, one per column, without a constant.
+    ``predictors`` holds the regressors, one per column, without a constant.
     ``form`` is ``"koenker"`` (the studentized version, the default in
     statsmodels' ``het_breuschpagan`` and R's ``bptest``) or
     ``"original"``, which is right only for normal errors.
     """
-    return HeteroskedasticityResult(**_against("breusch_pagan", residuals, exog, form=form))
+    predictors = _predictors(predictors, exog)
+    if predictors is None:
+        raise TypeError("predictors is required")
+    return HeteroskedasticityResult(**_against("breusch_pagan", residuals, predictors, form=form))
 
 
-def white(residuals: ArrayLike, exog: ArrayLike) -> HeteroskedasticityResult:
+def white(
+    residuals: ArrayLike, predictors: ArrayLike | None = None, *, exog: ArrayLike | None = None
+) -> HeteroskedasticityResult:
     """White's test for heteroskedasticity. Like :func:`breusch_pagan`,
     with the squares and cross-products of the regressors added, so it
     also catches a variance that depends on them in a curved way.
     Matches statsmodels' ``het_white``."""
-    return HeteroskedasticityResult(**_against("white", residuals, exog))
+    predictors = _predictors(predictors, exog)
+    if predictors is None:
+        raise TypeError("predictors is required")
+    return HeteroskedasticityResult(**_against("white", residuals, predictors))
 
 
 def arch_lm(residuals: ArrayLike, *, lags: int | None = None) -> ArchLmResult:

@@ -296,12 +296,18 @@ fc = model.forecast(14)
 fc99 = model.forecast(14, level=99)
 
 # Outside regressors need their future values. Their row count sets the steps.
-model = gt.lag_regression(y, lags=[1], exog=promo)
-fc = model.forecast(exog_future=next_promo)
+model = gt.lag_regression(y, lags=[1], predictors=promo)
+fc = model.forecast(future_predictors=next_promo)
 
 # Fit and forecast in one call.
 fc = gt.lag_regression_forecast(y, 12, lags=[1, 2, 12])
 ```
+
+Use `predictors` and `future_predictors` in new code. The old lag regression
+keywords `exog` and `exog_future` still work with a deprecation warning.
+The new coefficient names start at `predictor_0`. Fitting with `exog`
+keeps the old `exog_0` names. The Breusch-Pagan and White tests also
+accept `predictors` in place of `exog`.
 
 `detect_period` reads the period off peaks in the autocorrelation. It
 is a heuristic, so check its answer before relying on it.
@@ -408,6 +414,20 @@ forecasts = (
       .collect()
 )
 # store | month | mean | lower | upper, with `month` holding future dates
+```
+
+For ARIMA with predictors, supply a Polars DataFrame with one row per
+future step in chronological order. Gannet matches the columns by name.
+Grouped forecasts use the same schedule for each group.
+
+```python
+future = pl.DataFrame({"holiday": [0, 0, 1], "promo": [0, 1, 1]})
+forecast = history.select(
+    gp.arima_forecast(
+        "sales", order=(1, 1, 1), steps=future.height,
+        predictors=["holiday", "promo"], future_predictors=future,
+    ).alias("fc")
+).unnest("fc")
 ```
 
 Every forecast in the table above has an expression with the same

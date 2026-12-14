@@ -181,13 +181,18 @@ def _forecast(
     level: float,
     lag: _spec.Spec | None = None,
     model: _spec.Spec | None = None,
+    predictors: tuple[str, ...] = (),
+    future_predictors: list[list[float]] | None = None,
 ) -> pl.Expr:
     if by is not None and every is None:
         raise ValueError("a forecast with `by` also needs `every`, to date the forecast rows")
+    args = _args(value, by, every)
+    if predictors:
+        args[1:1] = [pl.col(column) for column in predictors]
     return register_plugin_function(
         plugin_path=_LIB,
         function_name=name,
-        args=_args(value, by, every),
+        args=args,
         kwargs={
             "every": every,
             "index": None if by is None else _expr(by).meta.output_name(),
@@ -196,6 +201,7 @@ def _forecast(
             "level": level,
             "lag": lag,
             "model": model,
+            "future_predictors": future_predictors or [],
         },
         changes_length=True,
     )
@@ -554,6 +560,8 @@ def arima_forecast(
     *,
     steps: int,
     order: tuple[int, int, int],
+    predictors: Iterable[str] | None = None,
+    future_predictors: pl.DataFrame | None = None,
     seasonal_order: tuple[int, int, int, int] | None = None,
     include_constant: bool = True,
     method: str = "css",
@@ -563,11 +571,34 @@ def arima_forecast(
 ) -> pl.Expr:
     """Fit an ARIMA model of a given order and forecast ``steps``
     ahead. ``order`` is ``(p, d, q)`` and ``seasonal_order`` is ``(P,
-    D, Q, period)``. See :func:`gannet_ts.arima_forecast`."""
-    return forecast(
-        value, "arima", steps=steps, by=by, every=every, level=level,
+    D, Q, period)``. For ARIMAX, supply historical column names in
+    ``predictors`` and the same columns in ``future_predictors``, one row
+    per step in forecast order. Groups share the future schedule.
+    """
+    if (predictors is None) != (future_predictors is None):
+        raise ValueError("predictors and future_predictors go together")
+    names: tuple[str, ...] = ()
+    future: list[list[float]] = []
+    if predictors is not None and future_predictors is not None:
+        names = (predictors,) if isinstance(predictors, str) else tuple(predictors)
+        if not names or len(set(names)) != len(names):
+            raise ValueError("predictors must contain distinct column names")
+        if future_predictors.height != steps:
+            raise ValueError("future_predictors must have one row per forecast step")
+        for name in names:
+            if name not in future_predictors:
+                raise ValueError(f"future_predictors is missing {name!r}")
+            values = future_predictors[name].cast(pl.Float64)
+            if values.null_count() or not values.is_finite().all():
+                raise ValueError(f"future_predictors column {name!r} must be finite")
+            future.append(values.to_list())
+    spec = _spec.model_spec("arima", dict(
         order=order, seasonal_order=seasonal_order,
         include_constant=include_constant, method=method,
+    ))
+    return _forecast(
+        "forecast", value, by, every, 0, steps, level, model=spec,
+        predictors=names, future_predictors=future,
     )
 
 

@@ -138,7 +138,7 @@ impl LagSpec {
 
 impl LagSpec {
     /// A name for each coefficient, in the order the fit returns them.
-    pub fn term_names(&self, n_exog: usize) -> Vec<String> {
+    pub fn term_names(&self, n_predictors: usize) -> Vec<String> {
         let mut names: Vec<String> = self.lags.iter().map(|k| format!("lag_{k}")).collect();
         names.extend(
             self.rolling_means
@@ -156,7 +156,7 @@ impl LagSpec {
             }
             names.push(format!("cos_{j}"));
         }
-        names.extend((0..n_exog).map(|i| format!("exog_{i}")));
+        names.extend((0..n_predictors).map(|i| format!("predictor_{i}")));
         names
     }
 }
@@ -164,17 +164,17 @@ impl LagSpec {
 /// Fit a regression on lags.
 pub fn lag_regression(
     y: &[f64],
-    exog: &[&[f64]],
+    predictors: &[&[f64]],
     spec: &LagSpec,
 ) -> Result<LagRegressionFit, String> {
-    gannet::lag_regression_with_predictors(y, exog, spec.opts()?).map_err(|e| e.to_string())
+    gannet::lag_regression_with_predictors(y, predictors, spec.opts()?).map_err(|e| e.to_string())
 }
 
 /// Forecast from a fitted lag regression. With outside regressors the
-/// number of steps is the length of `exog_future`'s columns.
+/// number of steps is the length of `future_predictors`'s columns.
 pub fn lag_forecast(
     fit: &LagRegressionFit,
-    exog_future: &[&[f64]],
+    future_predictors: &[&[f64]],
     steps: usize,
     level: f64,
 ) -> Result<ForecastResult, String> {
@@ -182,7 +182,7 @@ pub fn lag_forecast(
     if fit.n_predictors == 0 {
         fit.forecast_with_intervals(steps, alpha)
     } else {
-        fit.forecast_intervals_with_predictors(exog_future, alpha)
+        fit.forecast_intervals_with_predictors(future_predictors, alpha)
     }
     .map_err(|e| e.to_string())
 }
@@ -595,6 +595,20 @@ impl ModelSpec {
 
     fn mode(&self, default: DecomposeMode) -> Result<DecomposeMode, String> {
         self.seasonal.as_deref().map_or(Ok(default), decompose_mode)
+    }
+
+    pub fn arima_with_predictors(
+        &self,
+        y: &[f64],
+        predictors: &[&[f64]],
+        future: &[&[f64]],
+        steps: usize,
+        level: f64,
+    ) -> Result<ForecastResult, String> {
+        let alpha = alpha(level)?;
+        let fit = gannet::arima_with_predictors(y, predictors, self.arima_opts()?).map_err(text)?;
+        fit.try_forecast_with_intervals(steps, future, alpha)
+            .map_err(text)
     }
 
     fn arima_opts(&self) -> Result<ArimaOpts, String> {
@@ -1862,12 +1876,12 @@ pub fn test(spec: &TestSpec, series: &[&[f64]]) -> Result<Vec<(&'static str, Val
             normality(diagnostics::kolmogorov_smirnov(y, spec.mean, spec.std_dev))
         }
         "breusch_pagan" | "white" => {
-            let exog = &series[1..];
-            if exog.is_empty() {
+            let predictors = &series[1..];
+            if predictors.is_empty() {
                 return Err(format!("{} needs at least one regressor", spec.test));
             }
             let r = if spec.test == "white" {
-                diagnostics::white(y, exog)
+                diagnostics::white(y, predictors)
             } else {
                 let form = match spec.form.as_str() {
                     "koenker" => BreuschPaganForm::Koenker,
@@ -1878,7 +1892,7 @@ pub fn test(spec: &TestSpec, series: &[&[f64]]) -> Result<Vec<(&'static str, Val
                         ))
                     }
                 };
-                diagnostics::breusch_pagan(y, exog, form)
+                diagnostics::breusch_pagan(y, predictors, form)
             };
             vec![
                 Float(r.statistic),

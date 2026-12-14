@@ -202,7 +202,7 @@ impl LagModel {
     }
 
     /// Number of outside regressors.
-    fn n_exog(&self) -> usize {
+    fn n_predictors(&self) -> usize {
         self.fit.n_predictors
     }
 
@@ -211,17 +211,18 @@ impl LagModel {
         regression_output(py, &self.fit.regression)
     }
 
-    /// `(mean, lower, upper)` forecasts. `exog_future` is flattened
+    /// `(mean, lower, upper)` forecasts. `future_predictors` is flattened
     /// column by column.
     fn forecast<'py>(
         &self,
         py: Python<'py>,
         steps: usize,
         level: f64,
-        exog_future: PyReadonlyArray1<'py, f64>,
+        future_predictors: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<(Array<'py>, Array<'py>, Array<'py>)> {
-        let exog_future = columns(exog_future.as_slice()?, self.fit.n_predictors)?;
-        let f = core::lag_forecast(&self.fit, &exog_future, steps, level).map_err(value_error)?;
+        let future_predictors = columns(future_predictors.as_slice()?, self.fit.n_predictors)?;
+        let f =
+            core::lag_forecast(&self.fit, &future_predictors, steps, level).map_err(value_error)?;
         Ok((
             f.mean.into_pyarray(py),
             f.lower.into_pyarray(py),
@@ -242,8 +243,8 @@ fn lag_regression(
     fourier: (f64, usize),
     penalties: (f64, f64),
     fit_intercept: bool,
-    exog: PyReadonlyArray1<'_, f64>,
-    n_exog: usize,
+    predictors: PyReadonlyArray1<'_, f64>,
+    n_predictors: usize,
 ) -> PyResult<LagModel> {
     let spec = core::LagSpec {
         lags,
@@ -256,11 +257,11 @@ fn lag_regression(
         lasso: penalties.1,
         fit_intercept,
     };
-    let exog = columns(exog.as_slice()?, n_exog)?;
-    let fit = core::lag_regression(y.as_slice()?, &exog, &spec).map_err(value_error)?;
+    let predictors = columns(predictors.as_slice()?, n_predictors)?;
+    let fit = core::lag_regression(y.as_slice()?, &predictors, &spec).map_err(value_error)?;
     Ok(LagModel {
         fit,
-        terms: spec.term_names(n_exog),
+        terms: spec.term_names(n_predictors),
     })
 }
 
