@@ -156,7 +156,7 @@ cargo run --release --example arima_workflow
 | `holt_winters` | Simple, Holt, and seasonal exponential smoothing | AirPassengers |
 | `box_cox_workflow` | Choosing λ, a SARIMA fit, and back-transformed intervals | AirPassengers |
 | `arima_workflow` | Fit, diagnose, forecast, then `auto_arima` | simulated |
-| `arimax` | ARIMA with outside regressors | simulated |
+| `arimax` | ARIMA with outside predictors | simulated |
 | `stationarity` | KPSS, `ndiffs`, and `nsdiffs` | simulated |
 | `loess_smoothing` | LOESS spans and degrees against a known curve | simulated |
 | `catch22_features` | catch22 fingerprints of four kinds of signal | simulated |
@@ -213,7 +213,7 @@ Cylinder-Bell-Funnel set for clustering. See the
   any forecaster (ARIMA, exponential smoothing, Theta, drift) and puts
   the seasonal pattern back onto its forecasts.
 - **ARIMA / SARIMA / ARIMAX** — full ARIMA(p, d, q) and seasonal
-  SARIMA(p, d, q)(P, D, Q)[m] with optional exogenous regressors;
+  SARIMA(p, d, q)(P, D, Q)[m] with optional predictors;
   three estimation paths (CSS, Kalman MLE, CSS-ML), point forecasts,
   Gaussian prediction intervals, and AIC / AICc / BIC.
 - **`auto_arima`** — Hyndman-Khandakar stepwise model selection with
@@ -1041,7 +1041,7 @@ code, roughly ordered by user-visible impact:
   O(r³) / O(r²) to one order lower. Net result: gannet is now
   **faster than R's `arima`** on the SARIMA airline model (10.3 ms
   vs 16.2 ms at n=144).
-- ~~**Joint ARIMAX MLE.**~~ Done. `arima_with_exog` now fits
+- ~~**Joint ARIMAX MLE.**~~ Done. `arima_with_predictors` now fits
   `(β₀, β, φ, Φ, θ, Θ)` jointly against one likelihood, same approach
   R's `arima(xreg=)` and statsmodels' SARIMAX take. Two-stage seed
   (OLS for β, HR for φ/θ) still feeds the optimiser. Cost: ~2× slower

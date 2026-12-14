@@ -242,12 +242,12 @@ receives each fold’s training rows. Forecasting uses future columns from the
 training cutoff through the test end, including any gap.
 
 ```rust,no_run
-use gannet::{arima_with_exog, backtest_with_exog, ArimaOpts};
+use gannet::{arima_with_predictors, backtest_with_predictors, ArimaOpts};
 # use gannet::splitters::ExpandingWindowSplit;
 # let (y, x) = (vec![0.0; 120], vec![0.0; 120]);
 let cv = ExpandingWindowSplit::new(48, 12).with_gap(2);
-let bt = backtest_with_exog(&y, &[&x], cv.split_iter(y.len()), Some(0.05),
-    |train, columns| arima_with_exog(train, columns, ArimaOpts::new(1, 0, 0)))?;
+let bt = backtest_with_predictors(&y, &[&x], cv.split_iter(y.len()), Some(0.05),
+    |train, columns| arima_with_predictors(train, columns, ArimaOpts::new(1, 0, 0)))?;
 # Ok::<(), gannet::BacktestError<gannet::ArimaError>>(())
 ```
 
@@ -259,8 +259,8 @@ to pool by distance from training when folds have gaps.
 `split(n)` takes the series length and returns a `Vec<Split>`,
 earliest fold first. A `Split` holds two index ranges, `train` and
 `test`, and `fold.slices(&y)` turns them into slices. The ranges work
-on anything indexed like the series, so you can slice exogenous
-regressors with the same fold:
+on anything indexed like the series, so you can slice predictor
+columns with the same fold:
 
 {{#tabs global="api" }}
 {{#tab name="Rust" }}

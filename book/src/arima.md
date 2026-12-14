@@ -1,6 +1,6 @@
 # ARIMA / SARIMA / ARIMAX
 
-Use [`arima`] to fit a series from its own history. Use [`arima_with_exog`]
+Use [`arima`] to fit a series from its own history. Use [`arima_with_predictors`]
 to include external predictors. Both accept seasonal orders through
 `ArimaOpts::seasonal` and support the three estimation methods below.
 
@@ -71,7 +71,7 @@ assert_eq!(bands.upper.len(), 24);
 ```
 
 For ARIMAX, pass one training column per predictor, each of length `y.len()`.
-Use `forecast_exog` or `forecast_intervals_exog` with future columns in
+Use `forecast_with_predictors` or `forecast_intervals_with_predictors` with future columns in
 the same order. Each future column must contain one value per forecast step.
 Use `try_forecast(steps, future)` or `try_forecast_with_intervals(steps, future, alpha)`
 to handle missing columns, incorrect lengths, or non-finite values as errors.
@@ -84,7 +84,7 @@ zero-filled columns to forecast a scenario with zero predictor values.
 | --- | --- |
 | `phi`, `theta` | AR / MA coefficients. |
 | `seasonal_phi`, `seasonal_theta` | Seasonal AR / MA coefficients. |
-| `beta` | Exogenous-regressor coefficients (empty for `arima`). |
+| `beta` | Predictor coefficients (empty for `arima`). |
 | `intercept` | Mean of the differenced series when a constant is included. For ARIMAX, the level intercept from the joint fit. Differencing makes that intercept unidentifiable. |
 | `*_se` | Standard errors from the numerical Hessian of the objective the fit minimised: the conditional sum of squares for CSS, the Kalman likelihood otherwise. |
 | `sigma2` | Innovation variance. For CSS, the sum of squared innovations over the observations the recursion doesn't condition on. Otherwise the Kalman filter's estimate. |
@@ -97,17 +97,17 @@ zero-filled columns to forecast a scenario with zero predictor values.
 `fit.ljung_box(lags)` returns a Ljung-Box test on the residuals, with
 χ² degrees of freedom reduced by `p + q + P + Q`.
 
-## ARIMAX (exogenous regressors)
+## ARIMAX (predictors)
 
 ```rust,no_run
-use gannet::{arima_with_exog, ArimaOpts};
+use gannet::{arima_with_predictors, ArimaOpts};
 
 let temp:     Vec<f64> = vec![/* ... */];
 let humidity: Vec<f64> = vec![/* ... */];
-let exog: &[&[f64]] = &[&temp, &humidity];
+let predictors: &[&[f64]] = &[&temp, &humidity];
 
-let fit = arima_with_exog(&y, exog, ArimaOpts::new(1, 1, 1))?;
-// fit.beta has length 2 (one entry per exog column).
+let fit = arima_with_predictors(&y, predictors, ArimaOpts::new(1, 1, 1))?;
+// fit.beta has length 2 (one entry per predictor column).
 
 let temp_future:     Vec<f64> = vec![/* ... */];
 let humidity_future: Vec<f64> = vec![/* ... */];
@@ -127,4 +127,4 @@ optimiser failure (`OptimizationFailed`), and ill-conditioned Kalman
 states.
 
 [`arima`]: https://docs.rs/gannet/latest/gannet/models/arima/fn.arima.html
-[`arima_with_exog`]: https://docs.rs/gannet/latest/gannet/models/arima/fn.arima_with_exog.html
+[`arima_with_predictors`]: https://docs.rs/gannet/latest/gannet/models/arima/fn.arima_with_predictors.html

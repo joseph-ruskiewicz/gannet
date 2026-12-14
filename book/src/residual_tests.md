@@ -73,8 +73,8 @@ let wh = white(&resid, &[&time, &x]);
 | Function | Regresses squared residuals on | Catches |
 | --- | --- | --- |
 | `arch_lm(resid, lags)` | their own lags | volatility clustering |
-| `breusch_pagan(resid, exog, form)` | the variables in `exog` | variance that rises or falls with them |
-| `white(resid, exog)` | those variables, their squares, and cross-products | variance that depends on them in any smooth way |
+| `breusch_pagan(resid, predictors, form)` | the variables in `predictors` | variance that rises or falls with them |
+| `white(resid, predictors)` | those variables, their squares, and cross-products | variance that depends on them in any smooth way |
 
 Each returns a `HeteroskedasticityTest` with `statistic`, `p_value`,
 `df`, and `reject_homoskedasticity`.
@@ -84,7 +84,7 @@ ARIMA or Holt-Winters fit. `lags` of `None` uses `min(10, n / 5)`. A
 rejection says fixed-width prediction intervals will be too narrow in
 noisy spells and too wide in calm ones.
 
-`breusch_pagan` and `white` take `exog` as a list of columns, each as
+`breusch_pagan` and `white` take `predictors` as a list of columns, each as
 long as the residuals. Leave out the constant; it's added for you.
 Useful columns are the regressors of an ARIMAX model, the fitted
 values, or a time index. Columns that are constant or exact
@@ -105,5 +105,5 @@ All three match statsmodels: `het_arch`, `het_breuschpagan`, and
 
 When a test can't run (too few points, a constant series, a non-finite
 value), the numbers are `NaN` and the decision is false.
-`breusch_pagan` and `white` panic if a column of `exog` isn't the same
+`breusch_pagan` and `white` panic if a column of `predictors` isn't the same
 length as the residuals.

@@ -8,7 +8,7 @@
 //!
 //! The options add rolling means, a trend, seasonal dummies, and
 //! Fourier terms, and can fit by ridge or lasso.
-//! [`lag_regression_with_exog`] adds outside regressors, known for the
+//! [`lag_regression_with_predictors`] adds outside predictors, known for the
 //! forecast period.
 //!
 //! [`lag_matrix`](crate::transforms::features::lag_matrix) is the
@@ -34,7 +34,7 @@ pub enum Penalty {
     Lasso(f64),
 }
 
-/// Options for [`lag_regression`] and [`lag_regression_with_exog`].
+/// Options for [`lag_regression`] and [`lag_regression_with_predictors`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct LagRegressionOpts {
     /// The lags to regress on, each at least 1, with no repeats.
@@ -217,12 +217,12 @@ impl TimeTerms {
 }
 
 /// A fitted lag regression, from [`lag_regression`] or
-/// [`lag_regression_with_exog`].
+/// [`lag_regression_with_predictors`].
 #[derive(Debug, Clone)]
 pub struct LagRegressionFit {
     /// The underlying regression. Its coefficients come in this order:
     /// the lags as given, the rolling means, the trend, the seasonal
-    /// dummies, the Fourier terms, then the outside regressors. Its
+    /// dummies, the Fourier terms, then the outside predictors. Its
     /// `fitted` and `residuals` start at the first observation with a
     /// full history, index `max(lags, rolling windows)`.
     pub regression: RegressionFit,
@@ -232,8 +232,8 @@ pub struct LagRegressionFit {
     pub rolling_means: Vec<usize>,
     /// Number of trend, seasonal-dummy, and Fourier columns.
     pub n_time_terms: usize,
-    /// Number of outside regressors.
-    pub n_exog: usize,
+    /// Number of outside predictors.
+    pub n_predictors: usize,
     time_terms: TimeTerms,
     /// Length of the fitted series: the time index of the first
     /// forecast.
@@ -251,20 +251,20 @@ impl LagRegressionFit {
     ///
     /// [`RegressionError::ColumnCount`] when the model has outside
     /// regressors, which need future values: use
-    /// [`forecast_exog`](Self::forecast_exog).
+    /// [`forecast_with_predictors`](Self::forecast_with_predictors).
     pub fn forecast(&self, steps: usize) -> Result<Vec<f64>, RegressionError> {
-        if self.n_exog > 0 {
+        if self.n_predictors > 0 {
             return Err(RegressionError::ColumnCount {
-                expected: self.n_exog,
+                expected: self.n_predictors,
                 got: 0,
             });
         }
         Ok(self.recurse(steps, &[]))
     }
 
-    /// Forecast with future values of the outside regressors.
+    /// Forecast with future values of the predictors.
     ///
-    /// `exog_future` holds one column per regressor, in the order used
+    /// `future_predictors` holds one column per predictor, in the order used
     /// to fit. Their shared length is the number of steps.
     ///
     /// # Errors
@@ -272,9 +272,12 @@ impl LagRegressionFit {
     /// [`RegressionError::ColumnCount`] for the wrong number of columns,
     /// [`RegressionError::LengthMismatch`] when they differ in length,
     /// and [`RegressionError::NonFinite`] for a `NaN` or infinity.
-    pub fn forecast_exog(&self, exog_future: &[&[f64]]) -> Result<Vec<f64>, RegressionError> {
-        let steps = self.check_future(exog_future)?;
-        Ok(self.recurse(steps, exog_future))
+    pub fn forecast_with_predictors(
+        &self,
+        future_predictors: &[&[f64]],
+    ) -> Result<Vec<f64>, RegressionError> {
+        let steps = self.check_future(future_predictors)?;
+        Ok(self.recurse(steps, future_predictors))
     }
 
     /// Forecast with `(1 − alpha)` prediction intervals: `alpha = 0.05`
@@ -301,29 +304,45 @@ impl LagRegressionFit {
         Ok(self.with_intervals(self.forecast(steps)?, alpha))
     }
 
-    /// Forecast with outside regressors and prediction intervals. The
+    /// Forecast with outside predictors and prediction intervals. The
     /// intervals take the future regressor values as known.
     ///
     /// # Errors
     ///
-    /// As [`forecast_exog`](Self::forecast_exog).
+    /// As [`forecast_with_predictors`](Self::forecast_with_predictors).
+    pub fn forecast_intervals_with_predictors(
+        &self,
+        future_predictors: &[&[f64]],
+        alpha: f64,
+    ) -> Result<ForecastResult, RegressionError> {
+        Ok(self.with_intervals(self.forecast_with_predictors(future_predictors)?, alpha))
+    }
+
+    /// Renamed to [`Self::forecast_with_predictors`].
+    #[deprecated(note = "renamed to `forecast_with_predictors`")]
+    pub fn forecast_exog(&self, exog_future: &[&[f64]]) -> Result<Vec<f64>, RegressionError> {
+        self.forecast_with_predictors(exog_future)
+    }
+
+    /// Renamed to [`Self::forecast_intervals_with_predictors`].
+    #[deprecated(note = "renamed to `forecast_intervals_with_predictors`")]
     pub fn forecast_intervals_exog(
         &self,
         exog_future: &[&[f64]],
         alpha: f64,
     ) -> Result<ForecastResult, RegressionError> {
-        Ok(self.with_intervals(self.forecast_exog(exog_future)?, alpha))
+        self.forecast_intervals_with_predictors(exog_future, alpha)
     }
 
-    fn check_future(&self, exog_future: &[&[f64]]) -> Result<usize, RegressionError> {
-        if exog_future.len() != self.n_exog {
+    fn check_future(&self, future_predictors: &[&[f64]]) -> Result<usize, RegressionError> {
+        if future_predictors.len() != self.n_predictors {
             return Err(RegressionError::ColumnCount {
-                expected: self.n_exog,
-                got: exog_future.len(),
+                expected: self.n_predictors,
+                got: future_predictors.len(),
             });
         }
-        let steps = exog_future.first().map_or(0, |c| c.len());
-        for column in exog_future {
+        let steps = future_predictors.first().map_or(0, |c| c.len());
+        for column in future_predictors {
             if column.len() != steps {
                 return Err(RegressionError::LengthMismatch {
                     expected: steps,
@@ -339,11 +358,11 @@ impl LagRegressionFit {
 
     /// The recursion: history is the stored tail followed by the
     /// forecasts made so far.
-    fn recurse(&self, steps: usize, exog_future: &[&[f64]]) -> Vec<f64> {
+    fn recurse(&self, steps: usize, future_predictors: &[&[f64]]) -> Vec<f64> {
         let coefficients = &self.regression.coefficients;
         let (lag_b, rest) = coefficients.split_at(self.lags.len());
         let (roll_b, rest) = rest.split_at(self.rolling_means.len());
-        let (time_b, exog_b) = rest.split_at(self.n_time_terms);
+        let (time_b, predictor_b) = rest.split_at(self.n_time_terms);
         let time_columns = self.time_terms.columns(steps, self.n_obs);
         let mut history = self.tail.clone();
         history.reserve(steps);
@@ -359,7 +378,7 @@ impl LagRegressionFit {
             for (column, b) in time_columns.iter().zip(time_b) {
                 value += b * column[h];
             }
-            for (column, b) in exog_future.iter().zip(exog_b) {
+            for (column, b) in future_predictors.iter().zip(predictor_b) {
                 value += b * column[h];
             }
             history.push(value);
@@ -488,19 +507,29 @@ pub fn lag_regression(
     y: &[f64],
     opts: LagRegressionOpts,
 ) -> Result<LagRegressionFit, RegressionError> {
-    lag_regression_with_exog(y, &[], opts)
+    lag_regression_with_predictors(y, &[], opts)
 }
 
-/// [`lag_regression`] with outside regressors.
+/// Renamed to [`lag_regression_with_predictors`].
+#[deprecated(note = "renamed to `lag_regression_with_predictors`")]
+pub fn lag_regression_with_exog(
+    y: &[f64],
+    exog: &[&[f64]],
+    opts: LagRegressionOpts,
+) -> Result<LagRegressionFit, RegressionError> {
+    lag_regression_with_predictors(y, exog, opts)
+}
+
+/// [`lag_regression`] with outside predictors.
 ///
-/// `exog` holds one column per regressor, each as long as `y`. The
+/// `predictors` holds one column per predictor, each as long as `y`. The
 /// value in row `t` is the one that goes with `y[t]`, so to forecast,
-/// the regressors have to be known for the forecast period: holidays,
+/// the predictors have to be known for the forecast period: holidays,
 /// planned prices, or anything else fixed in advance. Pass those to
-/// [`forecast_exog`](LagRegressionFit::forecast_exog).
+/// [`forecast_with_predictors`](LagRegressionFit::forecast_with_predictors).
 ///
 /// ```
-/// use gannet::models::regressors::{lag_regression_with_exog, LagRegressionOpts};
+/// use gannet::models::regressors::{lag_regression_with_predictors, LagRegressionOpts};
 ///
 /// // Sales follow last month's sales and this month's promotion flag.
 /// let promo: Vec<f64> = (0..48).map(|t| if t % 6 == 0 { 1.0 } else { 0.0 }).collect();
@@ -508,10 +537,10 @@ pub fn lag_regression(
 /// for t in 1..48 {
 ///     sales.push(4.0 + 0.6 * sales[t - 1] + 3.0 * promo[t] + [0.2, -0.1, 0.05][t % 3]);
 /// }
-/// let fit = lag_regression_with_exog(&sales, &[&promo], LagRegressionOpts::ar(1)).unwrap();
+/// let fit = lag_regression_with_predictors(&sales, &[&promo], LagRegressionOpts::ar(1)).unwrap();
 ///
 /// // Next quarter, with a promotion in the second month.
-/// let forecast = fit.forecast_exog(&[&[0.0, 1.0, 0.0]]).unwrap();
+/// let forecast = fit.forecast_with_predictors(&[&[0.0, 1.0, 0.0]]).unwrap();
 /// assert!(forecast[1] > forecast[0]);
 /// ```
 ///
@@ -519,12 +548,12 @@ pub fn lag_regression(
 ///
 /// As [`lag_regression`], plus [`RegressionError::LengthMismatch`] when
 /// a regressor's length differs from `y`'s.
-pub fn lag_regression_with_exog(
+pub fn lag_regression_with_predictors(
     y: &[f64],
-    exog: &[&[f64]],
+    predictors: &[&[f64]],
     opts: LagRegressionOpts,
 ) -> Result<LagRegressionFit, RegressionError> {
-    for column in exog {
+    for column in predictors {
         if column.len() != y.len() {
             return Err(RegressionError::LengthMismatch {
                 expected: y.len(),
@@ -556,7 +585,7 @@ pub fn lag_regression_with_exog(
             opts.lags.len()
                 + windows.len()
                 + time_columns.len()
-                + exog.len()
+                + predictors.len()
                 + opts.fit_intercept as usize
         }
         _ => 1,
@@ -577,7 +606,7 @@ pub fn lag_regression_with_exog(
     let built: Vec<Vec<f64>> = lag_columns.chain(rolling_columns).collect();
     let mut columns: Vec<&[f64]> = built.iter().map(|c| c.as_slice()).collect();
     columns.extend(time_columns.iter().map(|c| &c[start..]));
-    columns.extend(exog.iter().map(|c| &c[start..]));
+    columns.extend(predictors.iter().map(|c| &c[start..]));
     let regression_opts = RegressionOpts::new().with_fit_intercept(opts.fit_intercept);
     let regression = match opts.penalty {
         Penalty::None => linear_regression(target, &columns, regression_opts)?,
@@ -589,7 +618,7 @@ pub fn lag_regression_with_exog(
         lags: opts.lags,
         rolling_means: opts.rolling_means,
         n_time_terms: time_columns.len(),
-        n_exog: exog.len(),
+        n_predictors: predictors.len(),
         time_terms,
         n_obs: n,
         tail: y[n - start..].to_vec(),
@@ -651,12 +680,12 @@ mod tests {
         y
     }
 
-    /// Two outside regressors over `n` rows.
-    fn exog(n: usize) -> [Vec<f64>; 2] {
+    /// Two outside predictors over `n` rows.
+    fn predictors(n: usize) -> [Vec<f64>; 2] {
         [lcg(n, 7), (0..n).map(|t| (t as f64 / 3.0).sin()).collect()]
     }
 
-    /// Check a fit against statsmodels: `[intercept?, lags.., exog..]`.
+    /// Check a fit against statsmodels: `[intercept?, lags.., predictors..]`.
     fn check(
         fit: &LagRegressionFit,
         params: &[f64],
@@ -705,7 +734,7 @@ mod tests {
             AR2_VAR_RATIO,
         );
         assert_eq!(fit.forecast(10).unwrap(), f.mean);
-        assert_eq!((fit.lags.as_slice(), fit.n_exog), (&[1, 2][..], 0));
+        assert_eq!((fit.lags.as_slice(), fit.n_predictors), (&[1, 2][..], 0));
         assert_eq!(fit.regression.n, 118);
     }
 
@@ -749,17 +778,19 @@ mod tests {
     }
 
     #[test]
-    fn exogenous_regressors_match_statsmodels() {
+    fn predictors_match_statsmodels() {
         let y = series();
-        let [a, b] = exog(130);
-        let fit = lag_regression_with_exog(
+        let [a, b] = predictors(130);
+        let fit = lag_regression_with_predictors(
             &y,
             &[&a[..120], &b[..120]],
             LagRegressionOpts::new(&[1, 12]),
         )
         .unwrap();
         let future: [&[f64]; 2] = [&a[120..], &b[120..]];
-        let f = fit.forecast_intervals_exog(&future, 0.05).unwrap();
+        let f = fit
+            .forecast_intervals_with_predictors(&future, 0.05)
+            .unwrap();
         check(
             &fit,
             EXOG_PARAMS,
@@ -768,8 +799,8 @@ mod tests {
             EXOG_FORECAST,
             EXOG_VAR_RATIO,
         );
-        assert_eq!(fit.forecast_exog(&future).unwrap(), f.mean);
-        assert_eq!(fit.n_exog, 2);
+        assert_eq!(fit.forecast_with_predictors(&future).unwrap(), f.mean);
+        assert_eq!(fit.n_predictors, 2);
 
         // Without future regressors there is nothing to forecast from.
         assert_eq!(
@@ -780,27 +811,28 @@ mod tests {
             }
         );
         assert_eq!(
-            fit.forecast_exog(&[&a[120..]]).unwrap_err(),
+            fit.forecast_with_predictors(&[&a[120..]]).unwrap_err(),
             RegressionError::ColumnCount {
                 expected: 2,
                 got: 1
             }
         );
         assert_eq!(
-            fit.forecast_exog(&[&a[120..], &b[120..125]]).unwrap_err(),
+            fit.forecast_with_predictors(&[&a[120..], &b[120..125]])
+                .unwrap_err(),
             RegressionError::LengthMismatch {
                 expected: 10,
                 got: 5
             }
         );
         assert_eq!(
-            fit.forecast_exog(&[&[1.0, f64::NAN], &[0.0, 0.0]])
+            fit.forecast_with_predictors(&[&[1.0, f64::NAN], &[0.0, 0.0]])
                 .unwrap_err(),
             RegressionError::NonFinite
         );
         // A model without regressors takes an empty list.
         let plain = lag_regression(&y, LagRegressionOpts::ar(1)).unwrap();
-        assert!(plain.forecast_exog(&[]).unwrap().is_empty());
+        assert!(plain.forecast_with_predictors(&[]).unwrap().is_empty());
     }
 
     #[test]
@@ -853,7 +885,7 @@ mod tests {
         );
         let short = vec![0.0; 100];
         assert_eq!(
-            lag_regression_with_exog(&y, &[&short], LagRegressionOpts::ar(1)).unwrap_err(),
+            lag_regression_with_predictors(&y, &[&short], LagRegressionOpts::ar(1)).unwrap_err(),
             RegressionError::LengthMismatch {
                 expected: 120,
                 got: 100
@@ -899,7 +931,7 @@ mod tests {
             );
         }
         assert!((fit.regression.sse - TIME_SSE[0]).abs() < 1e-8);
-        assert_eq!((fit.n_time_terms, fit.n_exog), (4, 0));
+        assert_eq!((fit.n_time_terms, fit.n_predictors), (4, 0));
         let forecast = fit.forecast(10).unwrap();
         for h in 0..10 {
             assert!(
@@ -907,7 +939,7 @@ mod tests {
                 "forecast {h}"
             );
         }
-        // Supplying the same columns as outside regressors gives the same model.
+        // Supplying the same columns as outside predictors gives the same model.
         let trend = linear_trend(130, 0);
         let dummies = seasonal_dummies(130, 4, 0);
         let all: Vec<&[f64]> = std::iter::once(&trend)
@@ -916,9 +948,9 @@ mod tests {
             .collect();
         let past: Vec<&[f64]> = all.iter().map(|c| &c[..120]).collect();
         let future: Vec<&[f64]> = all.iter().map(|c| &c[120..]).collect();
-        let by_hand = lag_regression_with_exog(&y, &past, LagRegressionOpts::ar(2)).unwrap();
+        let by_hand = lag_regression_with_predictors(&y, &past, LagRegressionOpts::ar(2)).unwrap();
         for (a, b) in by_hand
-            .forecast_exog(&future)
+            .forecast_with_predictors(&future)
             .unwrap()
             .iter()
             .zip(&forecast)

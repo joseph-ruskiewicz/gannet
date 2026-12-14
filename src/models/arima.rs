@@ -1,12 +1,12 @@
-//! ARIMA and seasonal ARIMA, with optional external regressors.
+//! ARIMA and seasonal ARIMA, with optional predictors.
 //!
-//! Use [`arima`] to fit a series from its history. Use [`arima_with_exog`]
+//! Use [`arima`] to fit a series from its history. Use [`arima_with_predictors`]
 //! to include predictor columns. Both accept seasonal orders through
 //! [`ArimaOpts::seasonal`] and use the estimation method in [`ArimaOpts`].
 //! The default is conditional sum of squares ([`ArimaMethod::Css`]).
 //!
 //! For a fit with external predictors, pass their future values to
-//! [`ArimaFit::forecast_exog`] in the same column order used for fitting.
+//! [`ArimaFit::forecast_with_predictors`] in the same column order used for fitting.
 
 use crate::error::ArimaError;
 use crate::models::forecaster::{validate_predictors, ForecastInputError, ForecastResult};
@@ -202,12 +202,11 @@ pub struct ArimaFit {
     /// Seasonal MA coefficients `[Θ₁, …, Θ_Q]` (length `Q`). Empty for
     /// non-seasonal fits.
     pub seasonal_theta: Vec<f64>,
-    /// Exogenous-regressor coefficients (one per `exog` column, in the
-    /// order they were passed). Empty when the model was fitted without
-    /// exogenous inputs.
+    /// Predictor coefficients, one per column of `predictors` in the order
+    /// they were passed. Empty when the model was fitted without predictors.
     pub beta: Vec<f64>,
     /// Standard error of the intercept. `NaN` when the model has no
-    /// constant, when an exog fit is differenced (differencing removes
+    /// constant, when a fit with predictors is differenced (differencing removes
     /// the level), or when the Hessian inversion failed (rare; near a
     /// stationarity boundary). All
     /// `*_se` fields are computed in the natural parameter space via
@@ -225,9 +224,9 @@ pub struct ArimaFit {
     pub seasonal_theta_se: Vec<f64>,
     /// Standard errors of `beta`.
     pub beta_se: Vec<f64>,
-    /// Intercept. For an exog-free fit this is the mean of the
-    /// differenced series (`0.0` if `include_constant = false`). For an
-    /// exog fit it is the level intercept returned by the joint optimizer
+    /// Intercept. For a fit without predictors this is the mean of the
+    /// differenced series (`0.0` if `include_constant = false`). For a
+    /// fit with predictors it is the level intercept returned by the joint optimizer
     /// (`β_0`); the inner ARIMA is fitted on the residuals with no
     /// additional constant. Differencing removes the level intercept from the
     /// fitting objective, so differenced data cannot identify it.
@@ -275,7 +274,17 @@ const MAX_ORDER: u32 = 10;
 
 /// Fit an ARIMA or seasonal ARIMA model using the method in `opts`.
 pub fn arima(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
-    arima_with_exog(y, &[], opts)
+    arima_with_predictors(y, &[], opts)
+}
+
+/// Renamed to [`arima_with_predictors`].
+#[deprecated(note = "renamed to `arima_with_predictors`")]
+pub fn arima_with_exog(
+    y: &[f64],
+    exog: &[&[f64]],
+    opts: ArimaOpts,
+) -> Result<ArimaFit, ArimaError> {
+    arima_with_predictors(y, exog, opts)
 }
 
 /// Fit a regression with ARIMA or seasonal ARIMA errors.
@@ -286,11 +295,11 @@ pub fn arima(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
 /// [`ArimaMethod::Mle`] uses the Gaussian likelihood from the Kalman filter.
 /// [`ArimaMethod::CssMle`] initializes the likelihood fit with a CSS fit.
 ///
-/// `exog` is a slice of regressor columns, each of length `y.len()`.
-/// Empty `exog` is allowed and equivalent to [`arima`].
-pub fn arima_with_exog(
+/// `predictors` is a slice of predictor columns, each of length `y.len()`.
+/// Empty `predictors` is allowed and equivalent to [`arima`].
+pub fn arima_with_predictors(
     y: &[f64],
-    exog: &[&[f64]],
+    predictors: &[&[f64]],
     opts: ArimaOpts,
 ) -> Result<ArimaFit, ArimaError> {
     if opts.p > MAX_ORDER || opts.q > MAX_ORDER || opts.d > 2 {
@@ -301,7 +310,7 @@ pub fn arima_with_exog(
         });
     }
     let n = y.len();
-    for col in exog {
+    for col in predictors {
         if col.len() != n {
             return Err(ArimaError::SeriesTooShort {
                 n: col.len(),
@@ -312,15 +321,19 @@ pub fn arima_with_exog(
             });
         }
     }
-    if exog.is_empty() {
-        return arima_no_exog(y, opts);
+    if predictors.is_empty() {
+        return arima_no_predictors(y, opts);
     }
-    arima_joint_exog(y, exog, opts)
+    arima_joint_predictors(y, predictors, opts)
 }
 
 /// Joint CSS or likelihood fit, initialized by OLS on the predictor columns
 /// and Hannan-Rissanen on the differenced OLS residuals.
-fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
+fn arima_joint_predictors(
+    y: &[f64],
+    predictors: &[&[f64]],
+    opts: ArimaOpts,
+) -> Result<ArimaFit, ArimaError> {
     let p = opts.p as usize;
     let q = opts.q as usize;
     let d = opts.d as usize;
@@ -343,7 +356,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
     };
 
     let n = y.len();
-    let k = exog.len();
+    let k = predictors.len();
     let ar_order = p + big_p * mm;
     let ma_order = q + big_q * mm;
     let recursion_order = ar_order.max(ma_order);
@@ -359,7 +372,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
         });
     }
     check_finite(y).map_err(|_| ArimaError::NonFinite)?;
-    for column in exog {
+    for column in predictors {
         check_finite(column).map_err(|_| ArimaError::NonFinite)?;
     }
 
@@ -369,7 +382,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
     for i in 0..n {
         design[i * cols] = 1.0;
         for j in 0..k {
-            design[i * cols + 1 + j] = exog[j][i];
+            design[i * cols + 1 + j] = predictors[j][i];
         }
     }
     let coefs = solve_rows(&design, y, n, cols).ok_or(ArimaError::Singular)?;
@@ -381,7 +394,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
     for i in 0..n {
         r[i] -= beta0_seed;
         for j in 0..k {
-            r[i] -= beta_seed[j] * exog[j][i];
+            r[i] -= beta_seed[j] * predictors[j][i];
         }
     }
     let w_r = full_difference(&r, d, big_d, mm);
@@ -432,7 +445,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
         for i in 0..n {
             e[i] = y[i] - beta0;
             for j in 0..k {
-                e[i] -= beta[j] * exog[j][i];
+                e[i] -= beta[j] * predictors[j][i];
             }
         }
         let w_e = full_difference(&e, d, big_d, mm);
@@ -449,14 +462,14 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
         for i in 0..n {
             e[i] = y[i] - beta0;
             for j in 0..k {
-                e[i] -= beta[j] * exog[j][i];
+                e[i] -= beta[j] * predictors[j][i];
             }
         }
         let w_e = full_difference(&e, d, big_d, mm);
         kalman::concentrated_neg_loglik(&w_e, &total_ar, &total_ma)
     };
 
-    // ── 4. Dispatch identical to arima_no_exog. ────────────────────
+    // ── 4. Dispatch identical to arima_no_predictors. ────────────────────
     let max_iter = 2_000 + 200 * total_params;
     let use_lbfgs = has_seasonal;
     let x_star = match opts.method {
@@ -495,7 +508,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
         }
     };
 
-    // Same escape from a boundary fit as in `arima_no_exog`, keeping the
+    // Same escape from a boundary fit as in `arima_no_predictors`, keeping the
     // regression coefficients where the first pass left them.
     let x_star = if opts.method != ArimaMethod::Css && on_boundary(&x_star[1 + k..]) {
         let mut start = x_star.clone();
@@ -527,7 +540,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
     for i in 0..n {
         e[i] = y[i] - beta0_final;
         for j in 0..k {
-            e[i] -= beta_final[j] * exog[j][i];
+            e[i] -= beta_final[j] * predictors[j][i];
         }
     }
     let w_e = full_difference(&e, d, big_d, mm);
@@ -558,7 +571,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
     for i in 0..n {
         let mut adj = beta0_final;
         for j in 0..k {
-            adj += beta_final[j] * exog[j][i];
+            adj += beta_final[j] * predictors[j][i];
         }
         fitted[i] = fitted_e[i] + adj;
         residuals[i] = y[i] - fitted[i];
@@ -601,7 +614,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
     };
     let ses = standard_errors(
         y,
-        exog,
+        predictors,
         role,
         opts.method,
         beta0_final,
@@ -645,7 +658,7 @@ fn arima_joint_exog(y: &[f64], exog: &[&[f64]], opts: ArimaOpts) -> Result<Arima
 /// Fit a series without external regressors. Handles both non-seasonal
 /// ARIMA(p, d, q) and seasonal ARIMA(p, d, q)(P, D, Q)[m] uniformly via
 /// polynomial convolution.
-fn arima_no_exog(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
+fn arima_no_predictors(y: &[f64], opts: ArimaOpts) -> Result<ArimaFit, ArimaError> {
     let p = opts.p as usize;
     let q = opts.q as usize;
     let d = opts.d as usize;
@@ -958,12 +971,12 @@ impl ArimaFit {
         future: &[&[f64]],
     ) -> Result<Vec<f64>, ForecastInputError> {
         validate_predictors(future, self.beta.len(), steps)?;
-        Ok(self.forecast_exog_impl(steps, future))
+        Ok(self.forecast_predictors_impl(steps, future))
     }
 
     /// Forecast with future predictors, taking the horizon from the first column.
     /// Panics on invalid predictors. Use [`Self::try_forecast`] for a checked result.
-    pub fn forecast_exog(&self, future: &[&[f64]]) -> Vec<f64> {
+    pub fn forecast_with_predictors(&self, future: &[&[f64]]) -> Vec<f64> {
         let steps = future.first().map_or(0, |col| col.len());
         self.try_forecast(steps, future)
             .expect("invalid ARIMA forecast inputs")
@@ -982,13 +995,29 @@ impl ArimaFit {
 
     /// Interval forecast with the horizon taken from the first predictor column.
     /// Panics on invalid predictors. Use [`Self::try_forecast_with_intervals`] for a checked result.
-    pub fn forecast_intervals_exog(&self, future: &[&[f64]], alpha: f64) -> ForecastResult {
+    pub fn forecast_intervals_with_predictors(
+        &self,
+        future: &[&[f64]],
+        alpha: f64,
+    ) -> ForecastResult {
         let steps = future.first().map_or(0, |col| col.len());
         self.try_forecast_with_intervals(steps, future, alpha)
             .expect("invalid ARIMA forecast inputs")
     }
 
-    fn forecast_exog_impl(&self, steps: usize, exog_future: &[&[f64]]) -> Vec<f64> {
+    /// Renamed to [`Self::forecast_with_predictors`].
+    #[deprecated(note = "renamed to `forecast_with_predictors`")]
+    pub fn forecast_exog(&self, future: &[&[f64]]) -> Vec<f64> {
+        self.forecast_with_predictors(future)
+    }
+
+    /// Renamed to [`Self::forecast_intervals_with_predictors`].
+    #[deprecated(note = "renamed to `forecast_intervals_with_predictors`")]
+    pub fn forecast_intervals_exog(&self, future: &[&[f64]], alpha: f64) -> ForecastResult {
+        self.forecast_intervals_with_predictors(future, alpha)
+    }
+
+    fn forecast_predictors_impl(&self, steps: usize, future_predictors: &[&[f64]]) -> Vec<f64> {
         let d = self.opts.d as usize;
         let mm = self.opts.seasonal_period as usize;
         let big_d = if mm > 0 {
@@ -1044,7 +1073,7 @@ impl ArimaFit {
         if !self.beta.is_empty() {
             for h in 0..steps {
                 let mut adj = self.intercept;
-                for (j, col) in exog_future.iter().enumerate() {
+                for (j, col) in future_predictors.iter().enumerate() {
                     adj += self.beta[j] * col[h];
                 }
                 out[h] += adj;
@@ -1109,7 +1138,7 @@ impl ArimaFit {
     /// and statsmodels' default).
     ///
     /// This method panics for fits with external predictors. For those fits use
-    /// [`Self::forecast_intervals_exog`].
+    /// [`Self::forecast_intervals_with_predictors`].
     ///
     /// ```rust
     /// use gannet::{arima, ArimaOpts};
@@ -1505,7 +1534,7 @@ enum InterceptRole {
 #[allow(clippy::too_many_arguments)]
 fn standard_errors(
     y: &[f64],
-    exog: &[&[f64]],
+    predictors: &[&[f64]],
     role: InterceptRole,
     method: ArimaMethod,
     beta0: f64,
@@ -1554,7 +1583,7 @@ fn standard_errors(
         for i in 0..n {
             e[i] = y[i] - level;
             for j in 0..k {
-                e[i] -= beta[j] * exog[j][i];
+                e[i] -= beta[j] * predictors[j][i];
             }
         }
         let mut w_e = full_difference(&e, d, big_d, mm);
@@ -1776,7 +1805,7 @@ fn pacf_x_to_total_poly(
 }
 
 /// Compute the MLE objective and its analytic gradient at `x`
-/// (PACF-space parameters, no exogenous coefficients).
+/// (PACF-space parameters, no predictor coefficients).
 ///
 /// The Kalman ∂NLL/∂(T, R) part is hand-derived (Koopman-style
 /// forward sensitivity propagation through the filter). The chain

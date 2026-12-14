@@ -1,10 +1,10 @@
-//! Per-fit benchmark for `arima_with_exog` — joint MLE for ARIMAX.
+//! Per-fit benchmark for `arima_with_predictors` — joint MLE for ARIMAX.
 //!
 //! Each cell fits a single model on a synthetic series with `k` known
-//! exogenous regressors and ARIMA-correlated residuals. Sizes mirror
+//! predictors and ARIMA-correlated residuals. Sizes mirror
 //! the existing `bench_arima.rs` triad (144, 720, 2880).
 
-use gannet::{arima_with_exog, ArimaMethod, ArimaOpts};
+use gannet::{arima_with_predictors, ArimaMethod, ArimaOpts};
 use std::time::Instant;
 
 struct Rng(u64);
@@ -53,13 +53,13 @@ fn sim_arimax(
 ) -> (Vec<f64>, Vec<Vec<f64>>) {
     let k = beta.len();
     let mut rng = Rng::new(seed);
-    let mut exog: Vec<Vec<f64>> = (0..k)
+    let mut predictors: Vec<Vec<f64>> = (0..k)
         .map(|_| (0..n).map(|_| rng.normal()).collect())
         .collect();
     // Add a deterministic structure to one regressor so it's identifiable
     if k > 0 {
         for i in 0..n {
-            exog[0][i] += (i as f64 * 0.1).sin();
+            predictors[0][i] += (i as f64 * 0.1).sin();
         }
     }
     let mut eps = vec![0.0; n];
@@ -81,18 +81,24 @@ fn sim_arimax(
     for t in 0..n {
         y[t] = beta0 + e[t];
         for j in 0..k {
-            y[t] += beta[j] * exog[j][t];
+            y[t] += beta[j] * predictors[j][t];
         }
     }
-    (y, exog)
+    (y, predictors)
 }
 
-fn bench_one(label: &str, y: &[f64], exog: &[Vec<f64>], order: (u32, u32, u32), iters: usize) {
-    let exog_ref: Vec<&[f64]> = exog.iter().map(|v| v.as_slice()).collect();
+fn bench_one(
+    label: &str,
+    y: &[f64],
+    predictors: &[Vec<f64>],
+    order: (u32, u32, u32),
+    iters: usize,
+) {
+    let predictor_refs: Vec<&[f64]> = predictors.iter().map(|v| v.as_slice()).collect();
     for method in [ArimaMethod::Css, ArimaMethod::Mle, ArimaMethod::CssMle] {
         let opts = ArimaOpts::new(order.0, order.1, order.2).with_method(method);
         let secs = time_iters(iters, || {
-            let _ = arima_with_exog(y, &exog_ref, opts).unwrap();
+            let _ = arima_with_predictors(y, &predictor_refs, opts).unwrap();
         });
         let m = match method {
             ArimaMethod::Css => "CSS",
@@ -102,7 +108,7 @@ fn bench_one(label: &str, y: &[f64], exog: &[Vec<f64>], order: (u32, u32, u32), 
         report(
             &format!("{label} ({m})"),
             y.len(),
-            &format!("k={}", exog.len()),
+            &format!("k={}", predictors.len()),
             secs,
         );
     }
@@ -110,21 +116,21 @@ fn bench_one(label: &str, y: &[f64], exog: &[Vec<f64>], order: (u32, u32, u32), 
 
 fn main() {
     println!("# gannet ARIMAX joint-MLE benchmark");
-    println!("# Each fit: arima_with_exog(y, exog, ArimaOpts(p, d, q))\n");
+    println!("# Each fit: arima_with_predictors(y, predictors, ArimaOpts(p, d, q))\n");
 
     // ARIMAX(1, 0, 0) with k = 2 regressors. Mirrors the workload in
     // examples/arimax.rs but at three different sizes.
     for &(n, iters) in &[(144usize, 30), (720, 10), (2_880, 3)] {
-        let (y, exog) = sim_arimax(n, 100.0, &[3.0, -1.5], &[0.4], &[], 1.0, 0xA12A_F00D);
-        bench_one("ARIMAX(1,0,0)", &y, &exog, (1, 0, 0), iters);
+        let (y, predictors) = sim_arimax(n, 100.0, &[3.0, -1.5], &[0.4], &[], 1.0, 0xA12A_F00D);
+        bench_one("ARIMAX(1,0,0)", &y, &predictors, (1, 0, 0), iters);
     }
     println!();
 
     // ARIMAX(1, 1, 1) with k = 1. Common forecasting shape: differencing
     // + one regressor.
     for &(n, iters) in &[(144usize, 20), (720, 5), (2_880, 2)] {
-        let (y, exog) = sim_arimax(n, 50.0, &[2.0], &[0.5], &[-0.3], 1.0, 0xA1AB1A);
-        bench_one("ARIMAX(1,1,1)", &y, &exog, (1, 1, 1), iters);
+        let (y, predictors) = sim_arimax(n, 50.0, &[2.0], &[0.5], &[-0.3], 1.0, 0xA1AB1A);
+        bench_one("ARIMAX(1,1,1)", &y, &predictors, (1, 1, 1), iters);
     }
     println!();
 
@@ -132,12 +138,12 @@ fn main() {
     // case is where joint MLE matters most — the inner L-BFGS path
     // works on the joined parameter vector.
     for &(n, iters) in &[(144usize, 5), (288, 2)] {
-        let (y, exog) = sim_arimax(n, 100.0, &[5.0], &[], &[-0.4], 1.0, 0xA12A_BBBB);
-        let exog_ref: Vec<&[f64]> = exog.iter().map(|v| v.as_slice()).collect();
+        let (y, predictors) = sim_arimax(n, 100.0, &[5.0], &[], &[-0.4], 1.0, 0xA12A_BBBB);
+        let predictor_refs: Vec<&[f64]> = predictors.iter().map(|v| v.as_slice()).collect();
         for method in [ArimaMethod::Css, ArimaMethod::Mle, ArimaMethod::CssMle] {
             let opts = ArimaOpts::seasonal(0, 1, 1, 0, 1, 1, 12).with_method(method);
             let secs = time_iters(iters, || {
-                let _ = arima_with_exog(&y, &exog_ref, opts).unwrap();
+                let _ = arima_with_predictors(&y, &predictor_refs, opts).unwrap();
             });
             let m = match method {
                 ArimaMethod::Css => "CSS",

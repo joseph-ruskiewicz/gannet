@@ -167,7 +167,7 @@ impl Backtest {
 /// # Errors
 ///
 /// Returns [`BacktestError::Fit`] if fitting fails, or [`BacktestError::Predictors`]
-/// if the fit needs external predictors. Use [`backtest_with_exog`] to supply them.
+/// if the fit needs external predictors. Use [`backtest_with_predictors`] to supply them.
 ///
 /// # Panics
 ///
@@ -182,7 +182,7 @@ where
     F: Forecaster,
     M: FnMut(&[f64]) -> Result<F, E>,
 {
-    backtest_with_exog(y, &[], splits, None, |train, _| fit_model(train))
+    backtest_with_predictors(y, &[], splits, None, |train, _| fit_model(train))
 }
 
 /// Like [`backtest`], and also keep each fold's `(1 − alpha)`
@@ -198,7 +198,7 @@ where
     F: Forecaster,
     M: FnMut(&[f64]) -> Result<F, E>,
 {
-    backtest_with_exog(y, &[], splits, Some(alpha), |train, _| fit_model(train))
+    backtest_with_predictors(y, &[], splits, Some(alpha), |train, _| fit_model(train))
 }
 
 /// Backtest using predictor columns aligned with `y`. Training receives only
@@ -207,20 +207,20 @@ where
 /// have been known at each cutoff. Set `alpha` to request intervals.
 ///
 /// ```
-/// use gannet::{arima_with_exog, backtest_with_exog, ArimaOpts};
+/// use gannet::{arima_with_predictors, backtest_with_predictors, ArimaOpts};
 /// use gannet::splitters::SlidingWindowSplit;
 /// use gannet::metrics::mae;
 ///
 /// let x: Vec<_> = (0..48).map(|i| (i % 7) as f64).collect();
 /// let y: Vec<_> = x.iter().enumerate().map(|(i, v)| 2.0*v + (i%3) as f64 * 0.1).collect();
 /// let folds = SlidingWindowSplit::new(24, 4).with_gap(2).split_iter(y.len());
-/// let bt = backtest_with_exog(&y, &[&x], folds, Some(0.05), |train, predictors| {
-///     arima_with_exog(train, predictors, ArimaOpts::new(0, 0, 0))
+/// let bt = backtest_with_predictors(&y, &[&x], folds, Some(0.05), |train, predictors| {
+///     arima_with_predictors(train, predictors, ArimaOpts::new(0, 0, 0))
 /// })?;
 /// assert_eq!(bt.scores_by_lead(mae)[0].0, 3);
 /// # Ok::<(), gannet::BacktestError<gannet::ArimaError>>(())
 /// ```
-pub fn backtest_with_exog<F, E, M>(
+pub fn backtest_with_predictors<F, E, M>(
     y: &[f64],
     predictors: &[&[f64]],
     splits: impl IntoIterator<Item = Split>,
@@ -305,7 +305,7 @@ mod tests {
 
     #[test]
     fn arimax_backtest_checks_future_inputs_and_keeps_the_correct_rows() {
-        use crate::{arima_with_exog, ArimaOpts};
+        use crate::{arima_with_predictors, ArimaOpts};
         let x: Vec<_> = (0..80).map(|i| ((i * 17) % 23) as f64).collect();
         let y: Vec<_> = x
             .iter()
@@ -317,17 +317,18 @@ mod tests {
             train: 5..45,
             test: 48..53,
         };
-        let model = arima_with_exog(&y[5..45], &[&x[5..45]], opts).unwrap();
+        let model = arima_with_predictors(&y[5..45], &[&x[5..45]], opts).unwrap();
         let wanted = model
             .try_forecast_with_intervals(8, &[&x[45..53]], 0.1)
             .unwrap();
 
         for alpha in [None, Some(0.1)] {
-            let result = backtest_with_exog(&y, &[&x], [fold.clone()], alpha, |train, cols| {
-                assert_eq!(cols[0], &x[5..45]);
-                arima_with_exog(train, cols, opts)
-            })
-            .unwrap();
+            let result =
+                backtest_with_predictors(&y, &[&x], [fold.clone()], alpha, |train, cols| {
+                    assert_eq!(cols[0], &x[5..45]);
+                    arima_with_predictors(train, cols, opts)
+                })
+                .unwrap();
             assert_eq!(result.folds[0].forecast, wanted.mean[3..]);
             if alpha.is_some() {
                 assert_eq!(result.folds[0].lower, wanted.lower[3..]);
@@ -335,7 +336,8 @@ mod tests {
             }
         }
         let boxed = |train: &[f64]| {
-            arima_with_exog(train, &[&x[5..45]], opts).map(|f| Box::new(f) as Box<dyn Forecaster>)
+            arima_with_predictors(train, &[&x[5..45]], opts)
+                .map(|f| Box::new(f) as Box<dyn Forecaster>)
         };
         for error in [
             backtest(&y, [fold.clone()], boxed).unwrap_err(),
@@ -352,17 +354,17 @@ mod tests {
         let mut bad = x.clone();
         bad[45] = f64::INFINITY; // A gap row still needs valid predictors.
         assert!(matches!(
-            backtest_with_exog(&y, &[&bad], [fold.clone()], None, |train, cols| {
-                arima_with_exog(train, cols, opts)
+            backtest_with_predictors(&y, &[&bad], [fold.clone()], None, |train, cols| {
+                arima_with_predictors(train, cols, opts)
             }),
             Err(BacktestError::Predictors(ForecastInputError::NonFinite {
                 column: 0
             }))
         ));
         assert!(matches!(
-            backtest_with_exog(&y, &[&x[1..]], [fold], None, |train, cols| arima_with_exog(
-                train, cols, opts
-            )),
+            backtest_with_predictors(&y, &[&x[1..]], [fold], None, |train, cols| {
+                arima_with_predictors(train, cols, opts)
+            }),
             Err(BacktestError::Predictors(
                 ForecastInputError::ColumnLength {
                     expected: 80,

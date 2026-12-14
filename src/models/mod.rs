@@ -17,11 +17,14 @@ pub mod theta;
 /// Seasonal mode for [`HoltWintersOpts`], re-exported from
 /// [`transforms`](crate::transforms).
 pub use crate::transforms::decomposition::DecomposeMode;
+#[allow(deprecated)]
+pub use arima::arima_with_exog;
 pub use arima::{
-    arima, arima_with_exog, auto_arima, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts,
+    arima, arima_with_predictors, auto_arima, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts,
 };
 pub use backtest::{
-    backtest, backtest_with_exog, backtest_with_intervals, Backtest, BacktestError, BacktestFold,
+    backtest, backtest_with_intervals, backtest_with_predictors, Backtest, BacktestError,
+    BacktestFold,
 };
 pub use baselines::{drift, historic_average, naive, seasonal_naive, Baseline, BaselineFit};
 pub use clustering::{
@@ -34,8 +37,10 @@ pub use forecaster::{ForecastInputError, ForecastResult, Forecaster};
 pub use holt_winters::{
     auto_holt_winters, holt_winters, AutoHoltWintersOpts, HoltWintersFit, HoltWintersOpts,
 };
+#[allow(deprecated)]
+pub use regressors::lag_regression_with_exog;
 pub use regressors::{
-    lag_regression, lag_regression_with_exog, lasso, linear_regression, ridge, LagRegressionFit,
-    LagRegressionOpts, Penalty, RegressionFit, RegressionOpts,
+    lag_regression, lag_regression_with_predictors, lasso, linear_regression, ridge,
+    LagRegressionFit, LagRegressionOpts, Penalty, RegressionFit, RegressionOpts,
 };
 pub use theta::{dynamic_theta, theta, ThetaFit, ThetaOpts};

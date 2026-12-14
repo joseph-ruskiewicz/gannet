@@ -539,7 +539,7 @@ fn forecast_intervals_widen_for_arima_d1() {
 }
 
 // ----------------------------------------------------------------------
-// Exogenous regressors
+// Predictors
 // ----------------------------------------------------------------------
 
 #[test]
@@ -556,8 +556,8 @@ fn arimax_recovers_beta_when_arma_is_negligible() {
     let y: Vec<f64> = (0..n)
         .map(|i| 2.0 + 3.0 * x1[i] - 1.5 * x2[i] + e[i])
         .collect();
-    let exog: Vec<&[f64]> = vec![&x1, &x2];
-    let fit = super::arima_with_exog(&y, &exog, ArimaOpts::new(1, 0, 0)).unwrap();
+    let predictors: Vec<&[f64]> = vec![&x1, &x2];
+    let fit = super::arima_with_predictors(&y, &predictors, ArimaOpts::new(1, 0, 0)).unwrap();
     assert!(
         (fit.intercept - 2.0).abs() < 0.10,
         "intercept = {}, expected 2.0",
@@ -581,11 +581,11 @@ fn arimax_recovers_beta_when_arma_is_negligible() {
 }
 
 #[test]
-fn arimax_no_exog_matches_arima() {
-    // Calling arima_with_exog with empty exog should match arima exactly.
+fn arimax_no_predictors_matches_arima() {
+    // Calling arima_with_predictors with empty predictors should match arima exactly.
     let y = simulate_arma(300, &[0.5], &[0.2], 1.0, 0xE2);
     let fit1 = arima(&y, ArimaOpts::new(1, 0, 1)).unwrap();
-    let fit2 = super::arima_with_exog(&y, &[], ArimaOpts::new(1, 0, 1)).unwrap();
+    let fit2 = super::arima_with_predictors(&y, &[], ArimaOpts::new(1, 0, 1)).unwrap();
     for (a, b) in fit1.phi.iter().zip(fit2.phi.iter()) {
         assert!((a - b).abs() < 1e-12, "phi differs: {a} vs {b}");
     }
@@ -595,16 +595,16 @@ fn arimax_no_exog_matches_arima() {
 }
 
 #[test]
-fn arimax_rejects_mismatched_exog_length() {
+fn arimax_rejects_mismatched_predictors_length() {
     let y = vec![1.0; 50];
     let x_short = vec![1.0; 40];
-    let exog: Vec<&[f64]> = vec![&x_short];
-    let err = super::arima_with_exog(&y, &exog, ArimaOpts::new(1, 0, 0)).unwrap_err();
+    let predictors: Vec<&[f64]> = vec![&x_short];
+    let err = super::arima_with_predictors(&y, &predictors, ArimaOpts::new(1, 0, 0)).unwrap_err();
     assert!(matches!(err, ArimaError::SeriesTooShort { .. }));
 }
 
 #[test]
-fn arimax_forecast_uses_future_exog() {
+fn arimax_forecast_uses_future_predictors() {
     // Pure regression on a known linear x — forecast should follow.
     let n = 300;
     let mut rng = Rng::new(0xE3);
@@ -612,10 +612,10 @@ fn arimax_forecast_uses_future_exog() {
     let y: Vec<f64> = (0..n)
         .map(|i| 5.0 + 2.0 * x[i] + 0.3 * rng.normal())
         .collect();
-    let exog: Vec<&[f64]> = vec![&x];
-    let fit = super::arima_with_exog(&y, &exog, ArimaOpts::new(1, 0, 0)).unwrap();
+    let predictors: Vec<&[f64]> = vec![&x];
+    let fit = super::arima_with_predictors(&y, &predictors, ArimaOpts::new(1, 0, 0)).unwrap();
     let x_future: Vec<f64> = (n..n + 5).map(|i| i as f64 * 0.1).collect();
-    let f = fit.forecast_exog(&[&x_future]);
+    let f = fit.forecast_with_predictors(&[&x_future]);
     assert_eq!(f.len(), 5);
     use crate::ForecastInputError;
     assert!(matches!(
@@ -661,10 +661,10 @@ fn arimax_forecast_intervals_have_correct_shape() {
     let mut rng = Rng::new(0xE4);
     let x: Vec<f64> = (0..n).map(|i| (i as f64 * 0.2).sin()).collect();
     let y: Vec<f64> = (0..n).map(|i| 1.0 + 4.0 * x[i] + rng.normal()).collect();
-    let exog: Vec<&[f64]> = vec![&x];
-    let fit = super::arima_with_exog(&y, &exog, ArimaOpts::new(1, 0, 0)).unwrap();
+    let predictors: Vec<&[f64]> = vec![&x];
+    let fit = super::arima_with_predictors(&y, &predictors, ArimaOpts::new(1, 0, 0)).unwrap();
     let x_future: Vec<f64> = (0..6).map(|i| ((n + i) as f64 * 0.2).sin()).collect();
-    let r = fit.forecast_intervals_exog(&[&x_future], 0.05);
+    let r = fit.forecast_intervals_with_predictors(&[&x_future], 0.05);
     assert_eq!(r.mean.len(), 6);
     assert_eq!(r.lower.len(), 6);
     assert_eq!(r.upper.len(), 6);
@@ -1213,4 +1213,28 @@ fn log_likelihood_and_criteria_match_r() {
         5e-3,
     );
     assert_near("airline aicc", fit.aicc, 699.3120124, 1e-2);
+}
+
+#[test]
+#[allow(deprecated)]
+fn deprecated_exog_names_match_the_predictor_names() {
+    let y: Vec<f64> = (0..80)
+        .map(|i| 2.0 * (i as f64 * 0.3).sin() + (i as f64 * 1.7).cos())
+        .collect();
+    let x: Vec<f64> = (0..80).map(|i| (i as f64 * 0.3).sin()).collect();
+    let future = [0.5, -0.5, 0.25];
+    let opts = ArimaOpts::new(1, 0, 0);
+
+    let new = super::arima_with_predictors(&y, &[&x], opts).unwrap();
+    let old = super::arima_with_exog(&y, &[&x], opts).unwrap();
+    assert_eq!(new.beta, old.beta);
+    assert_eq!(
+        new.forecast_with_predictors(&[&future]),
+        old.forecast_exog(&[&future])
+    );
+    assert_eq!(
+        new.forecast_intervals_with_predictors(&[&future], 0.05)
+            .lower,
+        old.forecast_intervals_exog(&[&future], 0.05).lower
+    );
 }
