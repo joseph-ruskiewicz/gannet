@@ -10,7 +10,7 @@ default-theme = "rust"
 preferred-dark-theme = "navy"
 git-repository-url = "https://github.com/joseph-ruskiewicz/gannet"
 edit-url-template = "https://github.com/joseph-ruskiewicz/gannet/edit/main/book/{path}"
-site-url = "/gannet/"
+site-url = "/"
 
 [output.html.search]
 enable = true
