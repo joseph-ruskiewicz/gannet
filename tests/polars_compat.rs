@@ -808,3 +808,20 @@ fn labels_and_centroids_convert() {
         Err(PolarsCompatError::Distance(_))
     ));
 }
+
+#[test]
+fn zero_column_transforms_preserve_height() {
+    for rows in [0, 7] {
+        let df = DataFrame::new(rows, vec![]).unwrap();
+        let smooth = loess_batch(&df, 0.5, 1, Missing::Error).unwrap();
+        assert_eq!(smooth.shape(), (rows, 0));
+        for parts in [
+            stl_batch(&df, StlOpts::new(4)).unwrap(),
+            seasonal_decompose_batch(&df, SeasonalDecomposeOpts::new(4)).unwrap(),
+        ] {
+            for component in [parts.trend, parts.seasonal, parts.residual] {
+                assert_eq!(component.shape(), (rows, 0));
+            }
+        }
+    }
+}

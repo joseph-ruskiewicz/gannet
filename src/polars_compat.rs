@@ -214,14 +214,13 @@ fn validated_columns(df: &DataFrame, missing: Missing) -> Result<Vec<Vec<f64>>, 
 }
 
 fn rebuild_df(schema_src: &DataFrame, cols: Vec<Vec<f64>>) -> Result<DataFrame, PolarsCompatError> {
-    let height = cols.first().map(|c| c.len()).unwrap_or(0);
     let columns: Vec<Column> = schema_src
         .columns()
         .iter()
         .zip(cols.into_iter())
         .map(|(src, vals)| Series::new(src.name().clone(), vals).into_column())
         .collect();
-    DataFrame::new(height, columns).map_err(PolarsCompatError::Polars)
+    DataFrame::new(schema_src.height(), columns).map_err(PolarsCompatError::Polars)
 }
 
 /// LOESS over every column of `df`. Returns a `DataFrame` with the same
@@ -277,8 +276,23 @@ fn run_loess_batch(
     Ok(results?)
 }
 
-fn allocate_outs(n: usize, p: usize) -> Vec<Vec<f64>> {
-    (0..p).map(|_| vec![0.0; n]).collect()
+fn decomposition_frames(
+    df: &DataFrame,
+    parts: Vec<crate::transforms::Decomposition>,
+) -> Result<PolarsDecompositionBatch, PolarsCompatError> {
+    let mut trend = Vec::with_capacity(parts.len());
+    let mut seasonal = Vec::with_capacity(parts.len());
+    let mut residual = Vec::with_capacity(parts.len());
+    for d in parts {
+        trend.push(d.trend);
+        seasonal.push(d.seasonal);
+        residual.push(d.residual);
+    }
+    Ok(PolarsDecompositionBatch {
+        trend: rebuild_df(df, trend)?,
+        seasonal: rebuild_df(df, seasonal)?,
+        residual: rebuild_df(df, residual)?,
+    })
 }
 
 /// STL over every column. Returns three same-shape DataFrames in a
@@ -291,22 +305,7 @@ pub fn stl_batch(
     let cols = validated_columns(df, opts.missing())?;
     let parts: Result<Vec<crate::transforms::Decomposition>, StlError> =
         cols.par_iter().map(|c| core_stl(c, opts.clone())).collect();
-    let parts = parts?;
-    let n = if cols.is_empty() { 0 } else { cols[0].len() };
-    let p = cols.len();
-    let mut trend = allocate_outs(n, p);
-    let mut seasonal = allocate_outs(n, p);
-    let mut residual = allocate_outs(n, p);
-    for (j, d) in parts.into_iter().enumerate() {
-        trend[j] = d.trend;
-        seasonal[j] = d.seasonal;
-        residual[j] = d.residual;
-    }
-    Ok(PolarsDecompositionBatch {
-        trend: rebuild_df(df, trend)?,
-        seasonal: rebuild_df(df, seasonal)?,
-        residual: rebuild_df(df, residual)?,
-    })
+    decomposition_frames(df, parts?)
 }
 
 /// Classical seasonal_decompose over every column.
@@ -318,22 +317,7 @@ pub fn seasonal_decompose_batch(
     let cols = validated_columns(df, opts.missing())?;
     let parts: Result<Vec<crate::transforms::Decomposition>, SeasonalDecomposeError> =
         cols.par_iter().map(|c| core_sd(c, opts.clone())).collect();
-    let parts = parts?;
-    let n = if cols.is_empty() { 0 } else { cols[0].len() };
-    let p = cols.len();
-    let mut trend = allocate_outs(n, p);
-    let mut seasonal = allocate_outs(n, p);
-    let mut residual = allocate_outs(n, p);
-    for (j, d) in parts.into_iter().enumerate() {
-        trend[j] = d.trend;
-        seasonal[j] = d.seasonal;
-        residual[j] = d.residual;
-    }
-    Ok(PolarsDecompositionBatch {
-        trend: rebuild_df(df, trend)?,
-        seasonal: rebuild_df(df, seasonal)?,
-        residual: rebuild_df(df, residual)?,
-    })
+    decomposition_frames(df, parts?)
 }
 
 // ── Same-length transforms ──────────────────────────────────────────────

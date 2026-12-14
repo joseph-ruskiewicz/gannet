@@ -674,3 +674,22 @@ fn labels_convert_to_uint32() {
     assert_eq!(arr.values().to_vec(), vec![0u32, 2, 1]);
     assert_eq!(arr.null_count(), 0);
 }
+
+#[test]
+fn zero_column_transforms_preserve_row_count() {
+    for rows in [0, 7] {
+        let options = arrow::array::RecordBatchOptions::new().with_row_count(Some(rows));
+        let batch =
+            RecordBatch::try_new_with_options(Arc::new(Schema::empty()), vec![], &options).unwrap();
+        let smooth = loess_batch(&batch, 0.5, 1).unwrap();
+        assert_eq!((smooth.num_rows(), smooth.num_columns()), (rows, 0));
+        for parts in [
+            stl_batch(&batch, StlOpts::new(4)).unwrap(),
+            seasonal_decompose_batch(&batch, SeasonalDecomposeOpts::new(4)).unwrap(),
+        ] {
+            for component in [parts.trend, parts.seasonal, parts.residual] {
+                assert_eq!((component.num_rows(), component.num_columns()), (rows, 0));
+            }
+        }
+    }
+}

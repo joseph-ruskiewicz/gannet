@@ -187,12 +187,14 @@ fn validated_columns<'a>(batch: &'a RecordBatch) -> Result<Vec<&'a [f64]>, Arrow
 }
 
 /// Build a `RecordBatch` from `cols` using the supplied schema.
-fn batch_from_columns(schema: SchemaRef, cols: Vec<Vec<f64>>) -> RecordBatch {
+fn batch_from_columns(schema: SchemaRef, rows: usize, cols: Vec<Vec<f64>>) -> RecordBatch {
     let arrays: Vec<ArrayRef> = cols
         .into_iter()
         .map(|c| Arc::new(Float64Array::from(c)) as ArrayRef)
         .collect();
-    RecordBatch::try_new(schema, arrays).expect("schema/columns match by construction")
+    let options = arrow::array::RecordBatchOptions::new().with_row_count(Some(rows));
+    RecordBatch::try_new_with_options(schema, arrays, &options)
+        .expect("schema/columns match by construction")
 }
 
 /// LOESS over every column of `batch`. Returns a `RecordBatch` with the
@@ -209,18 +211,31 @@ pub fn loess_batch(batch: &RecordBatch, span: f64, degree: u8) -> Result<RecordB
     if degree <= 1 {
         let mut out: Vec<Vec<f64>> = (0..cols.len()).map(|_| vec![0.0; n]).collect();
         crate::transforms::smoothing::loess_batch::loess_batch_simd(&cols, span, degree, &mut out)?;
-        return Ok(batch_from_columns(batch.schema(), out));
+        return Ok(batch_from_columns(batch.schema(), n, out));
     }
 
     let smoothed: Result<Vec<Vec<f64>>, LoessError> = cols
         .par_iter()
         .map(|c| loess_core(c, span, degree))
         .collect();
-    Ok(batch_from_columns(batch.schema(), smoothed?))
+    Ok(batch_from_columns(batch.schema(), n, smoothed?))
 }
 
-fn empty_like(schema: SchemaRef, n: usize) -> Vec<Vec<f64>> {
-    (0..schema.fields().len()).map(|_| vec![0.0; n]).collect()
+fn decomposition_batches(batch: &RecordBatch, parts: Vec<Decomposition>) -> DecompositionBatch {
+    let mut trend = Vec::with_capacity(parts.len());
+    let mut seasonal = Vec::with_capacity(parts.len());
+    let mut residual = Vec::with_capacity(parts.len());
+    for d in parts {
+        trend.push(d.trend);
+        seasonal.push(d.seasonal);
+        residual.push(d.residual);
+    }
+    let build = |cols| batch_from_columns(batch.schema(), batch.num_rows(), cols);
+    DecompositionBatch {
+        trend: build(trend),
+        seasonal: build(seasonal),
+        residual: build(residual),
+    }
 }
 
 /// STL over every column of `batch`. Returns `DecompositionBatch` whose
@@ -230,21 +245,7 @@ pub fn stl_batch(batch: &RecordBatch, opts: StlOpts) -> Result<DecompositionBatc
     let cols = validated_columns(batch)?;
     let parts: Result<Vec<Decomposition>, StlError> =
         cols.par_iter().map(|c| stl_core(c, opts.clone())).collect();
-    let parts = parts?;
-    let n = batch.num_rows();
-    let mut trend = empty_like(batch.schema(), n);
-    let mut seasonal = empty_like(batch.schema(), n);
-    let mut residual = empty_like(batch.schema(), n);
-    for (j, d) in parts.into_iter().enumerate() {
-        trend[j] = d.trend;
-        seasonal[j] = d.seasonal;
-        residual[j] = d.residual;
-    }
-    Ok(DecompositionBatch {
-        trend: batch_from_columns(batch.schema(), trend),
-        seasonal: batch_from_columns(batch.schema(), seasonal),
-        residual: batch_from_columns(batch.schema(), residual),
-    })
+    Ok(decomposition_batches(batch, parts?))
 }
 
 /// Classical seasonal_decompose over every column of `batch`. Returns
@@ -258,21 +259,7 @@ pub fn seasonal_decompose_batch(
     let cols = validated_columns(batch)?;
     let parts: Result<Vec<Decomposition>, SeasonalDecomposeError> =
         cols.par_iter().map(|c| sd_core(c, opts.clone())).collect();
-    let parts = parts?;
-    let n = batch.num_rows();
-    let mut trend = empty_like(batch.schema(), n);
-    let mut seasonal = empty_like(batch.schema(), n);
-    let mut residual = empty_like(batch.schema(), n);
-    for (j, d) in parts.into_iter().enumerate() {
-        trend[j] = d.trend;
-        seasonal[j] = d.seasonal;
-        residual[j] = d.residual;
-    }
-    Ok(DecompositionBatch {
-        trend: batch_from_columns(batch.schema(), trend),
-        seasonal: batch_from_columns(batch.schema(), seasonal),
-        residual: batch_from_columns(batch.schema(), residual),
-    })
+    Ok(decomposition_batches(batch, parts?))
 }
 
 // ── Same-length transforms ──────────────────────────────────────────────
@@ -536,13 +523,7 @@ pub fn pairwise_distances_list<O: OffsetSizeTrait>(
 /// empty batch instead of failing.
 fn square_batch(schema: SchemaRef, dist: Vec<Vec<f64>>) -> RecordBatch {
     let n = dist.len();
-    let arrays: Vec<ArrayRef> = dist
-        .into_iter()
-        .map(|c| Arc::new(Float64Array::from(c)) as ArrayRef)
-        .collect();
-    let options = arrow::array::RecordBatchOptions::new().with_row_count(Some(n));
-    RecordBatch::try_new_with_options(schema, arrays, &options)
-        .expect("schema/columns match by construction")
+    batch_from_columns(schema, n, dist)
 }
 
 /// Cluster labels as a `UInt32Array`.
