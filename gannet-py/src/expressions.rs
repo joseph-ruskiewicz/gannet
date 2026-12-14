@@ -8,7 +8,7 @@
 //! and seasonal position after it.
 
 use polars::prelude::*;
-use polars::time::Duration as Every;
+use polars_time::Duration as Every;
 use pyo3_polars::derive::polars_expr;
 use serde::Deserialize;
 
@@ -25,6 +25,7 @@ struct Axis {
     name: PlSmallStr,
     dtype: DataType,
     every: Every,
+    timezone: Option<chrono_tz::Tz>,
     /// The last timestamp, in the column's physical unit.
     last: i64,
 }
@@ -32,7 +33,7 @@ struct Axis {
 impl Axis {
     /// One step forward from `t`.
     fn advance(&self, t: i64) -> PolarsResult<i64> {
-        advance(&self.dtype, &self.every, t)
+        advance(&self.dtype, &self.every, t, self.timezone.as_ref())
     }
 
     /// The next `steps` timestamps after the end of the series.
@@ -47,12 +48,17 @@ impl Axis {
     }
 }
 
-fn advance(dtype: &DataType, every: &Every, t: i64) -> PolarsResult<i64> {
+fn advance(
+    dtype: &DataType,
+    every: &Every,
+    t: i64,
+    timezone: Option<&chrono_tz::Tz>,
+) -> PolarsResult<i64> {
     match dtype {
         DataType::Date => Ok(every.add_ms(t * MS_PER_DAY, None)?.div_euclid(MS_PER_DAY)),
-        DataType::Datetime(TimeUnit::Milliseconds, _) => every.add_ms(t, None),
-        DataType::Datetime(TimeUnit::Microseconds, _) => every.add_us(t, None),
-        DataType::Datetime(TimeUnit::Nanoseconds, _) => every.add_ns(t, None),
+        DataType::Datetime(TimeUnit::Milliseconds, _) => every.add_ms(t, timezone),
+        DataType::Datetime(TimeUnit::Microseconds, _) => every.add_us(t, timezone),
+        DataType::Datetime(TimeUnit::Nanoseconds, _) => every.add_ns(t, timezone),
         other => polars_bail!(
             InvalidOperation: "`every` needs a Date or Datetime `by` column, got {other}"
         ),
@@ -64,6 +70,7 @@ fn timestamps(name: PlSmallStr, dtype: &DataType, values: Vec<i64>) -> PolarsRes
     let physical = Series::new(name, values);
     match dtype {
         DataType::Date => physical.cast(&DataType::Int32)?.cast(dtype),
+        DataType::Datetime(unit, zone) => Ok(physical.into_datetime(*unit, zone.clone())),
         _ => physical.cast(dtype),
     }
 }
@@ -199,6 +206,10 @@ impl Plan {
             Some(every) => {
                 let dtype = by.dtype().clone();
                 let every = Every::try_parse(every)?;
+                let timezone = match &dtype {
+                    DataType::Datetime(_, Some(zone)) => Some(zone.to_chrono()?),
+                    _ => None,
+                };
                 let sorted = match &order {
                     Some(order) if !in_order => by.take(order)?,
                     _ => by.clone(),
@@ -206,7 +217,7 @@ impl Plan {
                 let sorted = sorted.to_physical_repr().cast(&DataType::Int64)?;
                 let times: Vec<i64> = sorted.i64()?.into_no_null_iter().collect();
                 for pair in times.windows(2) {
-                    let expected = advance(&dtype, &every, pair[0])?;
+                    let expected = advance(&dtype, &every, pair[0], timezone.as_ref())?;
                     polars_ensure!(
                         pair[1] != pair[0],
                         ComputeError: "`{}` has the timestamp {} more than once",
@@ -227,6 +238,7 @@ impl Plan {
                     name: by.name().clone(),
                     dtype,
                     every,
+                    timezone,
                     last,
                 })
             }
