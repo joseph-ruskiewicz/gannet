@@ -14,6 +14,9 @@ the [classical centered-MA decomposition](./seasonal_decompose.md).
 
 ## Minimal example
 
+{{#tabs global="api" }}
+{{#tab name="Rust" }}
+
 ```rust,no_run
 use gannet::{stl, StlOpts};
 
@@ -27,7 +30,84 @@ let december_pattern = d.seasonal[11];
 # Ok::<(), gannet::StlError>(())
 ```
 
+{{#endtab }}
+{{#tab name="Rust + Polars" }}
+
+```rust,no_run
+# #[cfg(feature = "polars")]
+# {
+use gannet::polars_compat;
+use gannet::StlOpts;
+use polars::prelude::*;
+
+let y: Series = /* ... */;
+let d = polars_compat::stl(&y, StlOpts::new(12))?;
+// d.trend, d.seasonal, d.residual are Series of length y.len()
+
+// Every column of a DataFrame, in parallel:
+let parts = polars_compat::stl_batch(&df, StlOpts::new(12))?;
+// parts.trend, parts.seasonal, parts.residual share df's schema
+# }
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Needs the `polars` feature. See the [Polars adapter](./polars.md).
+
+{{#endtab }}
+{{#tab name="Rust + Arrow" }}
+
+```rust,no_run
+# #[cfg(feature = "arrow")]
+# {
+use gannet::arrow_compat;
+use gannet::StlOpts;
+
+// y: a Float64Array
+let d = arrow_compat::stl(&y, StlOpts::new(12))?;
+// d is a RecordBatch with columns trend, seasonal, residual
+
+// Every column of a RecordBatch, in parallel:
+let parts = arrow_compat::stl_batch(&batch, StlOpts::new(12))?;
+// parts.trend, parts.seasonal, parts.residual share batch's schema
+# }
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Needs the `arrow` feature. See the [Arrow adapter](./arrow.md).
+
+{{#endtab }}
+{{#tab name="Python" }}
+
+```python
+import gannet_ts as gt
+
+d = gt.stl(y, 12)
+
+# d.trend, d.seasonal, d.residual are arrays of length len(y)
+trend_now = d.trend[-1]
+december_pattern = d.seasonal[11]
+```
+
+{{#endtab }}
+{{#tab name="Python + Polars" }}
+
+```python
+import polars as pl
+import gannet_ts.polars as gp
+
+df.with_columns(
+    gp.stl("sales", by="month", every="1mo", period=12).over("store").alias("stl")
+).unnest("stl")
+# adds trend | seasonal | residual, one decomposition per store
+```
+
+{{#endtab }}
+{{#endtabs }}
+
 ## Options
+
+The options are set from Rust. The Python `stl` takes the period and
+uses the defaults.
 
 `StlOpts::new(period)` gives Cleveland's defaults. Change individual
 settings with the `with_*` methods:
@@ -142,6 +222,9 @@ hourly data with daily and weekly patterns. It follows Bandara, Hyndman
 series with the other seasonal components removed, shortest period
 first, and the cycle repeats to refine them.
 
+{{#tabs global="api" }}
+{{#tab name="Rust" }}
+
 ```rust,no_run
 use gannet::{mstl, MstlOpts};
 
@@ -150,6 +233,27 @@ let daily = &d.seasonal[0];    // d.periods == [24, 168]
 let weekly = &d.seasonal[1];
 # Ok::<(), gannet::MstlError>(())
 ```
+
+{{#endtab }}
+{{#tab name="Python" }}
+
+```python
+d = gt.mstl(y, [24, 168])
+daily, weekly = d.seasonal      # one row per period, d.periods == (24, 168)
+```
+
+{{#endtab }}
+{{#tab name="Python + Polars" }}
+
+```python
+df.with_columns(
+    gp.mstl("load", periods=[24, 168], by="hour").alias("parts")
+).unnest("parts")
+# adds trend | seasonal_24 | seasonal_168 | residual
+```
+
+{{#endtab }}
+{{#endtabs }}
 
 `MstlDecomposition` carries `trend`, `periods` (ascending), one
 `seasonal` series per period, and `residual`. The components sum (or,
