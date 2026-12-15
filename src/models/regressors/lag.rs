@@ -18,7 +18,7 @@
 use super::linear::{lasso, linear_regression, ridge, RegressionFit, RegressionOpts};
 use crate::error::RegressionError;
 use crate::models::forecaster::ForecastResult;
-use crate::stats::distributions::inv_phi;
+use crate::stats::distributions::{interval_z, valid_alpha};
 use crate::transforms::features::lag::check_lags;
 use crate::transforms::features::{fourier_terms, linear_trend, seasonal_dummies};
 
@@ -410,7 +410,7 @@ impl LagRegressionFit {
     fn with_intervals(&self, mean: Vec<f64>, alpha: f64) -> ForecastResult {
         let steps = mean.len();
         let sigma2 = self.regression.sigma2;
-        if !(alpha > 0.0 && alpha < 1.0) || sigma2.is_nan() {
+        if !valid_alpha(alpha) || sigma2.is_nan() {
             return ForecastResult {
                 mean,
                 variance: vec![f64::NAN; steps],
@@ -421,7 +421,7 @@ impl LagRegressionFit {
         // psi_0 = 1, psi_h = sum over lags j <= h of weight_j * psi_{h-j}.
         let weights = self.autoregressive_weights();
         let mut psi: Vec<f64> = Vec::with_capacity(steps);
-        let z = inv_phi(1.0 - alpha / 2.0);
+        let z = interval_z(alpha);
         let mut variance = Vec::with_capacity(steps);
         let (mut lower, mut upper) = (Vec::with_capacity(steps), Vec::with_capacity(steps));
         let mut sum = 0.0;
@@ -903,6 +903,8 @@ mod tests {
         );
         // Intervals need a valid level.
         let fit = lag_regression(&y, LagRegressionOpts::ar(1)).unwrap();
+        let extreme = fit.forecast_with_intervals(3, 1e-18).unwrap();
+        assert!(extreme.upper.iter().all(|v| v.is_finite()));
         for alpha in [0.0, 1.0, f64::NAN] {
             let f = fit.forecast_with_intervals(3, alpha).unwrap();
             assert!(f.variance.iter().all(|v| v.is_nan()) && f.mean.iter().all(|v| v.is_finite()));

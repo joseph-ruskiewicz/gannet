@@ -21,7 +21,7 @@
 
 use crate::error::BaselineError;
 use crate::models::forecaster::ForecastResult;
-use crate::stats::distributions::inv_phi;
+use crate::stats::distributions::interval_z;
 use crate::validation::check_finite;
 
 /// Which baseline a [`BaselineFit`] holds.
@@ -99,11 +99,7 @@ impl BaselineFit {
     /// bounds.
     pub fn forecast_with_intervals(&self, steps: usize, alpha: f64) -> ForecastResult {
         let mean = self.forecast(steps);
-        let z = if alpha > 0.0 && alpha < 1.0 {
-            inv_phi(1.0 - alpha / 2.0)
-        } else {
-            f64::NAN
-        };
+        let z = interval_z(alpha);
         let n = self.n as f64;
         let variance: Vec<f64> = (1..=steps)
             .map(|h| {

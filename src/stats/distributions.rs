@@ -22,6 +22,21 @@ pub(crate) fn inv_phi(p: f64) -> f64 {
         6.680131188771972e+01,
         -1.328068155288572e+01,
     ];
+    let p_low = 0.02425;
+    let p_high = 1.0 - p_low;
+    if p < p_low {
+        lower_tail_from_log(p.ln())
+    } else if p <= p_high {
+        let q = p - 0.5;
+        let r = q * q;
+        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
+            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
+    } else {
+        -lower_tail_from_log((1.0 - p).ln())
+    }
+}
+
+fn lower_tail_from_log(log_p: f64) -> f64 {
     const C: [f64; 6] = [
         -7.784894002430293e-03,
         -3.223964580411365e-01,
@@ -36,21 +51,24 @@ pub(crate) fn inv_phi(p: f64) -> f64 {
         2.445134137142996e+00,
         3.754408661907416e+00,
     ];
-    let p_low = 0.02425;
-    let p_high = 1.0 - p_low;
-    if p < p_low {
-        let q = (-2.0 * p.ln()).sqrt();
-        (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
-            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
-    } else if p <= p_high {
-        let q = p - 0.5;
-        let r = q * q;
-        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
-            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
+    let q = (-2.0 * log_p).sqrt();
+    (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
+        / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+}
+
+pub(crate) fn valid_alpha(alpha: f64) -> bool {
+    alpha > 0.0 && alpha < 1.0
+}
+
+/// Two-sided normal critical value. The lower tail avoids rounding
+/// 1 - alpha/2 to one. Halving a subnormal can also lose precision.
+pub(crate) fn interval_z(alpha: f64) -> f64 {
+    if !valid_alpha(alpha) {
+        f64::NAN
+    } else if alpha < 2.0 * f64::MIN_POSITIVE {
+        -lower_tail_from_log(alpha.ln() - std::f64::consts::LN_2)
     } else {
-        let q = (-2.0 * (1.0 - p).ln()).sqrt();
-        -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
-            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+        -inv_phi(alpha / 2.0)
     }
 }
 

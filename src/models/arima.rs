@@ -9,8 +9,10 @@
 //! [`ArimaFit::forecast_with_predictors`] in the same column order used for fitting.
 
 use crate::error::ArimaError;
-use crate::models::forecaster::{validate_predictors, ForecastInputError, ForecastResult};
-use crate::stats::distributions::inv_phi;
+use crate::models::forecaster::{
+    validate_alpha, validate_predictors, ForecastInputError, ForecastResult,
+};
+use crate::stats::distributions::interval_z;
 use crate::validation::check_finite;
 
 mod auto;
@@ -983,17 +985,20 @@ impl ArimaFit {
     }
 
     /// Checked interval forecast for an explicit horizon and future predictor matrix.
+    /// Returns [`ForecastInputError::InvalidAlpha`] unless `0 < alpha < 1`.
     pub fn try_forecast_with_intervals(
         &self,
         steps: usize,
         future: &[&[f64]],
         alpha: f64,
     ) -> Result<ForecastResult, ForecastInputError> {
+        validate_alpha(alpha)?;
         let mean = self.try_forecast(steps, future)?;
         Ok(self.intervals_for(mean, steps, alpha))
     }
 
     /// Interval forecast with the horizon taken from the first predictor column.
+    /// Invalid `alpha` gives NaN bounds.
     /// Panics on invalid predictors. Use [`Self::try_forecast_with_intervals`] for a checked result.
     pub fn forecast_intervals_with_predictors(
         &self,
@@ -1001,8 +1006,8 @@ impl ArimaFit {
         alpha: f64,
     ) -> ForecastResult {
         let steps = future.first().map_or(0, |col| col.len());
-        self.try_forecast_with_intervals(steps, future, alpha)
-            .expect("invalid ARIMA forecast inputs")
+        let mean = self.forecast_with_predictors(future);
+        self.intervals_for(mean, steps, alpha)
     }
 
     /// Renamed to [`Self::forecast_with_predictors`].
@@ -1083,7 +1088,7 @@ impl ArimaFit {
     }
 
     fn intervals_for(&self, mean: Vec<f64>, steps: usize, alpha: f64) -> ForecastResult {
-        let z = inv_phi(1.0 - alpha / 2.0);
+        let z = interval_z(alpha);
         // ψ-weights of the combined (seasonal × non-seasonal) ARMA.
         let mm = self.opts.seasonal_period as usize;
         let total_ar = convolve_ar(&self.phi, &self.seasonal_phi, mm);
@@ -1125,6 +1130,7 @@ impl ArimaFit {
     }
 
     /// Multi-step forecasts with Gaussian prediction intervals.
+    /// An `alpha` outside `(0, 1)` gives NaN bounds.
     ///
     /// `alpha` is the tail mass (so 0.05 ↦ 95% intervals). The variance
     /// at horizon `h` is `σ² · Σ_{j=0}^{h−1} (ψ*_j)²`, where the

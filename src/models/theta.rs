@@ -38,7 +38,7 @@ use crate::error::ThetaError;
 use crate::models::arima::nelder_mead;
 use crate::models::forecaster::ForecastResult;
 use crate::stats::acf;
-use crate::stats::distributions::inv_phi;
+use crate::stats::distributions::{interval_z, inv_phi};
 use crate::transforms::decomposition::{DecomposeMode, Deseasonalizer};
 use crate::validation::check_finite;
 
@@ -226,11 +226,7 @@ impl ThetaFit {
     ///
     /// An `alpha` outside `(0, 1)` gives `NaN` bounds.
     pub fn forecast_with_intervals(&self, steps: usize, alpha: f64) -> ForecastResult {
-        let z = if alpha > 0.0 && alpha < 1.0 {
-            inv_phi(1.0 - alpha / 2.0)
-        } else {
-            f64::NAN
-        };
+        let z = interval_z(alpha);
         let adj = self.adjusted_forecast(steps);
         let sd: Vec<f64> = (0..steps)
             .map(|h| self.sigma * (1.0 + h as f64 * self.alpha * self.alpha).sqrt())

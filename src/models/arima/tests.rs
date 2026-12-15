@@ -480,11 +480,12 @@ fn integrate_psi_seasonal_stride_works() {
 
 #[test]
 fn inv_phi_known_quantiles() {
+    use crate::stats::distributions::inv_phi;
     // Standard reference values.
-    assert!((super::inv_phi(0.975) - 1.959963984540054).abs() < 1e-7);
-    assert!((super::inv_phi(0.95) - 1.6448536269514722).abs() < 1e-7);
-    assert!((super::inv_phi(0.5) - 0.0).abs() < 1e-9);
-    assert!((super::inv_phi(0.025) - (-1.959963984540054)).abs() < 1e-7);
+    assert!((inv_phi(0.975) - 1.959963984540054).abs() < 1e-7);
+    assert!((inv_phi(0.95) - 1.6448536269514722).abs() < 1e-7);
+    assert!((inv_phi(0.5) - 0.0).abs() < 1e-9);
+    assert!((inv_phi(0.025) - (-1.959963984540054)).abs() < 1e-7);
 }
 
 #[test]

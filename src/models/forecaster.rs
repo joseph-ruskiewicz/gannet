@@ -6,9 +6,12 @@ use crate::models::baselines::BaselineFit;
 use crate::models::holt_winters::HoltWintersFit;
 use crate::models::theta::ThetaFit;
 
-/// An invalid matrix of predictor columns for a forecast or backtest.
+/// Invalid inputs for a forecast or backtest.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ForecastInputError {
+    /// The tail probability must be strictly between zero and one.
+    #[error("alpha must be strictly between 0 and 1")]
+    InvalidAlpha,
     /// Predictor count differs from the fitted model.
     #[error("expected {expected} predictor columns, got {actual}")]
     ColumnCount {
@@ -33,6 +36,14 @@ pub enum ForecastInputError {
         /// Zero-based predictor index.
         column: usize,
     },
+}
+
+pub(crate) fn validate_alpha(alpha: f64) -> Result<(), ForecastInputError> {
+    if crate::stats::distributions::valid_alpha(alpha) {
+        Ok(())
+    } else {
+        Err(ForecastInputError::InvalidAlpha)
+    }
 }
 
 pub(crate) fn validate_predictors(
@@ -103,12 +114,14 @@ pub trait Forecaster {
     }
 
     /// Checked interval forecast with one future column per fitted predictor.
+    /// Returns [`ForecastInputError::InvalidAlpha`] unless `0 < alpha < 1`.
     fn try_forecast_with_intervals(
         &self,
         steps: usize,
         future: &[&[f64]],
         alpha: f64,
     ) -> Result<ForecastResult, ForecastInputError> {
+        validate_alpha(alpha)?;
         validate_predictors(future, 0, steps)?;
         Ok(self.forecast_with_intervals(steps, alpha))
     }
@@ -186,6 +199,47 @@ impl<F: Forecaster + ?Sized> Forecaster for Box<F> {
 mod tests {
     use super::*;
     use crate::models::baselines::{drift, naive};
+
+    #[test]
+    fn interval_levels_are_consistent_across_models() {
+        use crate::models::{arima, holt_winters, theta, ArimaOpts, HoltWintersOpts, ThetaOpts};
+        let y: Vec<_> = (0..50).map(|i| 4.0 + (i as f64).sin()).collect();
+        let fits: Vec<Box<dyn Forecaster>> = vec![
+            Box::new(arima(&y, ArimaOpts::new(1, 0, 0)).unwrap()),
+            Box::new(naive(&y).unwrap()),
+            Box::new(holt_winters(&y, HoltWintersOpts::new(0.5)).unwrap()),
+            Box::new(theta(&y, ThetaOpts::new()).unwrap()),
+        ];
+        for fit in fits {
+            for alpha in [0.0, -0.1, 1.0, 1.5, f64::NAN, f64::INFINITY] {
+                let f = fit.forecast_with_intervals(1, alpha);
+                assert_eq!(f.mean, fit.forecast(1));
+                assert!(f.lower[0].is_nan() && f.upper[0].is_nan());
+                assert_eq!(
+                    fit.try_forecast_with_intervals(1, &[], alpha).unwrap_err(),
+                    ForecastInputError::InvalidAlpha
+                );
+            }
+            let f = fit.try_forecast_with_intervals(1, &[], 1e-18).unwrap();
+            assert!(f.lower[0].is_finite() && f.upper[0].is_finite());
+            assert!(f.lower[0] < f.mean[0] && f.mean[0] < f.upper[0]);
+        }
+    }
+
+    #[test]
+    fn extreme_interval_quantiles_match_scipy() {
+        // -scipy.special.ndtri_exp(log(alpha) - log(2))
+        let fit = naive(&[1.0, 2.0, 1.0]).unwrap();
+        for (alpha, expected) in [
+            (1e-18, 8.835109788175396),
+            (1e-300, 37.06578788077213),
+            (f64::from_bits(1), 38.48540833556734),
+        ] {
+            let f = fit.forecast_with_intervals(1, alpha);
+            let z = (f.upper[0] - f.mean[0]) / f.variance[0].sqrt();
+            assert!((z - expected).abs() < 1e-7, "alpha={alpha:e}, z={z}");
+        }
+    }
 
     #[test]
     fn boxed_models_chosen_at_run_time_forecast() {

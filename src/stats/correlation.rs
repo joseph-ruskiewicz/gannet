@@ -127,10 +127,10 @@ pub fn acf(y: &[f64], nlags: usize) -> Vec<f64> {
 /// ```
 pub fn acf_confint(y: &[f64], nlags: usize, alpha: f64) -> Vec<(f64, f64)> {
     let r = acf(y, nlags);
-    if !(alpha > 0.0 && alpha < 1.0) || r[0].is_nan() {
+    let z = super::distributions::interval_z(alpha);
+    if z.is_nan() || r[0].is_nan() {
         return vec![(f64::NAN, f64::NAN); nlags + 1];
     }
-    let z = super::distributions::inv_phi(1.0 - alpha / 2.0);
     let n = y.len() as f64;
 
     let mut out = Vec::with_capacity(nlags + 1);
@@ -317,6 +317,12 @@ mod tests {
 
     // References: statsmodels 0.14.6, `acf(y, nlags=8)` and
     // `pacf(y, nlags=8, method="ldbiased")` on `series(60)`.
+    #[test]
+    fn acf_extreme_interval_is_finite() {
+        let ci = acf_confint(&[1.0, 3.0, 2.0, 4.0], 1, 1e-18);
+        assert!(ci[1].0.is_finite() && ci[1].1.is_finite());
+    }
+
     #[test]
     fn acovf_matches_statsmodels() {
         // `acovf(series(60), nlag=4)`.

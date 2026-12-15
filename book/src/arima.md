@@ -70,6 +70,12 @@ assert_eq!(bands.upper.len(), 24);
 # Ok::<(), gannet::error::ArimaError>(())
 ```
 
+For a 95% prediction interval, use `alpha = 0.05`. The tail probability
+must be strictly between 0 and 1. For invalid values, including NaN,
+`try_forecast_with_intervals` returns `ForecastInputError::InvalidAlpha`.
+The convenience methods keep the point forecast and return NaN bounds.
+Interval backtests reject invalid values before fitting the first fold.
+
 For ARIMAX, pass one training column per predictor, each of length `y.len()`.
 Use `forecast_with_predictors` or `forecast_intervals_with_predictors` with future columns in
 the same order. Each future column must contain one value per forecast step.

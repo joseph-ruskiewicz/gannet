@@ -25,7 +25,7 @@
 use crate::error::HoltWintersError;
 use crate::models::arima::nelder_mead;
 use crate::models::forecaster::ForecastResult;
-use crate::stats::distributions::inv_phi;
+use crate::stats::distributions::{interval_z, valid_alpha};
 use crate::transforms::decomposition::DecomposeMode;
 use crate::validation::{check_finite, check_positive, InputIssue};
 
@@ -261,7 +261,7 @@ impl HoltWintersFit {
         let n = self.fitted.len();
         let params =
             1 + has_trend as usize + has_seasonal as usize + (has_trend && phi < 1.0) as usize;
-        if n <= params || !(alpha > 0.0 && alpha < 1.0) {
+        if n <= params || !valid_alpha(alpha) {
             return ForecastResult {
                 mean,
                 variance: vec![f64::NAN; steps],
@@ -281,7 +281,7 @@ impl HoltWintersFit {
         } else {
             0.0
         };
-        let z = inv_phi(1.0 - alpha / 2.0);
+        let z = interval_z(alpha);
         let mut variance = Vec::with_capacity(steps);
         let (mut lower, mut upper) = (Vec::with_capacity(steps), Vec::with_capacity(steps));
         let mut sum_c2 = 0.0;

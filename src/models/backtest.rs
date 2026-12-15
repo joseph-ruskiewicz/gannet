@@ -20,19 +20,31 @@
 //! assert!(bt.mean_score(mae) < 1e-9); // drift is exact on a line
 //! ```
 
-use crate::models::forecaster::{ForecastInputError, Forecaster};
+use crate::models::forecaster::{validate_alpha, ForecastInputError, Forecaster};
 use crate::splitters::Split;
 use std::collections::BTreeMap;
 
-/// A model fit failed or the supplied predictor matrix could not be used.
+/// A model fit failed or the backtest inputs were invalid.
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum BacktestError<E> {
+    /// The requested interval has an invalid tail probability.
+    #[error("alpha must be strictly between 0 and 1")]
+    InvalidAlpha,
     /// Error returned by the fitting closure.
     #[error("{0}")]
     Fit(E),
     /// Predictor validation error from the input data or fitted model.
     #[error(transparent)]
-    Predictors(#[from] ForecastInputError),
+    Predictors(ForecastInputError),
+}
+
+impl<E> From<ForecastInputError> for BacktestError<E> {
+    fn from(error: ForecastInputError) -> Self {
+        match error {
+            ForecastInputError::InvalidAlpha => Self::InvalidAlpha,
+            other => Self::Predictors(other),
+        }
+    }
 }
 
 /// One fold of a [`Backtest`].
@@ -188,6 +200,7 @@ where
 /// Like [`backtest`], and also keep each fold's `(1 − alpha)`
 /// prediction intervals, so [`Backtest::coverage`] and
 /// [`Backtest::winkler_score`] can check them.
+/// Returns [`BacktestError::InvalidAlpha`] unless `0 < alpha < 1`.
 pub fn backtest_with_intervals<F, E, M>(
     y: &[f64],
     splits: impl IntoIterator<Item = Split>,
@@ -204,7 +217,7 @@ where
 /// Backtest using predictor columns aligned with `y`. Training receives only
 /// the training rows. Forecasting receives rows from the training cutoff
 /// through the test end, including the gap. Only pass predictors that would
-/// have been known at each cutoff. Set `alpha` to request intervals.
+/// have been known at each cutoff. Set `alpha` strictly between 0 and 1 to request intervals.
 ///
 /// ```
 /// use gannet::{arima_with_predictors, backtest_with_predictors, ArimaOpts};
@@ -231,6 +244,9 @@ where
     F: Forecaster,
     M: FnMut(&[f64], &[&[f64]]) -> Result<F, E>,
 {
+    if let Some(alpha) = alpha {
+        validate_alpha(alpha)?;
+    }
     for (column, values) in predictors.iter().enumerate() {
         if values.len() != y.len() {
             return Err(ForecastInputError::ColumnLength {
@@ -301,6 +317,14 @@ mod tests {
         (0..n)
             .map(|t| 20.0 + 0.1 * t as f64 + ((t * 37 % 11) as f64 - 5.0))
             .collect()
+    }
+
+    #[test]
+    fn invalid_alpha_is_rejected_even_without_folds() {
+        assert_eq!(
+            backtest_with_intervals(&[], [], 1.5, naive).unwrap_err(),
+            BacktestError::InvalidAlpha
+        );
     }
 
     #[test]
