@@ -11,6 +11,12 @@ keywords = ["time-series", "statistics", "arima", "forecasting", "catch22"]
 categories = ["science", "mathematics"]
 exclude = ["/book", "/benchmarks", "/.github", "/.vscode", "/gannet-py"]
 
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
 [dependencies]
 thiserror = "2"
 rayon = "1.12"

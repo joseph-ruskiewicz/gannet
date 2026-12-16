@@ -44,16 +44,59 @@ mod simd_kernel {
 
         #[cfg(target_arch = "x86_64")]
         if has_avx2_fma() {
-            // SAFETY: feature gate verified at runtime above.
-            return unsafe { x86::run(cols, span, degree, out) };
+            return run_packed(cols, span, degree, out, |packed, groups, group, window| {
+                // SAFETY: the runtime check above covers AVX2 and FMA.
+                unsafe { x86::process_chunk(packed, n, groups, group, window, degree) }
+            });
         }
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
         {
-            // SAFETY: NEON is baseline on tier-1 aarch64 targets.
-            return unsafe { arm::run(cols, span, degree, out) };
+            return run_packed(cols, span, degree, out, |packed, groups, group, window| {
+                // SAFETY: this target enables NEON on every worker.
+                unsafe { arm::process_chunk(packed, n, groups, group, window, degree) }
+            });
         }
         #[allow(unreachable_code)]
         scalar_fallback(cols, span, degree, out)
+    }
+
+    // Pack rows into full vectors. Only the last group can have padding,
+    // and unpacking visits only the real columns of that group.
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_feature = "neon")
+    ))]
+    fn run_packed<const LANES: usize>(
+        cols: &[&[f64]],
+        span: f64,
+        degree: u8,
+        out: &mut [Vec<f64>],
+        process: impl Fn(&[[f64; LANES]], usize, usize, usize) -> Vec<[f64; LANES]> + Sync,
+    ) -> Result<(), LoessError> {
+        let n = cols[0].len();
+        let window = ((span * n as f64).ceil() as usize)
+            .max(degree as usize + 2)
+            .min(n);
+        let groups = cols.len().div_ceil(LANES);
+        let mut packed = vec![[0.0; LANES]; n.checked_mul(groups).expect("LOESS batch too large")];
+        for (j, col) in cols.iter().enumerate() {
+            for (k, &value) in col.iter().enumerate() {
+                packed[k * groups + j / LANES][j % LANES] = value;
+            }
+        }
+        assert_eq!(out.len(), cols.len());
+        out.par_chunks_mut(LANES)
+            .enumerate()
+            .for_each(|(group, columns)| {
+                let rows = process(&packed, groups, group, window);
+                for (lane, column) in columns.iter_mut().enumerate() {
+                    assert_eq!(column.len(), rows.len());
+                    for (dst, row) in column.iter_mut().zip(&rows) {
+                        *dst = row[lane];
+                    }
+                }
+            });
+        Ok(())
     }
 
     /// Per-column scalar LOESS via rayon. Used for `degree > 1` and as
@@ -90,80 +133,25 @@ mod simd_kernel {
     #[cfg(target_arch = "x86_64")]
     mod x86 {
         use core::arch::x86_64::*;
-        use rayon::prelude::*;
 
-        use crate::error::LoessError;
-
-        const LANES: usize = 4;
-
-        /// SAFETY: caller has verified AVX2 + FMA at runtime.
-        #[target_feature(enable = "avx2,fma")]
-        pub(super) unsafe fn run(
-            cols: &[&[f64]],
-            span: f64,
-            degree: u8,
-            out: &mut [Vec<f64>],
-        ) -> Result<(), LoessError> {
-            let n = cols[0].len();
-            let p = cols.len();
-            let window = ((span * n as f64).ceil() as usize)
-                .max((degree as usize) + 2)
-                .min(n);
-            let p_padded = p.div_ceil(LANES) * LANES;
-            let n_chunks = p_padded / LANES;
-
-            // Row-major pack: each row has `p_padded` f64s so a chunk of
-            // `LANES` columns can be loaded as one __m256d.
-            let mut packed = vec![0.0f64; n * p_padded];
-            for j in 0..p {
-                let col = cols[j];
-                for k in 0..n {
-                    packed[k * p_padded + j] = col[k];
-                }
-            }
-
-            let packed_ref: &[f64] = &packed;
-            let chunk_outputs: Vec<Vec<f64>> = (0..n_chunks)
-                .into_par_iter()
-                .map(|chunk_idx| {
-                    // SAFETY: outer `run` is target_feature-gated, and
-                    // process_chunk's gate matches, so the AVX2 path is
-                    // available on this CPU.
-                    unsafe { process_chunk(packed_ref, n, p_padded, chunk_idx, window, degree) }
-                })
-                .collect();
-
-            for (chunk_idx, chunk) in chunk_outputs.iter().enumerate() {
-                let c0 = chunk_idx * LANES;
-                for lane in 0..LANES {
-                    let j = c0 + lane;
-                    if j >= p {
-                        break;
-                    }
-                    let dst = &mut out[j];
-                    for i in 0..n {
-                        dst[i] = chunk[i * LANES + lane];
-                    }
-                }
-            }
-            Ok(())
-        }
+        const LANES: usize = size_of::<__m256d>() / size_of::<f64>();
 
         #[target_feature(enable = "avx2,fma")]
-        unsafe fn process_chunk(
-            packed: &[f64],
+        pub(super) unsafe fn process_chunk(
+            packed: &[[f64; LANES]],
             n: usize,
-            p_padded: usize,
+            n_chunks: usize,
             chunk_idx: usize,
             window: usize,
             degree: u8,
-        ) -> Vec<f64> {
+        ) -> Vec<[f64; LANES]> {
+            // SAFETY: fit_point uses the same CPU features. Each store
+            // fills one exclusively borrowed array of exactly LANES elements.
             unsafe {
-                let c0 = chunk_idx * LANES;
-                let mut out_chunk = vec![0.0f64; n * LANES];
-                for i in 0..n {
-                    let alpha = fit_point(packed, n, p_padded, c0, i, window, degree);
-                    _mm256_storeu_pd(out_chunk[i * LANES..].as_mut_ptr(), alpha);
+                let mut out_chunk = vec![[0.0; LANES]; n];
+                for (i, dst) in out_chunk.iter_mut().enumerate() {
+                    let alpha = fit_point(packed, n, n_chunks, chunk_idx, i, window, degree);
+                    _mm256_storeu_pd(dst.as_mut_ptr(), alpha);
                 }
                 out_chunk
             }
@@ -172,14 +160,16 @@ mod simd_kernel {
         #[inline]
         #[target_feature(enable = "avx2,fma")]
         unsafe fn fit_point(
-            packed: &[f64],
+            packed: &[[f64; LANES]],
             n: usize,
-            p_padded: usize,
-            c0: usize,
+            n_chunks: usize,
+            chunk_idx: usize,
             i: usize,
             window: usize,
             degree: u8,
         ) -> __m256d {
+            // SAFETY: indexing selects a complete LANES array even in the
+            // zero-padded final column group. Loads need no vector alignment.
             unsafe {
                 let half = window / 2;
                 let lo_unclamped = (i as isize) - (half as isize);
@@ -212,7 +202,7 @@ mod simd_kernel {
                     swdx += w * dx;
                     swdx2 += w * dx * dx;
 
-                    let yvec = _mm256_loadu_pd(packed[k * p_padded + c0..].as_ptr());
+                    let yvec = _mm256_loadu_pd(packed[k * n_chunks + chunk_idx].as_ptr());
                     let wv = _mm256_set1_pd(w);
                     // wy += w * yvec
                     wy = _mm256_fmadd_pd(wv, yvec, wy);
@@ -224,7 +214,7 @@ mod simd_kernel {
 
                 if wsum == 0.0 {
                     let nearest = i.min(n - 1);
-                    return _mm256_loadu_pd(packed[nearest * p_padded + c0..].as_ptr());
+                    return _mm256_loadu_pd(packed[nearest * n_chunks + chunk_idx].as_ptr());
                 }
                 if degree == 0 {
                     return _mm256_div_pd(wy, _mm256_set1_pd(wsum));
@@ -245,78 +235,28 @@ mod simd_kernel {
 
     // ── aarch64 NEON implementation (2 f64 lanes) ───────────────────────
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     mod arm {
         use core::arch::aarch64::*;
-        use rayon::prelude::*;
 
-        use crate::error::LoessError;
-
-        const LANES: usize = 2;
-
-        /// SAFETY: NEON is baseline on tier-1 aarch64 targets.
-        #[target_feature(enable = "neon")]
-        pub(super) unsafe fn run(
-            cols: &[&[f64]],
-            span: f64,
-            degree: u8,
-            out: &mut [Vec<f64>],
-        ) -> Result<(), LoessError> {
-            let n = cols[0].len();
-            let p = cols.len();
-            let window = ((span * n as f64).ceil() as usize)
-                .max((degree as usize) + 2)
-                .min(n);
-            let p_padded = p.div_ceil(LANES) * LANES;
-            let n_chunks = p_padded / LANES;
-
-            let mut packed = vec![0.0f64; n * p_padded];
-            for j in 0..p {
-                let col = cols[j];
-                for k in 0..n {
-                    packed[k * p_padded + j] = col[k];
-                }
-            }
-
-            let packed_ref: &[f64] = &packed;
-            let chunk_outputs: Vec<Vec<f64>> = (0..n_chunks)
-                .into_par_iter()
-                .map(|chunk_idx| unsafe {
-                    process_chunk(packed_ref, n, p_padded, chunk_idx, window, degree)
-                })
-                .collect();
-
-            for (chunk_idx, chunk) in chunk_outputs.iter().enumerate() {
-                let c0 = chunk_idx * LANES;
-                for lane in 0..LANES {
-                    let j = c0 + lane;
-                    if j >= p {
-                        break;
-                    }
-                    let dst = &mut out[j];
-                    for i in 0..n {
-                        dst[i] = chunk[i * LANES + lane];
-                    }
-                }
-            }
-            Ok(())
-        }
+        const LANES: usize = size_of::<float64x2_t>() / size_of::<f64>();
 
         #[target_feature(enable = "neon")]
-        unsafe fn process_chunk(
-            packed: &[f64],
+        pub(super) unsafe fn process_chunk(
+            packed: &[[f64; LANES]],
             n: usize,
-            p_padded: usize,
+            n_chunks: usize,
             chunk_idx: usize,
             window: usize,
             degree: u8,
-        ) -> Vec<f64> {
+        ) -> Vec<[f64; LANES]> {
+            // SAFETY: fit_point uses the same CPU features. Each store
+            // fills one exclusively borrowed array of exactly LANES elements.
             unsafe {
-                let c0 = chunk_idx * LANES;
-                let mut out_chunk = vec![0.0f64; n * LANES];
-                for i in 0..n {
-                    let alpha = fit_point(packed, n, p_padded, c0, i, window, degree);
-                    vst1q_f64(out_chunk[i * LANES..].as_mut_ptr(), alpha);
+                let mut out_chunk = vec![[0.0; LANES]; n];
+                for (i, dst) in out_chunk.iter_mut().enumerate() {
+                    let alpha = fit_point(packed, n, n_chunks, chunk_idx, i, window, degree);
+                    vst1q_f64(dst.as_mut_ptr(), alpha);
                 }
                 out_chunk
             }
@@ -325,14 +265,16 @@ mod simd_kernel {
         #[inline]
         #[target_feature(enable = "neon")]
         unsafe fn fit_point(
-            packed: &[f64],
+            packed: &[[f64; LANES]],
             n: usize,
-            p_padded: usize,
-            c0: usize,
+            n_chunks: usize,
+            chunk_idx: usize,
             i: usize,
             window: usize,
             degree: u8,
         ) -> float64x2_t {
+            // SAFETY: indexing selects a complete LANES array even in the
+            // zero-padded final column group. Loads need no vector alignment.
             unsafe {
                 let half = window / 2;
                 let lo_unclamped = (i as isize) - (half as isize);
@@ -365,7 +307,7 @@ mod simd_kernel {
                     swdx += w * dx;
                     swdx2 += w * dx * dx;
 
-                    let yvec = vld1q_f64(packed[k * p_padded + c0..].as_ptr());
+                    let yvec = vld1q_f64(packed[k * n_chunks + chunk_idx].as_ptr());
                     let wv = vdupq_n_f64(w);
                     // vfmaq_f64(addend, factor_a, factor_b) = addend + a*b
                     wy = vfmaq_f64(wy, wv, yvec);
@@ -377,7 +319,7 @@ mod simd_kernel {
 
                 if wsum == 0.0 {
                     let nearest = i.min(n - 1);
-                    return vld1q_f64(packed[nearest * p_padded + c0..].as_ptr());
+                    return vld1q_f64(packed[nearest * n_chunks + chunk_idx].as_ptr());
                 }
                 if degree == 0 {
                     return vdivq_f64(wy, vdupq_n_f64(wsum));
@@ -397,3 +339,37 @@ mod simd_kernel {
 }
 
 pub(crate) use simd_kernel::loess_batch_simd;
+
+#[cfg(test)]
+mod tests {
+    use super::loess_batch_simd;
+    use crate::transforms::smoothing::loess;
+
+    #[test]
+    fn simd_loess_handles_partial_groups_and_short_windows() {
+        for n in [1, 2, 3, 7, 16] {
+            let data: Vec<Vec<f64>> = (0..9)
+                .map(|j| (0..n).map(|i| ((i + 3 * j) as f64).sin()).collect())
+                .collect();
+            let cols: Vec<_> = data.iter().map(Vec::as_slice).collect();
+            for degree in [0, 1] {
+                let expected: Vec<_> = cols
+                    .iter()
+                    .map(|c| loess(c, 0.6, degree).unwrap())
+                    .collect();
+                for width in 1..=cols.len() {
+                    let mut out = vec![vec![f64::NAN; n]; width];
+                    loess_batch_simd(&cols[..width], 0.6, degree, &mut out).unwrap();
+                    for (got, want) in out.iter().zip(&expected) {
+                        for (a, b) in got.iter().zip(want) {
+                            assert!(
+                                (a - b).abs() < 1e-12,
+                                "n={n} width={width} degree={degree}: {a} vs {b}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

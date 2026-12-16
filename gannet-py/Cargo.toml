@@ -12,6 +12,12 @@ publish = false
 name = "_internal"
 crate-type = ["cdylib"]
 
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
 [dependencies]
 gannet = { path = "..", default-features = false, features = ["models", "catch22", "spectral", "datasets"] }
 pyo3 = { version = "0.29", features = ["abi3-py310"] }

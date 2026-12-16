@@ -254,11 +254,11 @@ pub(crate) mod simd_impl {
     fn finite_sum_count(y: &[f64]) -> (f64, usize) {
         #[cfg(target_arch = "x86_64")]
         if has_avx2_fma() {
-            // SAFETY: feature gate verified at runtime.
+            // SAFETY: the runtime check covers both AVX2 and FMA.
             return unsafe { x86::finite_sum_count_avx2(y) };
         }
-        #[cfg(target_arch = "aarch64")]
-        // SAFETY: NEON is baseline on tier-1 aarch64 targets.
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        // SAFETY: the target enables NEON.
         return unsafe { arm::finite_sum_count_neon(y) };
         #[allow(unreachable_code)]
         scalar::finite_sum_count(y)
@@ -267,9 +267,11 @@ pub(crate) mod simd_impl {
     fn finite_sum_sq(y: &[f64], mean: f64) -> f64 {
         #[cfg(target_arch = "x86_64")]
         if has_avx2_fma() {
+            // SAFETY: the runtime check covers both AVX2 and FMA.
             return unsafe { x86::finite_sum_sq_avx2(y, mean) };
         }
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        // SAFETY: the target enables NEON.
         return unsafe { arm::finite_sum_sq_neon(y, mean) };
         #[allow(unreachable_code)]
         scalar::finite_sum_sq(y, mean)
@@ -278,9 +280,11 @@ pub(crate) mod simd_impl {
     fn finite_min_max(y: &[f64]) -> (f64, f64) {
         #[cfg(target_arch = "x86_64")]
         if has_avx2_fma() {
+            // SAFETY: the runtime check covers both AVX2 and FMA.
             return unsafe { x86::finite_min_max_avx2(y) };
         }
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        // SAFETY: the target enables NEON.
         return unsafe { arm::finite_min_max_neon(y) };
         #[allow(unreachable_code)]
         scalar::finite_min_max(y)
@@ -289,11 +293,13 @@ pub(crate) mod simd_impl {
     fn affine_into(y: &[f64], out: &mut [f64], c: f64, k: f64) {
         #[cfg(target_arch = "x86_64")]
         if has_avx2_fma() {
+            // SAFETY: the runtime check covers both AVX2 and FMA.
             unsafe { x86::affine_into_avx2(y, out, c, k) };
             return;
         }
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
         {
+            // SAFETY: the target enables NEON.
             unsafe { arm::affine_into_neon(y, out, c, k) };
             return;
         }
@@ -304,11 +310,13 @@ pub(crate) mod simd_impl {
     fn mul_add_into(y: &[f64], out: &mut [f64], k: f64, c: f64) {
         #[cfg(target_arch = "x86_64")]
         if has_avx2_fma() {
+            // SAFETY: the runtime check covers both AVX2 and FMA.
             unsafe { x86::mul_add_into_avx2(y, out, k, c) };
             return;
         }
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
         {
+            // SAFETY: the target enables NEON.
             unsafe { arm::mul_add_into_neon(y, out, k, c) };
             return;
         }
@@ -334,26 +342,24 @@ pub(crate) mod simd_impl {
     mod x86 {
         use core::arch::x86_64::*;
 
-        const LANES: usize = 4;
+        const LANES: usize = size_of::<__m256d>() / size_of::<f64>();
 
-        #[inline(always)]
-        unsafe fn abs_pd(v: __m256d) -> __m256d {
-            unsafe {
-                // andnot(sign_mask, v) clears bit 63 of every lane.
-                _mm256_andnot_pd(_mm256_set1_pd(-0.0_f64), v)
-            }
+        #[target_feature(enable = "avx")]
+        fn abs_pd(v: __m256d) -> __m256d {
+            // andnot(sign_mask, v) clears bit 63 of every lane.
+            _mm256_andnot_pd(_mm256_set1_pd(-0.0_f64), v)
         }
 
         /// Lanewise finite mask: `abs(v) < +∞`. NaN propagates as false
         /// because any comparison with NaN under `_CMP_LT_OQ` is false.
-        #[inline(always)]
-        unsafe fn finite_mask(v: __m256d) -> __m256d {
-            unsafe { _mm256_cmp_pd::<_CMP_LT_OQ>(abs_pd(v), _mm256_set1_pd(f64::INFINITY)) }
+        #[target_feature(enable = "avx")]
+        fn finite_mask(v: __m256d) -> __m256d {
+            _mm256_cmp_pd::<_CMP_LT_OQ>(abs_pd(v), _mm256_set1_pd(f64::INFINITY))
         }
 
         #[inline]
         #[target_feature(enable = "avx")]
-        unsafe fn reduce_sum(v: __m256d) -> f64 {
+        fn reduce_sum(v: __m256d) -> f64 {
             let hi = _mm256_extractf128_pd::<1>(v);
             let lo = _mm256_castpd256_pd128(v);
             let s = _mm_add_pd(lo, hi);
@@ -363,7 +369,7 @@ pub(crate) mod simd_impl {
 
         #[inline]
         #[target_feature(enable = "avx")]
-        unsafe fn reduce_min(v: __m256d) -> f64 {
+        fn reduce_min(v: __m256d) -> f64 {
             let hi = _mm256_extractf128_pd::<1>(v);
             let lo = _mm256_castpd256_pd128(v);
             let m = _mm_min_pd(lo, hi);
@@ -373,7 +379,7 @@ pub(crate) mod simd_impl {
 
         #[inline]
         #[target_feature(enable = "avx")]
-        unsafe fn reduce_max(v: __m256d) -> f64 {
+        fn reduce_max(v: __m256d) -> f64 {
             let hi = _mm256_extractf128_pd::<1>(v);
             let lo = _mm256_castpd256_pd128(v);
             let m = _mm_max_pd(lo, hi);
@@ -383,6 +389,8 @@ pub(crate) mod simd_impl {
 
         #[target_feature(enable = "avx2,fma")]
         pub(super) unsafe fn finite_sum_count_avx2(y: &[f64]) -> (f64, usize) {
+            // SAFETY: each unaligned load reads exactly one full LANES array.
+            // The scalar loop handles the remaining elements.
             unsafe {
                 let zero = _mm256_setzero_pd();
                 let one = _mm256_set1_pd(1.0);
@@ -411,6 +419,8 @@ pub(crate) mod simd_impl {
 
         #[target_feature(enable = "avx2,fma")]
         pub(super) unsafe fn finite_sum_sq_avx2(y: &[f64], mean: f64) -> f64 {
+            // SAFETY: each unaligned load reads exactly one full LANES array.
+            // The scalar loop handles the remaining elements.
             unsafe {
                 let mean_v = _mm256_set1_pd(mean);
                 let zero = _mm256_setzero_pd();
@@ -438,6 +448,8 @@ pub(crate) mod simd_impl {
 
         #[target_feature(enable = "avx2,fma")]
         pub(super) unsafe fn finite_min_max_avx2(y: &[f64]) -> (f64, f64) {
+            // SAFETY: each unaligned load reads exactly one full LANES array.
+            // The scalar loop handles the remaining elements.
             unsafe {
                 let pos_inf = _mm256_set1_pd(f64::INFINITY);
                 let neg_inf = _mm256_set1_pd(f64::NEG_INFINITY);
@@ -477,6 +489,8 @@ pub(crate) mod simd_impl {
 
         #[target_feature(enable = "avx2,fma")]
         pub(super) unsafe fn affine_into_avx2(y: &[f64], out: &mut [f64], c: f64, k: f64) {
+            // SAFETY: zipped full arrays provide LANES readable and writable
+            // elements. The exclusive output borrow prevents aliasing.
             unsafe {
                 let c_v = _mm256_set1_pd(c);
                 let k_v = _mm256_set1_pd(k);
@@ -496,6 +510,8 @@ pub(crate) mod simd_impl {
 
         #[target_feature(enable = "avx2,fma")]
         pub(super) unsafe fn mul_add_into_avx2(y: &[f64], out: &mut [f64], k: f64, c: f64) {
+            // SAFETY: zipped full arrays provide LANES readable and writable
+            // elements. The exclusive output borrow prevents aliasing.
             unsafe {
                 let c_v = _mm256_set1_pd(c);
                 let k_v = _mm256_set1_pd(k);
@@ -517,19 +533,21 @@ pub(crate) mod simd_impl {
 
     // ── aarch64 NEON kernels (2 f64 lanes) ──────────────────────────────
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     mod arm {
         use core::arch::aarch64::*;
 
-        const LANES: usize = 2;
+        const LANES: usize = size_of::<float64x2_t>() / size_of::<f64>();
 
-        #[inline(always)]
-        unsafe fn finite_mask(v: float64x2_t) -> uint64x2_t {
-            unsafe { vcltq_f64(vabsq_f64(v), vdupq_n_f64(f64::INFINITY)) }
+        #[target_feature(enable = "neon")]
+        fn finite_mask(v: float64x2_t) -> uint64x2_t {
+            vcltq_f64(vabsq_f64(v), vdupq_n_f64(f64::INFINITY))
         }
 
         #[target_feature(enable = "neon")]
         pub(super) unsafe fn finite_sum_count_neon(y: &[f64]) -> (f64, usize) {
+            // SAFETY: each unaligned load reads exactly one full LANES array.
+            // The scalar loop handles the remaining elements.
             unsafe {
                 let zero = vdupq_n_f64(0.0);
                 let one = vdupq_n_f64(1.0);
@@ -558,6 +576,8 @@ pub(crate) mod simd_impl {
 
         #[target_feature(enable = "neon")]
         pub(super) unsafe fn finite_sum_sq_neon(y: &[f64], mean: f64) -> f64 {
+            // SAFETY: each unaligned load reads exactly one full LANES array.
+            // The scalar loop handles the remaining elements.
             unsafe {
                 let mean_v = vdupq_n_f64(mean);
                 let zero = vdupq_n_f64(0.0);
@@ -585,6 +605,8 @@ pub(crate) mod simd_impl {
 
         #[target_feature(enable = "neon")]
         pub(super) unsafe fn finite_min_max_neon(y: &[f64]) -> (f64, f64) {
+            // SAFETY: each unaligned load reads exactly one full LANES array.
+            // The scalar loop handles the remaining elements.
             unsafe {
                 let pos_inf = vdupq_n_f64(f64::INFINITY);
                 let neg_inf = vdupq_n_f64(f64::NEG_INFINITY);
@@ -621,6 +643,8 @@ pub(crate) mod simd_impl {
 
         #[target_feature(enable = "neon")]
         pub(super) unsafe fn affine_into_neon(y: &[f64], out: &mut [f64], c: f64, k: f64) {
+            // SAFETY: zipped full arrays provide LANES readable and writable
+            // elements. The exclusive output borrow prevents aliasing.
             unsafe {
                 let c_v = vdupq_n_f64(c);
                 let k_v = vdupq_n_f64(k);
@@ -640,6 +664,8 @@ pub(crate) mod simd_impl {
 
         #[target_feature(enable = "neon")]
         pub(super) unsafe fn mul_add_into_neon(y: &[f64], out: &mut [f64], k: f64, c: f64) {
+            // SAFETY: zipped full arrays provide LANES readable and writable
+            // elements. The exclusive output borrow prevents aliasing.
             unsafe {
                 let c_v = vdupq_n_f64(c);
                 let k_v = vdupq_n_f64(k);
@@ -714,6 +740,36 @@ pub(crate) mod simd_impl {
         pub(super) fn mul_add_into(y: &[f64], out: &mut [f64], k: f64, c: f64) {
             for (yv, ov) in y.iter().zip(out.iter_mut()) {
                 *ov = *yv * k + c;
+            }
+        }
+    }
+    #[test]
+    fn simd_offset_slices_preserve_guards_and_skip_nonfinite_values() {
+        for offset in 0..4 {
+            for n in 0..=17 {
+                let data: Vec<_> = (0..offset + n).map(|i| i as f64 - 7.0).collect();
+                let y = &data[offset..];
+                let mut buf = vec![-999.0; offset + n + 1];
+                let mut expected = buf.clone();
+                let range = offset..offset + n;
+                affine_into(y, &mut buf[range.clone()], 3.0, 2.0);
+                scalar::affine_into(y, &mut expected[range.clone()], 3.0, 2.0);
+                assert_eq!(buf, expected);
+                mul_add_into(y, &mut buf[range.clone()], 2.0, 3.0);
+                scalar::mul_add_into(y, &mut expected[range], 2.0, 3.0);
+                assert_eq!(buf, expected);
+
+                let mut mixed = data;
+                for (i, v) in mixed[offset..].iter_mut().enumerate() {
+                    *v = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, *v][(i + offset) % 4];
+                }
+                let values = &mixed[offset..];
+                assert_eq!(finite_sum_count(values), scalar::finite_sum_count(values));
+                assert_eq!(finite_min_max(values), scalar::finite_min_max(values));
+                assert_eq!(
+                    finite_sum_sq(values, 0.5),
+                    scalar::finite_sum_sq(values, 0.5)
+                );
             }
         }
     }

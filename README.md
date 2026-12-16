@@ -258,7 +258,8 @@ Cylinder-Bell-Funnel set for clustering. See the
   `QuantileTransformer`, `BoxCox`, `YeoJohnson`, `Differencer`,
   `SeasonalDifferencer`) that inverts the transform. The
   three reductions go through hand-rolled `core::arch` SIMD with
-  runtime ISA dispatch (AVX2 + FMA on x86_64, NEON on aarch64).
+  runtime AVX2 and FMA detection on x86_64 and compile-time NEON
+  selection on aarch64.
 - **catch22 / catch24** — the 22-feature canonical time-series feature
   set of Lubba et al. 2019 (`catch22`), plus the two `catch24` extras
   (`DN_Mean`, `DN_Spread_Std`). Verified bit-for-bit against
@@ -425,13 +426,35 @@ transforms, additive and multiplicative STL reconstruction, and window
 splits on generated inputs. The `models` feature adds forecast checks,
 and `spectral` adds real FFT round trips.
 
-Run `cargo test --lib simd_scaling_matches_scalar` to compare centering,
-standardization and min-max scaling against scalar reference code.
-This exercises the CPU path selected on the current machine.
-
 For a longer run, use `PROPTEST_CASES=4096 cargo test --test properties`.
 If an integration property fails, proptest saves the seed in `tests/properties.regressions`.
 Commit that file with the fix so future runs replay the failing case.
+
+## SIMD and unsafe code
+
+Run `cargo test --features arrow --lib -- simd stats::spectral` on both
+x86_64 and aarch64. The tests exercise the backend selected on that host.
+Scaling, catch22 and batched LOESS use AVX2 with FMA when both are
+available on x86_64. The native FFT uses scalar code on x86_64. All four
+use NEON on aarch64 targets that enable it and have portable fallbacks.
+
+| Kernel | Safety checks |
+| --- | --- |
+| Scaling | Full lane arrays for loads and stores, scalar tails, guard values around offset outputs |
+| catch22 | Two NEON loads per four-value block, including shifted slices for first differences |
+| Batched LOESS | Checked allocation size, zero-padded column groups, disjoint output slices per worker |
+| Native FFT | Compile-time complex layout checks, validated leaf offsets and radix lengths, guarded round trips with reused scratch space |
+
+Both crates deny implicit unsafe operations inside unsafe functions.
+Clippy requires a safety comment for each unsafe block. When changing a
+kernel, document how the caller satisfies CPU and memory requirements.
+
+To run the focused tests under AddressSanitizer on Apple silicon, use
+
+```sh
+RUSTFLAGS="-Zsanitizer=address" cargo +nightly test --target aarch64-apple-darwin \
+  --features arrow --lib -- simd stats::spectral
+```
 
 ## Benchmarks
 

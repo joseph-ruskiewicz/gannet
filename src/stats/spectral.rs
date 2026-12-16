@@ -790,10 +790,12 @@ mod fft {
     impl Cv for C {
         #[inline(always)]
         unsafe fn load(p: *const C) -> Self {
+            // SAFETY: Cv::load requires a readable, aligned C.
             unsafe { *p }
         }
         #[inline(always)]
         unsafe fn store(self, p: *mut C) {
+            // SAFETY: Cv::store requires a writable, aligned C.
             unsafe {
                 *p = self;
             }
@@ -831,7 +833,7 @@ mod fft {
         }
     }
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     mod arm {
         use super::{C, Cv};
         use core::arch::aarch64::*;
@@ -840,28 +842,30 @@ mod fft {
         #[derive(Clone, Copy)]
         pub(super) struct Neon(float64x2_t);
 
-        // SAFETY (all methods): NEON is baseline on aarch64, so the
-        // intrinsics are always available. Only `load` and `store` touch
-        // memory, and their callers vouch for the pointers.
         impl Cv for Neon {
             #[inline(always)]
             unsafe fn load(p: *const C) -> Self {
+                // SAFETY: Cv::load supplies one readable C, two contiguous f64s.
                 unsafe { Neon(vld1q_f64(p.cast())) }
             }
             #[inline(always)]
             unsafe fn store(self, p: *mut C) {
+                // SAFETY: Cv::store supplies one writable C, two contiguous f64s.
                 unsafe { vst1q_f64(p.cast(), self.0) }
             }
             #[inline(always)]
             fn add(self, o: Self) -> Self {
+                // SAFETY: this module is compiled only with NEON enabled.
                 unsafe { Neon(vaddq_f64(self.0, o.0)) }
             }
             #[inline(always)]
             fn sub(self, o: Self) -> Self {
+                // SAFETY: this module is compiled only with NEON enabled.
                 unsafe { Neon(vsubq_f64(self.0, o.0)) }
             }
             #[inline(always)]
             fn mul(self, w: Self) -> Self {
+                // SAFETY: this module is compiled only with NEON enabled.
                 unsafe {
                     let wr = vdupq_laneq_f64::<0>(w.0);
                     let wi = vdupq_laneq_f64::<1>(w.0);
@@ -874,24 +878,29 @@ mod fft {
             }
             #[inline(always)]
             fn mul_neg_i(self) -> Self {
+                // SAFETY: this module is compiled only with NEON enabled.
                 unsafe { Neon(flip_lane1(vextq_f64::<1>(self.0, self.0))) }
             }
             #[inline(always)]
             fn conj(self) -> Self {
+                // SAFETY: this module is compiled only with NEON enabled.
                 unsafe { Neon(flip_lane1(self.0)) }
             }
             #[inline(always)]
             fn scale(self, s: f64) -> Self {
+                // SAFETY: this module is compiled only with NEON enabled.
                 unsafe { Neon(vmulq_n_f64(self.0, s)) }
             }
             #[inline(always)]
             fn add_scaled(self, o: Self, s: f64) -> Self {
+                // SAFETY: this module is compiled only with NEON enabled.
                 unsafe { Neon(vfmaq_n_f64(self.0, o.0, s)) }
             }
         }
 
         #[inline(always)]
         unsafe fn flip_lane0(v: float64x2_t) -> float64x2_t {
+            // SAFETY: this module is compiled only with NEON enabled.
             unsafe {
                 let sign = vcombine_u64(vcreate_u64(1 << 63), vcreate_u64(0));
                 vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(v), sign))
@@ -900,6 +909,7 @@ mod fft {
 
         #[inline(always)]
         unsafe fn flip_lane1(v: float64x2_t) -> float64x2_t {
+            // SAFETY: this module is compiled only with NEON enabled.
             unsafe {
                 let sign = vcombine_u64(vcreate_u64(0), vcreate_u64(1 << 63));
                 vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(v), sign))
@@ -1058,6 +1068,8 @@ mod fft {
     /// and `tw` must hold `2 · len / 3` values.
     #[inline(always)]
     unsafe fn pass3<V: Cv>(data: &mut [C], len: usize, tw: &[C]) {
+        // SAFETY: k < m, so the last data index is 2m + k < len
+        // and the last twiddle index is 2k + 1 < 2m.
         unsafe {
             let m = len / 3;
             debug_assert!(data.len().is_multiple_of(len) && tw.len() >= 2 * m);
@@ -1082,6 +1094,8 @@ mod fft {
     /// As [`pass3`], with `len` a multiple of 4 and `3 · len / 4` twiddles.
     #[inline(always)]
     unsafe fn pass4<V: Cv>(data: &mut [C], len: usize, tw: &[C]) {
+        // SAFETY: k < m, so the last data index is 3m + k < len
+        // and the last twiddle index is 3k + 2 < 3m.
         unsafe {
             let m = len / 4;
             debug_assert!(data.len().is_multiple_of(len) && tw.len() >= 3 * m);
@@ -1108,6 +1122,8 @@ mod fft {
     /// As [`pass3`], with `len` a multiple of 5 and `4 · len / 5` twiddles.
     #[inline(always)]
     unsafe fn pass5<V: Cv>(data: &mut [C], len: usize, tw: &[C]) {
+        // SAFETY: k < m, so the last data index is 4m + k < len
+        // and the last twiddle index is 4k + 3 < 4m.
         unsafe {
             let m = len / 5;
             debug_assert!(data.len().is_multiple_of(len) && tw.len() >= 4 * m);
@@ -1165,6 +1181,8 @@ mod fft {
         step: usize,
         offs: &[u32],
     ) {
+        // SAFETY: the caller bounds every strided input and supplies
+        // exactly one disjoint p-element output group per offset.
         unsafe {
             debug_assert!(out.len() == p * offs.len());
             debug_assert!(
@@ -1190,7 +1208,8 @@ mod fft {
                 4 => each_leaf!(4, |x: [V; 4]| dft4(x[0], x[1], x[2], x[3])),
                 5 => each_leaf!(5, |x: [V; 5]| dft5(x[0], x[1], x[2], x[3], x[4])),
                 8 => each_leaf!(8, dft8),
-                _ => each_leaf!(16, dft16),
+                16 => each_leaf!(16, dft16),
+                _ => unreachable!("unsupported FFT leaf size"),
             }
         }
     }
@@ -1205,6 +1224,8 @@ mod fft {
     /// `m / 2 + 1` values.
     #[inline(always)]
     unsafe fn unpack_real<V: Cv>(z: &mut [C], post: &[C]) {
+        // SAFETY: 1 <= k and 2k < m keep k and m-k distinct and inside
+        // the first m elements. The caller provides post through m/2.
         unsafe {
             let m = z.len() - 1;
             debug_assert!(post.len() > m / 2);
@@ -1241,6 +1262,8 @@ mod fft {
     /// must hold `m / 2 + 1` values.
     #[inline(always)]
     unsafe fn pack_real<V: Cv>(x: &[C], z: &mut [C], post: &[C]) {
+        // SAFETY: 1 <= k and 2k < m keep k and m-k distinct and inside
+        // the first m elements. The caller provides post through m/2.
         unsafe {
             let m = z.len();
             debug_assert!(x.len() == m + 1 && post.len() > m / 2);
@@ -1276,15 +1299,15 @@ mod fft {
         /// Plain Rust, one complex number at a time.
         Scalar,
         /// NEON on aarch64.
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
         Neon,
     }
 
     impl Isa {
         /// The fastest set this machine has.
         pub(super) fn best() -> Isa {
-            #[cfg(target_arch = "aarch64")]
-            // NEON is baseline on aarch64.
+            #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+            // This target enables NEON.
             return Isa::Neon;
             #[allow(unreachable_code)]
             Isa::Scalar
@@ -1296,7 +1319,7 @@ mod fft {
         ($isa:expr_2021, $f:ident($($arg:expr_2021),*)) => {
             match $isa {
                 Isa::Scalar => $f::<C>($($arg),*),
-                #[cfg(target_arch = "aarch64")]
+                #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
                 Isa::Neon => $f::<arm::Neon>($($arg),*),
             }
         };
@@ -1458,6 +1481,10 @@ mod fft {
             let block_len = levels.get(block).map_or(leaf, |l| l.len);
             let mut offsets = Vec::with_capacity(block_len / leaf);
             leaf_offsets(&order[block..], 0, 1, &mut offsets);
+            // Validate the immutable lookup table once, before any raw loads.
+            let groups = block_len / leaf;
+            assert!(block_len.is_multiple_of(leaf) && offsets.len() == groups);
+            assert!(offsets.iter().all(|&o| (o as usize) < groups));
 
             let mut odd_roots: Vec<(usize, Vec<C>)> = Vec::new();
             for &p in order.iter().chain(std::iter::once(&leaf)) {
@@ -1546,7 +1573,10 @@ mod fft {
                 2..=5 | 8 | 16 => {
                     // The furthest read is the last point of this block's
                     // slice of the input.
-                    assert!(first + (self.block_len - 1) * stride < input.len());
+                    assert!(
+                        first < input.len()
+                            && self.block_len - 1 <= (input.len() - 1 - first) / stride
+                    );
                     assert!(out.len() == self.block_len);
                     // SAFETY: `offsets` lists `block_len / p` leaf starts
                     // below `block_len / p`, so every read is at most
@@ -1579,12 +1609,16 @@ mod fft {
         fn pass(&self, level: usize, data: &mut [C], tmp: &mut [C], isa: Isa) {
             let l = &self.levels[level];
             assert!(
-                data.len().is_multiple_of(l.len) && l.tw.len() == (l.radix - 1) * (l.len / l.radix)
+                l.len.is_multiple_of(l.radix)
+                    && data.len().is_multiple_of(l.len)
+                    && l.tw.len() == (l.radix - 1) * (l.len / l.radix)
             );
-            // SAFETY: the chunk and twiddle lengths are checked above.
             match l.radix {
+                // SAFETY: the checked shape provides 3 runs and 2 twiddles per offset.
                 3 => unsafe { dispatch!(isa, pass3(data, l.len, &l.tw)) },
+                // SAFETY: the checked shape provides 4 runs and 3 twiddles per offset.
                 4 => unsafe { dispatch!(isa, pass4(data, l.len, &l.tw)) },
+                // SAFETY: the checked shape provides 5 runs and 4 twiddles per offset.
                 5 => unsafe { dispatch!(isa, pass5(data, l.len, &l.tw)) },
                 p => pass_odd(data, l.len, p, &l.tw, self.roots_for(p), tmp),
             }
@@ -1744,6 +1778,14 @@ mod fft {
         post: Vec<C>,
     }
 
+    // Pair casts and NEON loads both depend on this layout.
+    const _: () = {
+        assert!(size_of::<C>() == size_of::<[f64; 2]>());
+        assert!(align_of::<C>() == align_of::<f64>());
+        assert!(std::mem::offset_of!(C, re) == 0);
+        assert!(std::mem::offset_of!(C, im) == size_of::<f64>());
+    };
+
     /// `&[f64]` as complex `(re, im)` pairs.
     fn as_pairs(y: &[f64]) -> &[C] {
         assert!(y.len().is_multiple_of(2));
@@ -1754,7 +1796,8 @@ mod fft {
 
     fn as_pairs_mut(y: &mut [f64]) -> &mut [C] {
         assert!(y.len().is_multiple_of(2));
-        // SAFETY: as in `as_pairs`.
+        // SAFETY: the same pair layout applies, and the exclusive borrow
+        // of y is transferred to the returned slice for its entire lifetime.
         unsafe { std::slice::from_raw_parts_mut(y.as_mut_ptr().cast(), y.len() / 2) }
     }
 
@@ -2315,6 +2358,27 @@ mod tests {
                 for (t, (b, v)) in back.iter().zip(&y).enumerate() {
                     assert!((b - v).abs() < 1e-13, "n {n} {engine:?} t {t}: {b} vs {v}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn simd_fft_respects_offset_buffers_and_reused_workspace() {
+        let mut ws = fft::Workspace::default();
+        let isa = fft::Isa::best();
+        let guard = C::new(123.0, -456.0);
+        for n in (1..=65).chain([1024, 15, 2, 1]) {
+            let plan = fft::RealPlan::new(n);
+            let input = noise(n + 1, 7);
+            let bins = n / 2 + 1;
+            let mut spectrum = vec![guard; bins + 2];
+            let mut output = vec![123.0; n + 2];
+            plan.forward(&input[1..], &mut spectrum[1..=bins], &mut ws, isa);
+            assert_eq!((spectrum[0], spectrum[bins + 1]), (guard, guard));
+            plan.inverse(&spectrum[1..=bins], &mut output[1..=n], &mut ws, isa);
+            assert_eq!((output[0], output[n + 1]), (123.0, 123.0));
+            for (a, b) in output[1..=n].iter().zip(&input[1..]) {
+                assert!((a - b).abs() < 1e-12, "n={n}: {a} vs {b}");
             }
         }
     }

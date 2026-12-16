@@ -12,7 +12,7 @@
 //! of one backend, so every backend returns the same bits:
 //!
 //!   x86_64 with AVX2 + FMA → the lanes fill one 256-bit register.
-//!   aarch64                → NEON, two 128-bit registers.
+//!   aarch64 with NEON      → NEON, two 128-bit registers.
 //!   elsewhere              → the [`portable`] code, as written.
 //!
 //! No backend fuses a multiply into an add, so a series gives the same
@@ -31,8 +31,8 @@ pub(crate) fn diff_cubes_and_jumps(x: &[f64], jump: f64) -> (f64, usize) {
         // SAFETY: feature gate verified at runtime.
         return unsafe { x86::diff_cubes_and_jumps(x, jump) };
     }
-    #[cfg(target_arch = "aarch64")]
-    // SAFETY: NEON is baseline on tier-1 aarch64 targets.
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    // SAFETY: This branch is compiled only with NEON enabled.
     return unsafe { arm::diff_cubes_and_jumps(x, jump) };
     #[allow(unreachable_code)]
     portable::diff_cubes_and_jumps(x, jump)
@@ -46,8 +46,8 @@ pub(crate) fn ramp_sums(y: &[f64]) -> (f64, f64) {
         // SAFETY: feature gate verified at runtime.
         return unsafe { x86::ramp_sums(y) };
     }
-    #[cfg(target_arch = "aarch64")]
-    // SAFETY: NEON is baseline on tier-1 aarch64 targets.
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    // SAFETY: This branch is compiled only with NEON enabled.
     return unsafe { arm::ramp_sums(y) };
     #[allow(unreachable_code)]
     portable::ramp_sums(y)
@@ -62,8 +62,8 @@ pub(crate) fn detrended_range(y: &[f64], slope: f64, intercept: f64) -> (f64, f6
         // SAFETY: feature gate verified at runtime.
         return unsafe { x86::detrended_range(y, slope, intercept) };
     }
-    #[cfg(target_arch = "aarch64")]
-    // SAFETY: NEON is baseline on tier-1 aarch64 targets.
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    // SAFETY: This branch is compiled only with NEON enabled.
     return unsafe { arm::detrended_range(y, slope, intercept) };
     #[allow(unreachable_code)]
     portable::detrended_range(y, slope, intercept)
@@ -77,8 +77,8 @@ pub(crate) fn detrended_energy(y: &[f64], slope: f64, intercept: f64) -> f64 {
         // SAFETY: feature gate verified at runtime.
         return unsafe { x86::detrended_energy(y, slope, intercept) };
     }
-    #[cfg(target_arch = "aarch64")]
-    // SAFETY: NEON is baseline on tier-1 aarch64 targets.
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    // SAFETY: This branch is compiled only with NEON enabled.
     return unsafe { arm::detrended_energy(y, slope, intercept) };
     #[allow(unreachable_code)]
     portable::detrended_energy(y, slope, intercept)
@@ -97,7 +97,10 @@ fn has_avx2_fma() -> bool {
 /// The reference implementation, and the fallback where no vector backend
 /// applies. Written lane by lane so the compiler can keep the four partial
 /// sums in registers, and so the other backends have an order to match.
-#[cfg_attr(target_arch = "aarch64", allow(dead_code))]
+#[cfg_attr(
+    all(target_arch = "aarch64", target_feature = "neon"),
+    allow(dead_code)
+)]
 pub(crate) mod portable {
     use super::LANES;
 
@@ -224,20 +227,24 @@ mod x86 {
 }
 
 /// NEON, two f64 lanes per register and two registers per kernel.
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 mod arm {
     use super::LANES;
     use core::arch::aarch64::*;
 
+    const _: () = assert!(LANES == 4);
+
     /// `(l0 + l2) + (l1 + l3)` for lanes held as `even = [l0, l1]` and
     /// `odd = [l2, l3]`.
-    #[inline(always)]
-    unsafe fn reduce(even: float64x2_t, odd: float64x2_t) -> f64 {
-        unsafe { vaddvq_f64(vaddq_f64(even, odd)) }
+    #[target_feature(enable = "neon")]
+    fn reduce(even: float64x2_t, odd: float64x2_t) -> f64 {
+        vaddvq_f64(vaddq_f64(even, odd))
     }
 
     #[target_feature(enable = "neon")]
     pub(super) unsafe fn diff_cubes_and_jumps(x: &[f64], jump: f64) -> (f64, usize) {
+        // SAFETY: both shifted slices are split into four-element arrays.
+        // Each pair of loads reads lanes 0..2 and 2..4 of one array.
         unsafe {
             if x.len() < 2 {
                 return (0.0, 0);
@@ -270,6 +277,8 @@ mod arm {
 
     #[target_feature(enable = "neon")]
     pub(super) unsafe fn ramp_sums(y: &[f64]) -> (f64, f64) {
+        // SAFETY: the ramp and each full input block contain four f64s.
+        // Two unaligned loads at offsets 0 and 2 cover exactly those values.
         unsafe {
             let (mut plain0, mut plain1) = (vdupq_n_f64(0.0), vdupq_n_f64(0.0));
             let (mut ramped0, mut ramped1) = (vdupq_n_f64(0.0), vdupq_n_f64(0.0));
@@ -301,6 +310,8 @@ mod arm {
 
     #[target_feature(enable = "neon")]
     pub(super) unsafe fn detrended_range(y: &[f64], slope: f64, intercept: f64) -> (f64, f64) {
+        // SAFETY: the ramp and each full input block contain four f64s.
+        // Two unaligned loads at offsets 0 and 2 cover exactly those values.
         unsafe {
             let (slope_v, intercept_v) = (vdupq_n_f64(slope), vdupq_n_f64(intercept));
             let (mut lo0, mut lo1) = (vdupq_n_f64(f64::INFINITY), vdupq_n_f64(f64::INFINITY));
@@ -346,6 +357,8 @@ mod arm {
 
     #[target_feature(enable = "neon")]
     pub(super) unsafe fn detrended_energy(y: &[f64], slope: f64, intercept: f64) -> f64 {
+        // SAFETY: the ramp and each full input block contain four f64s.
+        // Two unaligned loads at offsets 0 and 2 cover exactly those values.
         unsafe {
             let (slope_v, intercept_v) = (vdupq_n_f64(slope), vdupq_n_f64(intercept));
             let (mut energy0, mut energy1) = (vdupq_n_f64(0.0), vdupq_n_f64(0.0));
