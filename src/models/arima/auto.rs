@@ -249,7 +249,7 @@ pub fn auto_arima(y: &[f64], opts: AutoArimaOpts) -> Result<ArimaFit, ArimaError
     // Constant inclusion: Hyndman's rule is "include unless d + D ≥ 2"
     // (a constant becomes a quadratic trend after two integrations,
     // which is rarely intended). Caller can override via opts.
-    let default_constant = (d as u32) + big_d < 2;
+    let default_constant = d + big_d < 2;
     let initial_constant = opts.include_constant.unwrap_or(default_constant);
 
     let mut cache: HashSet<Key> = HashSet::new();
@@ -265,7 +265,7 @@ pub fn auto_arima(y: &[f64], opts: AutoArimaOpts) -> Result<ArimaFit, ArimaError
         for &(p, q, big_p, big_q, include_constant) in batch {
             let key = Key {
                 p,
-                d: d as u32,
+                d,
                 q,
                 big_p,
                 big_d,
@@ -280,10 +280,10 @@ pub fn auto_arima(y: &[f64], opts: AutoArimaOpts) -> Result<ArimaFit, ArimaError
                 continue;
             }
             // Constant + d+D ≥ 2 is almost always bad; skip.
-            if include_constant && (d as u32 + big_d) >= 2 {
+            if include_constant && (d + big_d) >= 2 {
                 continue;
             }
-            let cand_opts = ArimaOpts::new(p, d as u32, q)
+            let cand_opts = ArimaOpts::new(p, d, q)
                 .with_seasonal_p(big_p)
                 .with_seasonal_d(big_d)
                 .with_seasonal_q(big_q)
@@ -513,7 +513,7 @@ mod tests {
         opts.max_iter = 30;
         let fit = auto_arima(&y, opts).unwrap();
         assert!(
-            fit.opts.seasonal_d + fit.opts.d as u32 >= 1,
+            fit.opts.seasonal_d + fit.opts.d >= 1,
             "expected some differencing, got {:?}",
             fit.opts
         );

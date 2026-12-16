@@ -79,10 +79,10 @@ impl Metric {
 
     /// Checks the metric's own parameters.
     pub(crate) fn validate(&self) -> Result<(), DistanceError> {
-        if let Metric::SoftDtw { gamma } = *self {
-            if !valid_gamma(gamma) {
-                return Err(DistanceError::InvalidGamma(gamma));
-            }
+        if let Metric::SoftDtw { gamma } = *self
+            && !valid_gamma(gamma)
+        {
+            return Err(DistanceError::InvalidGamma(gamma));
         }
         Ok(())
     }
@@ -1119,15 +1119,15 @@ pub(crate) fn check_collection<S: AsRef<[f64]>>(
         }
         check_values(v)?;
     }
-    if metric == Metric::Euclidean {
-        if let Some(first) = views.first() {
-            for v in &views {
-                if v.len() != first.len() {
-                    return Err(DistanceError::LengthMismatch {
-                        expected: first.len(),
-                        got: v.len(),
-                    });
-                }
+    if metric == Metric::Euclidean
+        && let Some(first) = views.first()
+    {
+        for v in &views {
+            if v.len() != first.len() {
+                return Err(DistanceError::LengthMismatch {
+                    expected: first.len(),
+                    got: v.len(),
+                });
             }
         }
     }
@@ -1246,15 +1246,14 @@ where
 {
     let va = check_collection(a, metric)?;
     let vb = check_collection(b, metric)?;
-    if metric == Metric::Euclidean {
-        if let (Some(x), Some(y)) = (va.first(), vb.first()) {
-            if x.len() != y.len() {
-                return Err(DistanceError::LengthMismatch {
-                    expected: x.len(),
-                    got: y.len(),
-                });
-            }
-        }
+    if metric == Metric::Euclidean
+        && let (Some(x), Some(y)) = (va.first(), vb.first())
+        && x.len() != y.len()
+    {
+        return Err(DistanceError::LengthMismatch {
+            expected: x.len(),
+            got: y.len(),
+        });
     }
     Ok(
         match Measurer::new(metric, max_len(&va).max(max_len(&vb))) {

@@ -16,15 +16,15 @@ pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
     let n = a.len().min(b.len());
     let (a, b) = (&a[..n], &b[..n]);
     let mut acc = [0.0f64; 8];
-    let mut ca = a.chunks_exact(8);
-    let mut cb = b.chunks_exact(8);
-    for (x, y) in (&mut ca).zip(&mut cb) {
+    let (ca, a_tail) = a.as_chunks::<8>();
+    let (cb, b_tail) = b.as_chunks::<8>();
+    for (x, y) in ca.iter().zip(cb) {
         for i in 0..8 {
             acc[i] += x[i] * y[i];
         }
     }
     let mut tail = 0.0;
-    for (x, y) in ca.remainder().iter().zip(cb.remainder()) {
+    for (x, y) in a_tail.iter().zip(b_tail) {
         tail += x * y;
     }
     ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7])) + tail
@@ -36,15 +36,15 @@ pub(crate) fn sum_map2(a: &[f64], b: &[f64], f: impl Fn(f64, f64) -> f64) -> f64
     let n = a.len().min(b.len());
     let (a, b) = (&a[..n], &b[..n]);
     let mut acc = [0.0f64; 8];
-    let mut ca = a.chunks_exact(8);
-    let mut cb = b.chunks_exact(8);
-    for (x, y) in (&mut ca).zip(&mut cb) {
+    let (ca, a_tail) = a.as_chunks::<8>();
+    let (cb, b_tail) = b.as_chunks::<8>();
+    for (x, y) in ca.iter().zip(cb) {
         for i in 0..8 {
             acc[i] += f(x[i], y[i]);
         }
     }
     let mut tail = 0.0;
-    for (&x, &y) in ca.remainder().iter().zip(cb.remainder()) {
+    for (&x, &y) in a_tail.iter().zip(b_tail) {
         tail += f(x, y);
     }
     ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7])) + tail
@@ -78,14 +78,14 @@ pub(crate) fn sum_map3(a: &[f64], b: &[f64], c: &[f64], f: impl Fn(f64, f64, f64
 #[inline]
 pub(crate) fn sum_map(a: &[f64], f: impl Fn(f64) -> f64) -> f64 {
     let mut acc = [0.0f64; 8];
-    let mut chunks = a.chunks_exact(8);
-    for x in &mut chunks {
+    let (chunks, rest) = a.as_chunks::<8>();
+    for x in chunks {
         for i in 0..8 {
             acc[i] += f(x[i]);
         }
     }
     let mut tail = 0.0;
-    for &x in chunks.remainder() {
+    for &x in rest {
         tail += f(x);
     }
     ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7])) + tail
@@ -106,7 +106,7 @@ pub(crate) fn cholesky(a: &[f64], n: usize, rel_tol: f64) -> Option<Vec<f64>> {
     let scale = (0..n).map(|i| a[i * n + i]).fold(0.0, f64::max);
     // Written as `!(x > y)` so a NaN fails the check too.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
-    if !(scale > 0.0) {
+    if scale <= 0.0 || scale.is_nan() {
         return None;
     }
     let floor = scale * rel_tol;
@@ -269,7 +269,9 @@ pub(crate) fn least_squares(
         let tail = dot(&columns[j][j..], &columns[j][j..]).sqrt();
         // What is left of the column after removing the earlier ones is
         // noise relative to its original size: the column is dependent.
-        if !(tail > norms[j] * 1e-11) || norms[j] == 0.0 {
+        if tail.partial_cmp(&(norms[j] * 1e-11)) != Some(std::cmp::Ordering::Greater)
+            || norms[j] == 0.0
+        {
             return None;
         }
         let alpha = if columns[j][j] > 0.0 { -tail } else { tail };

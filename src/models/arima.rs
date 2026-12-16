@@ -408,9 +408,7 @@ fn arima_joint_predictors(
     let total_params = 1 + k + pn;
     let mut x0 = vec![0.0f64; total_params];
     x0[0] = beta0_seed;
-    for j in 0..k {
-        x0[1 + j] = beta_seed[j];
-    }
+    x0[1..1 + k].copy_from_slice(&beta_seed[..k]);
     let mut idx = 1 + k;
     let phi_pacf = transform::ar_poly_to_pacf(&phi_seed);
     for v in &phi_pacf {
@@ -1034,8 +1032,6 @@ impl ArimaFit {
         // Build the combined AR / MA polynomials at forecast time.
         let total_ar = convolve_ar(&self.phi, &self.seasonal_phi, mm);
         let total_ma = convolve_ma(&self.theta, &self.seasonal_theta, mm);
-        let ar_order = total_ar.len();
-        let ma_order = total_ma.len();
 
         let mut w_tail = self.w_tail.clone();
         let mut eps_tail = self.eps_tail.clone();
@@ -1043,13 +1039,13 @@ impl ArimaFit {
 
         for _ in 0..steps {
             let mut wf = 0.0;
-            for i in 0..ar_order {
+            for (i, &coef) in total_ar.iter().enumerate() {
                 let idx = w_tail.len() - 1 - i;
-                wf += total_ar[i] * w_tail[idx];
+                wf += coef * w_tail[idx];
             }
-            for i in 0..ma_order {
+            for (i, &coef) in total_ma.iter().enumerate() {
                 let idx = eps_tail.len() - 1 - i;
-                wf += total_ma[i] * eps_tail[idx];
+                wf += coef * eps_tail[idx];
             }
             w_forecasts.push(wf);
             if !w_tail.is_empty() {
@@ -1107,8 +1103,8 @@ impl ArimaFit {
         let psi_star = integrate_psi_seasonal(&psi, d, big_d, mm);
         let mut variance = Vec::with_capacity(steps);
         let mut running = 0.0f64;
-        for h in 0..steps {
-            running += psi_star[h] * psi_star[h];
+        for &weight in &psi_star[..steps] {
+            running += weight * weight;
             variance.push(self.sigma2 * running);
         }
         let lower: Vec<f64> = mean
@@ -1724,9 +1720,9 @@ fn numerical_hessian<F: Fn(&[f64]) -> f64>(f: &F, x: &[f64]) -> Vec<f64> {
 /// coordinates, has run off to where its partial autocorrelation is
 /// within 0.001 of ±1.
 fn on_boundary(params: &[f64]) -> bool {
-    params
-        .iter()
-        .any(|&r| !(transform::real_to_pacf(r).abs() < 0.999))
+    params.iter().any(|&r| {
+        transform::real_to_pacf(r).abs().partial_cmp(&0.999) != Some(std::cmp::Ordering::Less)
+    })
 }
 
 /// L-BFGS for the Kalman MLE objective, with a Nelder-Mead fallback

@@ -29,8 +29,9 @@ fn loess_matches_slice_api() {
     let out_slice = gannet::transforms::smoothing::loess(&y, 0.5, 1).unwrap();
 
     assert_eq!(out_arr.len(), n);
-    for i in 0..n {
-        assert!((out_arr.value(i) - out_slice[i]).abs() < 1e-12);
+    assert_eq!(out_slice.len(), n);
+    for (i, &expected) in out_slice.iter().enumerate() {
+        assert!((out_arr.value(i) - expected).abs() < 1e-12);
     }
 }
 
@@ -81,9 +82,10 @@ fn stl_returns_record_batch_with_expected_schema() {
         .as_any()
         .downcast_ref::<Float64Array>()
         .unwrap();
-    for i in 0..n {
+    assert_eq!(y.len(), n);
+    for (i, &expected) in y.iter().enumerate() {
         let recon = trend.value(i) + seas.value(i) + resid.value(i);
-        assert!((recon - y[i]).abs() < 1e-9);
+        assert!((recon - expected).abs() < 1e-9);
     }
 }
 
@@ -162,7 +164,7 @@ fn batch_of_series(names: &[&str], series: Vec<Vec<f64>>) -> RecordBatch {
     assert_eq!(names.len(), series.len());
     let mut fields = Vec::with_capacity(names.len());
     let mut cols: Vec<Arc<dyn Array>> = Vec::with_capacity(names.len());
-    for (name, s) in names.iter().zip(series.into_iter()) {
+    for (name, s) in names.iter().zip(series) {
         fields.push(Field::new(*name, DataType::Float64, true));
         cols.push(Arc::new(Float64Array::from(s)));
     }
@@ -182,15 +184,16 @@ fn loess_batch_matches_scalar_column_by_column() {
     assert_eq!(out_batch.schema(), batch.schema());
     assert_eq!(out_batch.num_rows(), n);
 
-    for j in 0..5 {
-        let scalar = gannet::transforms::smoothing::loess(&series[j], 0.3, 1).unwrap();
+    for (j, column) in series.iter().enumerate() {
+        let scalar = gannet::transforms::smoothing::loess(column, 0.3, 1).unwrap();
         let arr = floatcol(&out_batch, j);
-        for i in 0..n {
+        assert_eq!(scalar.len(), n);
+        for (i, &expected) in scalar.iter().enumerate() {
             assert!(
-                (arr.value(i) - scalar[i]).abs() < 1e-12,
+                (arr.value(i) - expected).abs() < 1e-12,
                 "col {j}, row {i}: batch={} scalar={}",
                 arr.value(i),
-                scalar[i]
+                expected
             );
         }
     }
@@ -211,8 +214,8 @@ fn stl_batch_matches_scalar_column_by_column() {
     assert_eq!(res.seasonal.schema(), batch.schema());
     assert_eq!(res.residual.schema(), batch.schema());
 
-    for j in 0..3 {
-        let d = gannet::transforms::stl(&series[j], StlOpts::new(period)).unwrap();
+    for (j, column) in series.iter().enumerate() {
+        let d = gannet::transforms::stl(column, StlOpts::new(period)).unwrap();
         let t = floatcol(&res.trend, j);
         let s = floatcol(&res.seasonal, j);
         let r = floatcol(&res.residual, j);

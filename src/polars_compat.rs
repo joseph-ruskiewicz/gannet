@@ -136,7 +136,7 @@ fn prepare_for_loess(s: &Series, missing: Missing) -> Result<Vec<f64>, PolarsCom
         Missing::Error => Ok(v),
         Missing::Interpolate => {
             if v.iter().any(|x| !x.is_finite()) {
-                interpolate_missing(&v).ok_or_else(|| PolarsCompatError::Loess(LoessError::Empty))
+                interpolate_missing(&v).ok_or(PolarsCompatError::Loess(LoessError::Empty))
             } else {
                 Ok(v)
             }
@@ -217,7 +217,7 @@ fn rebuild_df(schema_src: &DataFrame, cols: Vec<Vec<f64>>) -> Result<DataFrame, 
     let columns: Vec<Column> = schema_src
         .columns()
         .iter()
-        .zip(cols.into_iter())
+        .zip(cols)
         .map(|(src, vals)| Series::new(src.name().clone(), vals).into_column())
         .collect();
     DataFrame::new(schema_src.height(), columns).map_err(PolarsCompatError::Polars)
@@ -238,8 +238,8 @@ pub fn loess_batch(
     if matches!(missing, Missing::Interpolate) {
         for col in cols.iter_mut() {
             if col.iter().any(|x| !x.is_finite()) {
-                *col = interpolate_missing(col)
-                    .ok_or_else(|| PolarsCompatError::Loess(LoessError::Empty))?;
+                *col =
+                    interpolate_missing(col).ok_or(PolarsCompatError::Loess(LoessError::Empty))?;
             }
         }
     }

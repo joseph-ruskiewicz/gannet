@@ -58,8 +58,8 @@ fn sim_arimax(
         .collect();
     // Add a deterministic structure to one regressor so it's identifiable
     if k > 0 {
-        for i in 0..n {
-            predictors[0][i] += (i as f64 * 0.1).sin();
+        for (i, value) in predictors[0].iter_mut().enumerate() {
+            *value += (i as f64 * 0.1).sin();
         }
     }
     let mut eps = vec![0.0; n];

@@ -319,7 +319,7 @@ pub fn ridge(
         })
         .collect();
     let mut target: Vec<f64> = y.iter().map(|v| v - y_mean).collect();
-    target.extend(std::iter::repeat(0.0).take(k));
+    target.extend(std::iter::repeat_n(0.0, k));
     let solution = least_squares(design, target).ok_or(RegressionError::Singular)?;
 
     let coefficients = solution.beta;

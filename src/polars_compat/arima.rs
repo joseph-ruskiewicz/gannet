@@ -51,6 +51,8 @@ struct Schedules {
 impl Schedules {
     fn new(keys: &Column, steps: usize) -> PolarsResult<Self> {
         polars_ensure!(keys.null_count() == 0, ComputeError: "future group keys cannot be null");
+        // These owned keys stay immutable throughout the schedule's lifetime.
+        #[allow(clippy::mutable_key_type)]
         let mut rows = HashMap::<_, Vec<_>>::new();
         for (row, key) in keys.as_materialized_series().iter().enumerate() {
             rows.entry(key.into_static())

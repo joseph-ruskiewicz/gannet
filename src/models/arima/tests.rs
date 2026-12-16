@@ -527,11 +527,12 @@ fn forecast_intervals_widen_for_arima_d1() {
     let mut opts = ArimaOpts::new(0, 1, 0);
     opts.include_constant = false;
     let fit = arima(&y, opts).unwrap();
+    assert!(fit.forecast_with_intervals(0, 0.05).variance.is_empty());
     let r = fit.forecast_with_intervals(10, 0.05);
     // var[h] should be ≈ sigma2 · (h+1).
-    for h in 0..10 {
+    assert_eq!(r.variance.len(), 10);
+    for (h, &got) in r.variance.iter().enumerate() {
         let expected = fit.sigma2 * (h + 1) as f64;
-        let got = r.variance[h];
         assert!(
             (got - expected).abs() / expected < 1e-9,
             "h={h}: var={got} vs expected {expected}",
@@ -679,6 +680,10 @@ fn arimax_forecast_intervals_have_correct_shape() {
 // Seasonal ARIMA (SARIMA)
 // ----------------------------------------------------------------------
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep SARIMA coefficients explicit in test fixtures"
+)]
 fn simulate_sarima(
     n: usize,
     phi: &[f64],
@@ -762,8 +767,8 @@ fn sarima_seasonal_diff_only() {
     let m = 12usize;
     let n = 240usize;
     let mut y = vec![0.0f64; n];
-    for i in 0..m {
-        y[i] = rng.normal() * 10.0;
+    for value in &mut y[..m] {
+        *value = rng.normal() * 10.0;
     }
     for t in m..n {
         y[t] = y[t - m] + rng.normal();
@@ -917,7 +922,7 @@ fn exact_likelihood_does_not_stop_at_the_ma_unit_root() {
         })
         .collect();
     let opts = ArimaOpts::new(1, 1, 1).with_include_constant(true);
-    let mle = arima(&y, opts.clone().with_method(ArimaMethod::Mle)).unwrap();
+    let mle = arima(&y, opts.with_method(ArimaMethod::Mle)).unwrap();
     let css_mle = arima(&y, opts.with_method(ArimaMethod::CssMle)).unwrap();
     assert!(mle.theta[0] > -0.9, "theta = {}", mle.theta[0]);
     assert!(

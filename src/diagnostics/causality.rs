@@ -126,7 +126,10 @@ pub fn granger_causality(y: &[f64], x: &[f64], lags: usize) -> GrangerResult {
     let (ssr_own, ssr_joint) = (ssr(&own), ssr(&joint));
     let mean = target.iter().sum::<f64>() / rows as f64;
     let tss: f64 = target.iter().map(|v| (v - mean) * (v - mean)).sum();
-    if !(tss > 0.0) || !(ssr_joint / tss > f64::EPSILON) {
+    if tss <= 0.0
+        || tss.is_nan()
+        || (ssr_joint / tss).partial_cmp(&f64::EPSILON) != Some(std::cmp::Ordering::Greater)
+    {
         return undefined;
     }
 
@@ -313,7 +316,7 @@ pub fn engle_granger(y: &[f64], x: &[&[f64]], opts: EngleGrangerOpts) -> Cointeg
         let mean = y.iter().sum::<f64>() / n as f64;
         y.iter().map(|v| (v - mean) * (v - mean)).sum()
     };
-    if !(tss > 0.0) {
+    if tss <= 0.0 || tss.is_nan() {
         return CointegrationResult::undefined();
     }
 
@@ -582,7 +585,10 @@ pub fn johansen(series: &[&[f64]], trend: JohansenTrend, lags: usize) -> Option<
     let max_eigen_critical_values: Vec<[f64; 3]> =
         (0..k).map(|i| JOHANSEN_MAX_EIGEN[det][k - i - 1]).collect();
     let rank = (0..k)
-        .find(|&i| !(trace_statistics[i] > trace_critical_values[i][1]))
+        .find(|&i| {
+            trace_statistics[i].partial_cmp(&trace_critical_values[i][1])
+                != Some(std::cmp::Ordering::Greater)
+        })
         .unwrap_or(k);
 
     Some(JohansenResult {

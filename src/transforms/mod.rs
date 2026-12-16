@@ -389,8 +389,8 @@ pub(crate) mod simd_impl {
                 let mut sum_v = zero;
                 let mut cnt_v = zero;
 
-                let mut chunks = y.chunks_exact(LANES);
-                for chunk in &mut chunks {
+                let (chunks, tail) = y.as_chunks::<LANES>();
+                for chunk in chunks {
                     let v = _mm256_loadu_pd(chunk.as_ptr());
                     let m = finite_mask(v);
                     sum_v = _mm256_add_pd(sum_v, _mm256_blendv_pd(zero, v, m));
@@ -399,7 +399,7 @@ pub(crate) mod simd_impl {
 
                 let mut sum = reduce_sum(sum_v);
                 let mut cnt = reduce_sum(cnt_v) as usize;
-                for &v in chunks.remainder() {
+                for &v in tail {
                     if v.is_finite() {
                         sum += v;
                         cnt += 1;
@@ -416,8 +416,8 @@ pub(crate) mod simd_impl {
                 let zero = _mm256_setzero_pd();
                 let mut acc = zero;
 
-                let mut chunks = y.chunks_exact(LANES);
-                for chunk in &mut chunks {
+                let (chunks, tail) = y.as_chunks::<LANES>();
+                for chunk in chunks {
                     let v = _mm256_loadu_pd(chunk.as_ptr());
                     let m = finite_mask(v);
                     let d = _mm256_sub_pd(v, mean_v);
@@ -426,7 +426,7 @@ pub(crate) mod simd_impl {
                 }
 
                 let mut s = reduce_sum(acc);
-                for &v in chunks.remainder() {
+                for &v in tail {
                     if v.is_finite() {
                         let d = v - mean;
                         s += d * d;
@@ -444,8 +444,8 @@ pub(crate) mod simd_impl {
                 let mut lo_v = pos_inf;
                 let mut hi_v = neg_inf;
 
-                let mut chunks = y.chunks_exact(LANES);
-                for chunk in &mut chunks {
+                let (chunks, tail) = y.as_chunks::<LANES>();
+                for chunk in chunks {
                     let v = _mm256_loadu_pd(chunk.as_ptr());
                     let m = finite_mask(v);
                     // Non-finite lanes become the losing sentinel before each
@@ -456,7 +456,7 @@ pub(crate) mod simd_impl {
 
                 let mut lo = reduce_min(lo_v);
                 let mut hi = reduce_max(hi_v);
-                for &v in chunks.remainder() {
+                for &v in tail {
                     if v.is_finite() {
                         if v < lo {
                             lo = v;
@@ -481,15 +481,13 @@ pub(crate) mod simd_impl {
                 let c_v = _mm256_set1_pd(c);
                 let k_v = _mm256_set1_pd(k);
 
-                let mut y_iter = y.chunks_exact(LANES);
-                let mut o_iter = out.chunks_exact_mut(LANES);
-                for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
+                let (inputs, y_tail) = y.as_chunks::<LANES>();
+                let (outputs, o_tail) = out.as_chunks_mut::<LANES>();
+                for (yc, oc) in inputs.iter().zip(outputs) {
                     let v = _mm256_loadu_pd(yc.as_ptr());
                     let r = _mm256_mul_pd(_mm256_sub_pd(v, c_v), k_v);
                     _mm256_storeu_pd(oc.as_mut_ptr(), r);
                 }
-                let y_tail = y_iter.remainder();
-                let o_tail = o_iter.into_remainder();
                 for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
                     *ov = (*yv - c) * k;
                 }
@@ -502,16 +500,14 @@ pub(crate) mod simd_impl {
                 let c_v = _mm256_set1_pd(c);
                 let k_v = _mm256_set1_pd(k);
 
-                let mut y_iter = y.chunks_exact(LANES);
-                let mut o_iter = out.chunks_exact_mut(LANES);
-                for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
+                let (inputs, y_tail) = y.as_chunks::<LANES>();
+                let (outputs, o_tail) = out.as_chunks_mut::<LANES>();
+                for (yc, oc) in inputs.iter().zip(outputs) {
                     let v = _mm256_loadu_pd(yc.as_ptr());
                     // y * k + c — one fused multiply-add per chunk.
                     let r = _mm256_fmadd_pd(v, k_v, c_v);
                     _mm256_storeu_pd(oc.as_mut_ptr(), r);
                 }
-                let y_tail = y_iter.remainder();
-                let o_tail = o_iter.into_remainder();
                 for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
                     *ov = *yv * k + c;
                 }
@@ -540,8 +536,8 @@ pub(crate) mod simd_impl {
                 let mut sum_v = zero;
                 let mut cnt_v = zero;
 
-                let mut chunks = y.chunks_exact(LANES);
-                for chunk in &mut chunks {
+                let (chunks, tail) = y.as_chunks::<LANES>();
+                for chunk in chunks {
                     let v = vld1q_f64(chunk.as_ptr());
                     let m = finite_mask(v);
                     sum_v = vaddq_f64(sum_v, vbslq_f64(m, v, zero));
@@ -550,7 +546,7 @@ pub(crate) mod simd_impl {
 
                 let mut sum = vaddvq_f64(sum_v);
                 let mut cnt = vaddvq_f64(cnt_v) as usize;
-                for &v in chunks.remainder() {
+                for &v in tail {
                     if v.is_finite() {
                         sum += v;
                         cnt += 1;
@@ -567,8 +563,8 @@ pub(crate) mod simd_impl {
                 let zero = vdupq_n_f64(0.0);
                 let mut acc = zero;
 
-                let mut chunks = y.chunks_exact(LANES);
-                for chunk in &mut chunks {
+                let (chunks, tail) = y.as_chunks::<LANES>();
+                for chunk in chunks {
                     let v = vld1q_f64(chunk.as_ptr());
                     let m = finite_mask(v);
                     let d = vsubq_f64(v, mean_v);
@@ -577,7 +573,7 @@ pub(crate) mod simd_impl {
                 }
 
                 let mut s = vaddvq_f64(acc);
-                for &v in chunks.remainder() {
+                for &v in tail {
                     if v.is_finite() {
                         let d = v - mean;
                         s += d * d;
@@ -595,8 +591,8 @@ pub(crate) mod simd_impl {
                 let mut lo_v = pos_inf;
                 let mut hi_v = neg_inf;
 
-                let mut chunks = y.chunks_exact(LANES);
-                for chunk in &mut chunks {
+                let (chunks, tail) = y.as_chunks::<LANES>();
+                for chunk in chunks {
                     let v = vld1q_f64(chunk.as_ptr());
                     let m = finite_mask(v);
                     lo_v = vminq_f64(lo_v, vbslq_f64(m, v, pos_inf));
@@ -605,7 +601,7 @@ pub(crate) mod simd_impl {
 
                 let mut lo = vminvq_f64(lo_v);
                 let mut hi = vmaxvq_f64(hi_v);
-                for &v in chunks.remainder() {
+                for &v in tail {
                     if v.is_finite() {
                         if v < lo {
                             lo = v;
@@ -629,15 +625,13 @@ pub(crate) mod simd_impl {
                 let c_v = vdupq_n_f64(c);
                 let k_v = vdupq_n_f64(k);
 
-                let mut y_iter = y.chunks_exact(LANES);
-                let mut o_iter = out.chunks_exact_mut(LANES);
-                for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
+                let (inputs, y_tail) = y.as_chunks::<LANES>();
+                let (outputs, o_tail) = out.as_chunks_mut::<LANES>();
+                for (yc, oc) in inputs.iter().zip(outputs) {
                     let v = vld1q_f64(yc.as_ptr());
                     let r = vmulq_f64(vsubq_f64(v, c_v), k_v);
                     vst1q_f64(oc.as_mut_ptr(), r);
                 }
-                let y_tail = y_iter.remainder();
-                let o_tail = o_iter.into_remainder();
                 for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
                     *ov = (*yv - c) * k;
                 }
@@ -650,16 +644,14 @@ pub(crate) mod simd_impl {
                 let c_v = vdupq_n_f64(c);
                 let k_v = vdupq_n_f64(k);
 
-                let mut y_iter = y.chunks_exact(LANES);
-                let mut o_iter = out.chunks_exact_mut(LANES);
-                for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
+                let (inputs, y_tail) = y.as_chunks::<LANES>();
+                let (outputs, o_tail) = out.as_chunks_mut::<LANES>();
+                for (yc, oc) in inputs.iter().zip(outputs) {
                     let v = vld1q_f64(yc.as_ptr());
                     // vfmaq_f64(a, b, c) = a + b*c — i.e. addend, factor_a, factor_b.
                     let r = vfmaq_f64(c_v, v, k_v);
                     vst1q_f64(oc.as_mut_ptr(), r);
                 }
-                let y_tail = y_iter.remainder();
-                let o_tail = o_iter.into_remainder();
                 for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
                     *ov = *yv * k + c;
                 }

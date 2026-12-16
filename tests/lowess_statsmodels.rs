@@ -24,8 +24,9 @@ fn test_range() {
     let n = 20;
     let y: Vec<f64> = (0..n).map(|i| i as f64).collect();
     let out = loess(&y, 0.5, 1).unwrap();
-    for i in 0..n {
-        assert!((out[i] - i as f64).abs() < 1e-9, "i={i}: {} vs {i}", out[i]);
+    assert_eq!(out.len(), n);
+    for (i, &value) in out.iter().enumerate() {
+        assert!((value - i as f64).abs() < 1e-9, "i={i}: {} vs {i}", value);
     }
 }
 

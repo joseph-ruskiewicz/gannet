@@ -33,8 +33,8 @@ fn main() {
     println!("\nTest transformed — values outside [0, 1] flag out-of-range inputs:");
     println!("  y_test = {:?}", y_test);
     println!(
-        "  z_test = {:?}   ({} < 0 → below train.min; > 1 → above train.max)",
-        z_test, "values"
+        "  z_test = {:?}   (values < 0 → below train.min; > 1 → above train.max)",
+        z_test
     );
 
     // ── 3. Contrast with the free `min_max_scale` function, which

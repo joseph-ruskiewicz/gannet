@@ -88,13 +88,12 @@ impl BarycenterOpts {
 }
 
 fn check_weights(weights: Option<&[f64]>, n: usize) -> Result<(), ClusteringError> {
-    if let Some(w) = weights {
-        if w.len() != n
+    if let Some(w) = weights
+        && (w.len() != n
             || w.iter().any(|v| !v.is_finite() || *v < 0.0)
-            || !(w.iter().sum::<f64>() > 0.0 && w.iter().sum::<f64>().is_finite())
-        {
-            return Err(ClusteringError::InvalidWeights);
-        }
+            || !(w.iter().sum::<f64>() > 0.0 && w.iter().sum::<f64>().is_finite()))
+    {
+        return Err(ClusteringError::InvalidWeights);
     }
     Ok(())
 }

@@ -18,8 +18,9 @@ fn linear_signal_exact_recovery_degree_one() {
     let n = 50;
     let y: Vec<f64> = (0..n).map(|i| i as f64).collect();
     let out = loess(&y, 0.5, 1).unwrap();
-    for i in 0..n {
-        assert_relative_eq!(out[i], i as f64, epsilon = 1e-9);
+    assert_eq!(out.len(), n);
+    for (i, &value) in out.iter().enumerate() {
+        assert_relative_eq!(value, i as f64, epsilon = 1e-9);
     }
 }
 
@@ -28,8 +29,9 @@ fn quadratic_signal_exact_recovery_degree_two() {
     let n = 30;
     let y: Vec<f64> = (0..n).map(|i| (i as f64).powi(2)).collect();
     let out = loess(&y, 0.5, 2).unwrap();
-    for i in 0..n {
-        assert_relative_eq!(out[i], (i as f64).powi(2), epsilon = 1e-9);
+    assert_eq!(out.len(), n);
+    for (i, &value) in out.iter().enumerate() {
+        assert_relative_eq!(value, (i as f64).powi(2), epsilon = 1e-9);
     }
 }
 
@@ -70,12 +72,13 @@ fn step_function_smooths_with_bounded_overshoot() {
     let out = loess(&y, 0.2, 1).unwrap();
     assert!(out[0] < 0.05);
     assert!(out[n - 1] > 0.95);
-    for i in 0..n {
+    assert_eq!(out.len(), n);
+    for (i, &value) in out.iter().enumerate() {
         assert!(
-            (-0.1..=1.1).contains(&out[i]),
+            (-0.1..=1.1).contains(&value),
             "overshoot at {}: {}",
             i,
-            out[i]
+            value
         );
     }
 }
@@ -85,8 +88,9 @@ fn constant_signal_preserved_with_degree_two() {
     let n = 50;
     let y = vec![4.2; n];
     let out = loess(&y, 0.4, 2).unwrap();
-    for i in 0..n {
-        assert_relative_eq!(out[i], 4.2, epsilon = 1e-9);
+    assert_eq!(out.len(), n);
+    for value in out {
+        assert_relative_eq!(value, 4.2, epsilon = 1e-9);
     }
 }
 

@@ -1169,10 +1169,10 @@ mod tests {
         let mut y = Vec::with_capacity(80);
         let (mut level, mut slope) = (10.0, 3.0);
         let noise = reference_series(80, 4, 11);
-        for t in 0..80 {
+        for (t, &sample) in noise.iter().enumerate() {
             level += slope;
             slope *= 0.9;
-            y.push(level + 0.05 * (noise[t] - 20.0 - 0.3 * t as f64));
+            y.push(level + 0.05 * (sample - 20.0 - 0.3 * t as f64));
         }
         let damped = auto_holt_winters(&y, AutoHoltWintersOpts::holt().with_damped(true)).unwrap();
         let straight = auto_holt_winters(&y, AutoHoltWintersOpts::holt()).unwrap();

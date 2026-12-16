@@ -557,9 +557,9 @@ pub(super) fn concentrated_nll_and_grad(y: &[f64], phi: &[f64], theta: &[f64]) -
     let r = ss.r;
     let mut dt_col0_stack: Vec<Vec<f64>> = vec![vec![0.0; r]; n_params];
     let mut dr_stack: Vec<Vec<f64>> = vec![vec![0.0; r]; n_params];
-    for j in 0..p {
+    for (j, row) in dt_col0_stack[..p].iter_mut().enumerate() {
         // ∂T/∂φ_{j+1} = unit at row j, column 0 → dt_col0[j] = 1.
-        dt_col0_stack[j][j] = 1.0;
+        row[j] = 1.0;
     }
     for j in 0..q {
         dr_stack[p + j][j + 1] = 1.0;

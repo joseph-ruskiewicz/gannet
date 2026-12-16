@@ -93,8 +93,8 @@ fn central_moments(y: &[f64]) -> (f64, f64, f64) {
     let m = mean(y);
     // Four lanes per moment, so the sums vectorise.
     let (mut m2, mut m3, mut m4) = ([0.0f64; 4], [0.0f64; 4], [0.0f64; 4]);
-    let mut chunks = y.chunks_exact(4);
-    for c in &mut chunks {
+    let (chunks, rest) = y.as_chunks::<4>();
+    for c in chunks {
         for i in 0..4 {
             let d = c[i] - m;
             let d2 = d * d;
@@ -105,7 +105,7 @@ fn central_moments(y: &[f64]) -> (f64, f64, f64) {
     }
     let fold = |a: [f64; 4]| (a[0] + a[2]) + (a[1] + a[3]);
     let (mut m2, mut m3, mut m4) = (fold(m2), fold(m3), fold(m4));
-    for v in chunks.remainder() {
+    for v in rest {
         let d = v - m;
         let d2 = d * d;
         m2 += d2;
@@ -133,7 +133,7 @@ pub fn skewness(y: &[f64]) -> f64 {
         return f64::NAN;
     }
     let (m2, m3, _) = central_moments(y);
-    if !(m2 > 0.0) {
+    if m2 <= 0.0 || m2.is_nan() {
         return f64::NAN;
     }
     m3 / (m2 * m2.sqrt())
@@ -171,7 +171,7 @@ pub fn kurtosis(y: &[f64]) -> f64 {
         return f64::NAN;
     }
     let (m2, _, m4) = central_moments(y);
-    if !(m2 > 0.0) {
+    if m2 <= 0.0 || m2.is_nan() {
         return f64::NAN;
     }
     m4 / (m2 * m2) - 3.0

@@ -1,15 +1,15 @@
 //! Transform tests inspired by R, scipy, and scikit-learn references:
 //!
 //!   - `center`        ↔ R `scale(x, center = TRUE, scale = FALSE)`
-//!                       (and `sklearn.preprocessing.StandardScaler(with_std=False)`)
+//!     (and `sklearn.preprocessing.StandardScaler(with_std=False)`)
 //!   - `standardize`   ↔ R `scale(x)` (note: R uses sample SD, ddof = 1;
-//!                       sklearn's StandardScaler uses ddof = 0, so we
-//!                       match R here, not sklearn)
+//!     sklearn's StandardScaler uses ddof = 0, so we
+//!     match R here, not sklearn)
 //!   - `min_max_scale` ↔ `sklearn.preprocessing.MinMaxScaler` (default range
-//!                       `[0, 1]`), R `caret::preProcess(method = "range")`
+//!     `[0, 1]`), R `caret::preProcess(method = "range")`
 //!   - `box_cox`       ↔ `scipy.stats.boxcox(x, lmbda=...)` and
-//!                       `forecast::BoxCox(x, lambda)` (same closed form
-//!                       in both)
+//!     `forecast::BoxCox(x, lambda)` (same closed form
+//!     in both)
 //!
 //! Reference values are derivable by hand from the published formulas;
 //! where R/sklearn diverges from us on degenerate inputs (constant series,

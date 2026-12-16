@@ -523,7 +523,7 @@ mod tests {
                 .map(|(i, x)| (x - i as f64).powi(2))
                 .sum::<f64>()
         };
-        let (x, fmin, ok) = minimize(&vec![0.0; 10], &f, 200, 1e-8);
+        let (x, fmin, ok) = minimize(&[0.0; 10], &f, 200, 1e-8);
         assert!(ok);
         for (i, xi) in x.iter().enumerate() {
             assert_relative_eq!(*xi, i as f64, max_relative = 1e-4);

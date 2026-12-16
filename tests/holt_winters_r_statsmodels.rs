@@ -2,9 +2,9 @@
 //!
 //!   - R: `stats::HoltWinters(x, alpha, beta, gamma, seasonal = "additive"|"multiplicative")`
 //!   - statsmodels: `statsmodels.tsa.holtwinters.SimpleExpSmoothing`,
-//!                  `Holt`, and `ExponentialSmoothing`
-//!                  with `.fit(smoothing_level=α, smoothing_trend=β,
-//!                              smoothing_seasonal=γ, optimized=False)`.
+//!     `Holt`, and `ExponentialSmoothing`
+//!     with `.fit(smoothing_level=α, smoothing_trend=β,
+//!     smoothing_seasonal=γ, optimized=False)`.
 //!
 //! Exact-value parity with either reference is not portable: R's
 //! `HoltWinters` seeds level/trend via least-squares regression on the
@@ -98,7 +98,7 @@ fn ses_constant_series_is_constant() {
 #[test]
 fn holt_alpha_beta_one_recovers_linear_after_transient() {
     let y: Vec<f64> = (10..20).map(|i| i as f64).collect();
-    let opts = (HoltWintersOpts::new(1.0).with_alpha(1.0).with_beta(1.0));
+    let opts = HoltWintersOpts::new(1.0).with_alpha(1.0).with_beta(1.0);
     let fit = holt_winters(&y, opts).unwrap();
     // Transient at t=0 (yhat = level₀ + trend₀ = 11) and t=1 (yhat = 10).
     // From t = 2 onward, fitted == y exactly.
@@ -115,7 +115,7 @@ fn holt_alpha_beta_one_recovers_linear_after_transient() {
 fn holt_beta_zero_reduces_to_ses() {
     let y = [3.0, 7.0, 5.0, 9.0, 8.0];
     let ses = holt_winters(&y, HoltWintersOpts::new(0.5)).unwrap();
-    let holt = holt_winters(&y, (HoltWintersOpts::new(0.5).with_beta(0.0))).unwrap();
+    let holt = holt_winters(&y, HoltWintersOpts::new(0.5).with_beta(0.0)).unwrap();
     for (a, b) in ses.fitted.iter().zip(holt.fitted.iter()) {
         assert_relative_eq!(*a, *b, max_relative = 1e-12);
     }
@@ -135,11 +135,11 @@ fn holt_beta_zero_reduces_to_ses() {
 #[test]
 fn additive_seasonal_recovers_perfect_seasonal_series() {
     let y = [10.0, 20.0, 10.0, 20.0, 10.0, 20.0, 10.0, 20.0];
-    let opts = (HoltWintersOpts::new(0.5)
+    let opts = HoltWintersOpts::new(0.5)
         .with_beta(0.0)
         .with_gamma(0.5)
         .with_seasonal_periods(2)
-        .with_mode(DecomposeMode::Additive));
+        .with_mode(DecomposeMode::Additive);
     let fit = holt_winters(&y, opts).unwrap();
     for (i, (&a, &e)) in fit.fitted.iter().zip(y.iter()).enumerate() {
         assert_relative_eq!(a, e, max_relative = 1e-12, epsilon = 1e-12);
@@ -154,11 +154,11 @@ fn additive_seasonal_recovers_perfect_seasonal_series() {
 #[test]
 fn multiplicative_seasonal_recovers_perfect_seasonal_series() {
     let y = [10.0, 20.0, 10.0, 20.0, 10.0, 20.0, 10.0, 20.0];
-    let opts = (HoltWintersOpts::new(0.5)
+    let opts = HoltWintersOpts::new(0.5)
         .with_beta(0.0)
         .with_gamma(0.5)
         .with_seasonal_periods(2)
-        .with_mode(DecomposeMode::Multiplicative));
+        .with_mode(DecomposeMode::Multiplicative);
     let fit = holt_winters(&y, opts).unwrap();
     for (&a, &e) in fit.fitted.iter().zip(y.iter()) {
         assert_relative_eq!(a, e, max_relative = 1e-12, epsilon = 1e-12);
@@ -171,11 +171,11 @@ fn multiplicative_seasonal_recovers_perfect_seasonal_series() {
 #[test]
 fn seasonal_constant_series_is_constant() {
     let y = [5.0; 12];
-    let opts = (HoltWintersOpts::new(0.5)
+    let opts = HoltWintersOpts::new(0.5)
         .with_beta(0.3)
         .with_gamma(0.4)
         .with_seasonal_periods(4)
-        .with_mode(DecomposeMode::Additive));
+        .with_mode(DecomposeMode::Additive);
     let fit = holt_winters(&y, opts).unwrap();
     for v in fit.fitted {
         assert_relative_eq!(v, 5.0, max_relative = 1e-12);
@@ -197,16 +197,16 @@ fn alpha_out_of_range_errors() {
 
 #[test]
 fn beta_out_of_range_errors() {
-    let opts = (HoltWintersOpts::new(0.5).with_beta(2.0));
+    let opts = HoltWintersOpts::new(0.5).with_beta(2.0);
     let err = holt_winters(&[1.0, 2.0], opts).unwrap_err();
     assert_eq!(err, HoltWintersError::InvalidBeta(2.0));
 }
 
 #[test]
 fn gamma_out_of_range_errors() {
-    let opts = (HoltWintersOpts::new(0.5)
+    let opts = HoltWintersOpts::new(0.5)
         .with_gamma(-0.5)
-        .with_seasonal_periods(2));
+        .with_seasonal_periods(2);
     let err = holt_winters(&[1.0, 2.0, 3.0, 4.0], opts).unwrap_err();
     assert_eq!(err, HoltWintersError::InvalidGamma(-0.5));
 }
@@ -216,10 +216,10 @@ fn gamma_out_of_range_errors() {
 /// same threshold.
 #[test]
 fn seasonal_series_too_short_errors() {
-    let opts = (HoltWintersOpts::new(0.5)
+    let opts = HoltWintersOpts::new(0.5)
         .with_beta(0.1)
         .with_gamma(0.3)
-        .with_seasonal_periods(4));
+        .with_seasonal_periods(4);
     let err = holt_winters(&[1.0, 2.0, 3.0, 4.0, 5.0], opts).unwrap_err();
     assert_eq!(err, HoltWintersError::SeriesTooShort { n: 5, min: 8 });
 }
@@ -229,7 +229,7 @@ fn seasonal_series_too_short_errors() {
 /// `n < 2`.
 #[test]
 fn holt_linear_needs_two_observations() {
-    let opts = (HoltWintersOpts::new(0.5).with_beta(0.3));
+    let opts = HoltWintersOpts::new(0.5).with_beta(0.3);
     let err = holt_winters(&[1.0], opts).unwrap_err();
     assert_eq!(err, HoltWintersError::SeriesTooShort { n: 1, min: 2 });
 }
@@ -238,11 +238,11 @@ fn holt_linear_needs_two_observations() {
 /// values (you cannot divide by zero seasonals): `ValueError`.
 #[test]
 fn multiplicative_rejects_zero_and_negative() {
-    let opts = (HoltWintersOpts::new(0.5)
+    let opts = HoltWintersOpts::new(0.5)
         .with_beta(0.1)
         .with_gamma(0.3)
         .with_seasonal_periods(2)
-        .with_mode(DecomposeMode::Multiplicative));
+        .with_mode(DecomposeMode::Multiplicative);
     let err = holt_winters(&[1.0, 0.0, 2.0, 3.0], opts.clone()).unwrap_err();
     assert!(matches!(
         err,
@@ -277,10 +277,10 @@ fn empty_input_returns_empty() {
 
     let fit = holt_winters(
         &[],
-        (HoltWintersOpts::new(0.5)
+        HoltWintersOpts::new(0.5)
             .with_beta(0.3)
             .with_gamma(0.3)
-            .with_seasonal_periods(4)),
+            .with_seasonal_periods(4),
     )
     .unwrap();
     assert!(fit.fitted.is_empty());
@@ -293,11 +293,11 @@ fn fitted_length_matches_input_length() {
     let y: Vec<f64> = (0..50)
         .map(|i| 100.0 + (i as f64) + 5.0 * ((i as f64) * 0.5).sin())
         .collect();
-    let opts = (HoltWintersOpts::new(0.3)
+    let opts = HoltWintersOpts::new(0.3)
         .with_beta(0.1)
         .with_gamma(0.2)
         .with_seasonal_periods(4)
-        .with_mode(DecomposeMode::Additive));
+        .with_mode(DecomposeMode::Additive);
     let fit = holt_winters(&y, opts).unwrap();
     assert_eq!(fit.fitted.len(), y.len());
     for v in &fit.fitted {
@@ -378,12 +378,12 @@ fn assert_beats_grid(y: &[f64], fit: &HoltWintersFit, steps: usize, trend: bool,
             for &gamma in &axis(seasonal) {
                 // Zero would drop the component and change the starting
                 // state, so the grid stays strictly inside (0, 1).
-                let opts = (fit
+                let opts = fit
                     .opts
                     .clone()
                     .with_alpha(alpha)
                     .with_beta(beta)
-                    .with_gamma(gamma));
+                    .with_gamma(gamma);
                 let sse = holt_winters(y, opts).unwrap().sse;
                 assert!(
                     fit.sse <= sse * (1.0 + 1e-9),
@@ -447,7 +447,7 @@ fn auto_multiplicative_beats_grid() {
         .iter()
         .map(|v| (v / 10.0).exp())
         .collect();
-    let opts = (AutoHoltWintersOpts::seasonal(4).with_mode(DecomposeMode::Multiplicative));
+    let opts = AutoHoltWintersOpts::seasonal(4).with_mode(DecomposeMode::Multiplicative);
     let fit = auto_holt_winters(&y, opts).unwrap();
     assert!(fit.sse.is_finite());
     assert_beats_grid(&y, &fit, 12, true, true);
@@ -497,9 +497,9 @@ fn auto_estimates_sit_at_the_limits_when_the_data_wants_them() {
 #[test]
 fn auto_holds_given_parameters_fixed() {
     let y = seasonal_series(120, 9, 12);
-    let opts = (AutoHoltWintersOpts::seasonal(12)
+    let opts = AutoHoltWintersOpts::seasonal(12)
         .with_alpha(Some(0.3))
-        .with_gamma(Some(1.0)));
+        .with_gamma(Some(1.0));
     let fit = auto_holt_winters(&y, opts).unwrap();
     assert_eq!(fit.opts.alpha(), 0.3);
     assert_eq!(fit.opts.gamma(), 1.0);
@@ -508,15 +508,15 @@ fn auto_holds_given_parameters_fixed() {
     assert!(free.sse <= fit.sse);
 
     // Everything fixed: nothing to estimate, same as the plain call.
-    let opts = (AutoHoltWintersOpts::holt()
+    let opts = AutoHoltWintersOpts::holt()
         .with_alpha(Some(0.4))
-        .with_beta(Some(0.2)));
+        .with_beta(Some(0.2));
     let fit = auto_holt_winters(&y, opts).unwrap();
-    let plain = holt_winters(&y, (HoltWintersOpts::new(0.4).with_beta(0.2))).unwrap();
+    let plain = holt_winters(&y, HoltWintersOpts::new(0.4).with_beta(0.2)).unwrap();
     assert_eq!(fit.fitted, plain.fitted);
 
     // A component fixed at zero is left out.
-    let opts = (AutoHoltWintersOpts::holt().with_beta(Some(0.0)));
+    let opts = AutoHoltWintersOpts::holt().with_beta(Some(0.0));
     let fit = auto_holt_winters(&y, opts).unwrap();
     let ses = auto_holt_winters(&y, AutoHoltWintersOpts::ses()).unwrap();
     assert_eq!(fit.opts.beta(), 0.0);
@@ -555,17 +555,17 @@ fn auto_errors() {
         auto_holt_winters(&[1.0, f64::NAN, 3.0], ses()).unwrap_err(),
         HoltWintersError::NonFinite
     );
-    let bad = (ses().with_alpha(Some(1.5)));
+    let bad = ses().with_alpha(Some(1.5));
     assert_eq!(
         auto_holt_winters(&[1.0, 2.0, 3.0], bad).unwrap_err(),
         HoltWintersError::InvalidAlpha(1.5)
     );
-    let bad = (AutoHoltWintersOpts::holt().with_beta(Some(-0.1)));
+    let bad = AutoHoltWintersOpts::holt().with_beta(Some(-0.1));
     assert_eq!(
         auto_holt_winters(&[1.0, 2.0, 3.0], bad).unwrap_err(),
         HoltWintersError::InvalidBeta(-0.1)
     );
-    let mult = (AutoHoltWintersOpts::seasonal(2).with_mode(DecomposeMode::Multiplicative));
+    let mult = AutoHoltWintersOpts::seasonal(2).with_mode(DecomposeMode::Multiplicative);
     assert!(matches!(
         auto_holt_winters(&[1.0, 0.0, 2.0, 3.0, 4.0], mult).unwrap_err(),
         HoltWintersError::NonPositiveForMultiplicative { .. }

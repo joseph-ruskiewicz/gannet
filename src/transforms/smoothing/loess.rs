@@ -125,10 +125,10 @@ pub(crate) fn local_poly_fit_at_xf64_weighted(
     if degree == 0 {
         let mut wsum = 0.0;
         let mut wysum = 0.0;
-        for i in lo..hi {
+        for (i, &yi) in y.iter().enumerate().take(hi).skip(lo) {
             let w = tricube(i);
             wsum += w;
-            wysum += w * y[i];
+            wysum += w * yi;
         }
         return if wsum > 0.0 {
             wysum / wsum
@@ -143,7 +143,7 @@ pub(crate) fn local_poly_fit_at_xf64_weighted(
     let mut powers = vec![0.0; p_len];
 
     let mut wsum = 0.0;
-    for i in lo..hi {
+    for (i, &yi) in y.iter().enumerate().take(hi).skip(lo) {
         let dx = i as f64 - xq;
         let w = tricube(i);
         if w == 0.0 {
@@ -155,7 +155,6 @@ pub(crate) fn local_poly_fit_at_xf64_weighted(
         for r in 1..p_len {
             powers[r] = powers[r - 1] * dx;
         }
-        let yi = y[i];
         for r in 0..m {
             xtwy[r] += w * powers[r] * yi;
             for c in 0..m {
@@ -174,10 +173,10 @@ pub(crate) fn local_poly_fit_at_xf64_weighted(
             // Fallback to weighted mean.
             let mut wsum = 0.0;
             let mut wysum = 0.0;
-            for i in lo..hi {
+            for (i, &yi) in y.iter().enumerate().take(hi).skip(lo) {
                 let w = tricube(i);
                 wsum += w;
-                wysum += w * y[i];
+                wysum += w * yi;
             }
             if wsum > 0.0 {
                 wysum / wsum
@@ -295,9 +294,9 @@ fn interpolate_between(fit_at: &[usize], fit_vals: &[f64], n: usize) -> Vec<f64>
         let span = (i1 - i0) as f64;
         out[i0] = y0;
         if i1 > i0 + 1 {
-            for i in (i0 + 1)..i1 {
-                let alpha = (i - i0) as f64 / span;
-                out[i] = y0 + alpha * (y1 - y0);
+            for (offset, value) in out[i0 + 1..i1].iter_mut().enumerate() {
+                let alpha = (offset + 1) as f64 / span;
+                *value = y0 + alpha * (y1 - y0);
             }
         }
     }

@@ -163,7 +163,7 @@ fn lambda_mle(y: &[f64]) -> Result<f64, BoxCoxError> {
             n_finite += 1;
         }
     }
-    if min_finite.is_finite() && !(min_finite > 0.0) {
+    if min_finite.is_finite() && min_finite <= 0.0 {
         return Err(BoxCoxError::NonPositive { min: min_finite });
     }
     if n_finite < 2 {
@@ -206,7 +206,7 @@ fn lambda_pearsonr(y: &[f64]) -> Result<f64, BoxCoxError> {
             n_finite += 1;
         }
     }
-    if min_finite.is_finite() && !(min_finite > 0.0) {
+    if min_finite.is_finite() && min_finite <= 0.0 {
         return Err(BoxCoxError::NonPositive { min: min_finite });
     }
     if n_finite < 4 {
@@ -295,7 +295,7 @@ fn lambda_guerrero(y: &[f64], period: usize) -> Result<f64, BoxCoxError> {
             min_finite = v;
         }
     }
-    if min_finite.is_finite() && !(min_finite > 0.0) {
+    if min_finite.is_finite() && min_finite <= 0.0 {
         return Err(BoxCoxError::NonPositive { min: min_finite });
     }
     // Pre-compute per-block means and sample standard deviations.
@@ -421,7 +421,7 @@ pub(crate) fn box_cox_apply(y: &[f64], lmbda: f64) -> Result<Vec<f64>, BoxCoxErr
             min_finite = v;
         }
     }
-    if min_finite.is_finite() && !(min_finite > 0.0) {
+    if min_finite.is_finite() && min_finite <= 0.0 {
         return Err(BoxCoxError::NonPositive { min: min_finite });
     }
 

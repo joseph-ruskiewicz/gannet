@@ -82,7 +82,7 @@ pub fn acovf(y: &[f64], nlags: usize) -> Vec<f64> {
 pub fn acf(y: &[f64], nlags: usize) -> Vec<f64> {
     let mut out = acovf(y, nlags);
     let gamma0 = out[0];
-    if !(gamma0 > 0.0) {
+    if gamma0 <= 0.0 || gamma0.is_nan() {
         out.fill(f64::NAN);
         return out;
     }
@@ -137,10 +137,10 @@ pub fn acf_confint(y: &[f64], nlags: usize, alpha: f64) -> Vec<(f64, f64)> {
     out.push((1.0, 1.0));
     // 1 + 2 · Σ r_j² over the lags below the current one.
     let mut bartlett = 1.0;
-    for k in 1..=nlags {
+    for &rho in &r[1..] {
         let half = z * (bartlett / n).sqrt();
-        out.push((r[k] - half, r[k] + half));
-        bartlett += 2.0 * r[k] * r[k];
+        out.push((rho - half, rho + half));
+        bartlett += 2.0 * rho * rho;
     }
     out
 }
@@ -192,7 +192,7 @@ pub fn pacf(y: &[f64], nlags: usize) -> Vec<f64> {
             num -= phi[j - 1] * r[k - j];
             den -= phi[j - 1] * r[j];
         }
-        if !(den > 0.0) {
+        if den <= 0.0 || den.is_nan() {
             break;
         }
         let phi_kk = num / den;
@@ -246,7 +246,7 @@ pub fn ccf(x: &[f64], y: &[f64], nlags: usize) -> Vec<f64> {
     let (xc, sxx) = centered(x);
     let (yc, syy) = centered(y);
     let denom = (sxx * syy).sqrt();
-    if !(denom > 0.0) {
+    if denom <= 0.0 || denom.is_nan() {
         return vec![f64::NAN; nlags + 1];
     }
 

@@ -54,7 +54,7 @@ fn multiplicative_reconstruction_exact_everywhere() {
         .collect();
     let d = stl(
         &y,
-        (StlOpts::new(period).with_mode(DecomposeMode::Multiplicative)),
+        StlOpts::new(period).with_mode(DecomposeMode::Multiplicative),
     )
     .unwrap();
     for i in 0..y.len() {
@@ -82,7 +82,7 @@ fn multiplicative_seasonal_pattern_products_to_one() {
     let y: Vec<f64> = (0..n).map(|i| pattern[i % 4]).collect();
     let d = stl(
         &y,
-        (StlOpts::new(period).with_mode(DecomposeMode::Multiplicative)),
+        StlOpts::new(period).with_mode(DecomposeMode::Multiplicative),
     )
     .unwrap();
     let prod: f64 = (8..12).map(|i| d.seasonal[i]).product();
@@ -99,16 +99,16 @@ fn validation_paths() {
     assert!(matches!(
         stl(
             &y,
-            (StlOpts::new(4).with_seasonal_window(SeasonalWindow::Window(8)))
+            StlOpts::new(4).with_seasonal_window(SeasonalWindow::Window(8))
         ),
         Err(StlError::InvalidSeasonalWindow(8))
     ));
     assert!(matches!(
-        stl(&y, (StlOpts::new(4).with_trend_window(Some(10)))),
+        stl(&y, StlOpts::new(4).with_trend_window(Some(10))),
         Err(StlError::InvalidTrendWindow(10))
     ));
     assert!(matches!(
-        stl(&y, (StlOpts::new(4).with_inner_iters(0))),
+        stl(&y, StlOpts::new(4).with_inner_iters(0)),
         Err(StlError::InvalidInnerIters)
     ));
     let short = vec![1.0, 2.0, 3.0];
@@ -121,11 +121,7 @@ fn validation_paths() {
 #[test]
 fn multiplicative_rejects_non_positive() {
     let y = [1.0, 2.0, 0.0, 1.5].repeat(6);
-    let err = stl(
-        &y,
-        (StlOpts::new(4).with_mode(DecomposeMode::Multiplicative)),
-    )
-    .unwrap_err();
+    let err = stl(&y, StlOpts::new(4).with_mode(DecomposeMode::Multiplicative)).unwrap_err();
     assert!(matches!(err, StlError::NonPositiveForMultiplicative { .. }));
 }
 
@@ -158,10 +154,10 @@ fn jump_one_matches_default() {
     let default = stl(&y, StlOpts::new(12)).unwrap();
     let explicit_one = stl(
         &y,
-        (StlOpts::new(12)
+        StlOpts::new(12)
             .with_seasonal_jump(1)
             .with_trend_jump(1)
-            .with_low_pass_jump(1)),
+            .with_low_pass_jump(1),
     )
     .unwrap();
     for i in 0..y.len() {
@@ -185,10 +181,10 @@ fn jump_two_close_to_exact_and_reconstructs() {
     let exact = stl(&y, StlOpts::new(12)).unwrap();
     let jumped = stl(
         &y,
-        (StlOpts::new(12)
+        StlOpts::new(12)
             .with_seasonal_jump(2)
             .with_trend_jump(2)
-            .with_low_pass_jump(2)),
+            .with_low_pass_jump(2),
     )
     .unwrap();
     // Reconstruction identity still holds (T + S + R = y) regardless of jumps.
@@ -222,15 +218,15 @@ fn jump_two_close_to_exact_and_reconstructs() {
 fn zero_jumps_error() {
     let y = airpassengers_like(48, 4);
     assert!(matches!(
-        stl(&y, (StlOpts::new(4).with_seasonal_jump(0))),
+        stl(&y, StlOpts::new(4).with_seasonal_jump(0)),
         Err(StlError::InvalidJump { which: "seasonal" })
     ));
     assert!(matches!(
-        stl(&y, (StlOpts::new(4).with_trend_jump(0))),
+        stl(&y, StlOpts::new(4).with_trend_jump(0)),
         Err(StlError::InvalidJump { which: "trend" })
     ));
     assert!(matches!(
-        stl(&y, (StlOpts::new(4).with_low_pass_jump(0))),
+        stl(&y, StlOpts::new(4).with_low_pass_jump(0)),
         Err(StlError::InvalidJump { which: "low_pass" })
     ));
 }
@@ -243,7 +239,7 @@ fn outer_iters_zero_matches_default() {
     // behaviour (i.e. the default before this field existed).
     let y = airpassengers_like(144, 12);
     let default = stl(&y, StlOpts::new(12)).unwrap();
-    let explicit = stl(&y, (StlOpts::new(12).with_outer_iters(0))).unwrap();
+    let explicit = stl(&y, StlOpts::new(12).with_outer_iters(0)).unwrap();
     for i in 0..y.len() {
         assert_relative_eq!(default.trend[i], explicit.trend[i], epsilon = 1e-12);
         assert_relative_eq!(default.seasonal[i], explicit.seasonal[i], epsilon = 1e-12);
@@ -268,7 +264,7 @@ fn robust_outer_loop_downweights_outliers() {
 
     let clean_d = stl(&clean, StlOpts::new(period as u32)).unwrap();
     let nonrob_d = stl(&y, StlOpts::new(period as u32)).unwrap();
-    let robust_d = stl(&y, (StlOpts::new(period as u32).with_outer_iters(15))).unwrap();
+    let robust_d = stl(&y, StlOpts::new(period as u32).with_outer_iters(15)).unwrap();
 
     // Reconstruction holds either way.
     for i in 0..n {
@@ -318,7 +314,7 @@ fn missing_interpolate_fills_residual_nan() {
     y[21] = f64::NAN;
     y[80] = f64::INFINITY;
 
-    let opts = (StlOpts::new(period as u32).with_missing(Missing::Interpolate));
+    let opts = StlOpts::new(period as u32).with_missing(Missing::Interpolate);
     let d = stl(&y, opts).unwrap();
 
     for i in 0..n {
@@ -360,7 +356,7 @@ fn missing_error_still_default() {
 #[test]
 fn missing_interpolate_all_nan_errors() {
     let y = vec![f64::NAN; 48];
-    let opts = (StlOpts::new(4).with_missing(Missing::Interpolate));
+    let opts = StlOpts::new(4).with_missing(Missing::Interpolate);
     assert!(matches!(stl(&y, opts), Err(StlError::NonFinite)));
 }
 
@@ -377,7 +373,7 @@ fn periodic_seasonal_repeats_exactly() {
 
     let d = stl(
         &y,
-        (StlOpts::new(period).with_seasonal_window(SeasonalWindow::Periodic)),
+        StlOpts::new(period).with_seasonal_window(SeasonalWindow::Periodic),
     )
     .unwrap();
 
@@ -408,7 +404,7 @@ fn periodic_default_trend_window_is_finite() {
     let y = airpassengers_like(96, 12);
     let d = stl(
         &y,
-        (StlOpts::new(12).with_seasonal_window(SeasonalWindow::Periodic)),
+        StlOpts::new(12).with_seasonal_window(SeasonalWindow::Periodic),
     )
     .unwrap();
     for i in 0..y.len() {

@@ -240,7 +240,7 @@ fn irfft_on(engine: Engine, spectrum: &[C], n: usize) -> Vec<f64> {
             // A real series has a real mean and, for even n, a real
             // Nyquist bin. Drop any imaginary part there, as NumPy does.
             spec[0].im = 0.0;
-            if n % 2 == 0 {
+            if n.is_multiple_of(2) {
                 spec[n / 2].im = 0.0;
             }
             plan.process(&mut spec, &mut out)
@@ -578,7 +578,11 @@ fn segment_average(
     // One-sided: every bin but zero frequency (and Nyquist, when the
     // segment length is even) stands in for its mirror image too.
     let last = power.len() - 1;
-    let paired_end = if nperseg % 2 == 0 { last } else { last + 1 };
+    let paired_end = if nperseg.is_multiple_of(2) {
+        last
+    } else {
+        last + 1
+    };
     let avg = scale / nseg as f64;
     for (k, p) in power.iter_mut().enumerate() {
         *p *= avg;

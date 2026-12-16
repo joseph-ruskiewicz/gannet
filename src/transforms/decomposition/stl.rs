@@ -1,13 +1,14 @@
 //! Cleveland 1990 STL — seasonal-trend decomposition by LOESS.
 //!
-//! Inner loop:
+//! The inner loop runs `inner_iters` times.
 //!   1. Detrend                 `D = Y − T`
 //!   2. Cycle-subseries LOESS   one-period extrapolation each end → `C` of length n+2*period
 //!   3. Low-pass filter         `MA(period) → MA(period) → MA(3) → LOESS` → `L` of length n
 //!   4. Seasonal                `S = C[period..period+n] − L`
 //!   5. Deseasonalize           `Y − S`
 //!   6. Trend LOESS             `T = LOESS(Y − S)`
-//! repeated `inner_iters` times. The outer robustness loop runs the inner
+//!
+//! The outer robustness loop runs the inner
 //! loop `outer_iters + 1` times in total, refitting per-point bisquare
 //! weights from residuals between passes (Cleveland 1990 §3.5).
 //!
@@ -77,7 +78,11 @@ pub fn stl(y: &[f64], opts: StlOpts) -> Result<Decomposition, StlError> {
         SeasonalWindow::Periodic => usize::MAX,
     };
 
-    let n_l = if period % 2 == 0 { period + 1 } else { period };
+    let n_l = if period.is_multiple_of(2) {
+        period + 1
+    } else {
+        period
+    };
 
     let n_t = match opts.trend_window {
         // Cleveland 1990 §3.4: trend smoother span defaults to the smallest
@@ -226,7 +231,11 @@ pub fn stl(y: &[f64], opts: StlOpts) -> Result<Decomposition, StlError> {
 /// Smallest odd integer >= x.
 fn next_odd_ceil(x: f64) -> usize {
     let n = x.ceil() as usize;
-    if n % 2 == 0 { (n + 1).max(1) } else { n.max(1) }
+    if n.is_multiple_of(2) {
+        (n + 1).max(1)
+    } else {
+        n.max(1)
+    }
 }
 
 /// Valid (non-padded) moving average. Input length n, output length

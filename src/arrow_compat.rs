@@ -93,7 +93,7 @@ fn as_slice<'a>(arr: &'a Float64Array, name: &str) -> Result<&'a [f64], ArrowErr
     Ok(arr.values())
 }
 
-fn float_col<'a>(batch: &'a RecordBatch, j: usize) -> Result<&'a Float64Array, ArrowError> {
+fn float_col(batch: &RecordBatch, j: usize) -> Result<&Float64Array, ArrowError> {
     let field = batch.schema().field(j).clone();
     let arr = batch.column(j);
     arr.as_any()
@@ -176,7 +176,7 @@ pub struct DecompositionBatch {
 
 /// Validate that every column is `Float64` and null-free, returning the
 /// per-column borrowed slices in input order.
-fn validated_columns<'a>(batch: &'a RecordBatch) -> Result<Vec<&'a [f64]>, ArrowError> {
+fn validated_columns(batch: &RecordBatch) -> Result<Vec<&[f64]>, ArrowError> {
     let p = batch.num_columns();
     let mut out = Vec::with_capacity(p);
     for j in 0..p {

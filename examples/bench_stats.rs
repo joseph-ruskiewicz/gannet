@@ -477,7 +477,7 @@ fn main() {
             "models",
             "auto_arima (period 12)",
             y.len(),
-            time(|| auto_arima(&y, opts.clone()).unwrap()),
+            time(|| auto_arima(&y, opts).unwrap()),
         );
     }
 }

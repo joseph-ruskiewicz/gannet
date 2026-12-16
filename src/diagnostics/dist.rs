@@ -3,7 +3,7 @@
 /// `P[X > x]` for `X ∼ χ²(df)`: the regularized upper incomplete gamma
 /// function `Q(df / 2, x / 2)`.
 pub(crate) fn chi2_sf(x: f64, df: f64) -> f64 {
-    if x.is_nan() || !(df > 0.0) {
+    if x.is_nan() || df <= 0.0 || df.is_nan() {
         return f64::NAN;
     }
     if x <= 0.0 {
@@ -82,7 +82,7 @@ pub(crate) fn ln_gamma(x: f64) -> f64 {
 
 /// `P[X > f]` for `X ∼ F(d1, d2)`.
 pub(crate) fn f_sf(f: f64, d1: f64, d2: f64) -> f64 {
-    if f.is_nan() || !(d1 > 0.0) || !(d2 > 0.0) {
+    if f.is_nan() || d1 <= 0.0 || d1.is_nan() || d2 <= 0.0 || d2.is_nan() {
         return f64::NAN;
     }
     if f <= 0.0 {

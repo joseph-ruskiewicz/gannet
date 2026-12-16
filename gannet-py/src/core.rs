@@ -1625,12 +1625,12 @@ impl TestSpec {
         }
         // welch caps the segment at the series length.
         let capped = self.nperseg.min(n.max(1));
-        if let Some(noverlap) = self.noverlap {
-            if noverlap >= capped {
-                return Err(format!(
-                    "noverlap must be less than nperseg ({capped} for this series), got {noverlap}"
-                ));
-            }
+        if let Some(noverlap) = self.noverlap
+            && noverlap >= capped
+        {
+            return Err(format!(
+                "noverlap must be less than nperseg ({capped} for this series), got {noverlap}"
+            ));
         }
         Ok(WelchOpts::new(self.nperseg)
             .with_fs(self.fs)

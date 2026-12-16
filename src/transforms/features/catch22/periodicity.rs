@@ -115,12 +115,13 @@ fn first_peak(size: usize, autocovariance: impl Fn(usize) -> f64) -> f64 {
         let (rise_in, rise_out) = (here - before, after - here);
         if rise_in < 0.0 && rise_out > 0.0 {
             trough = Some(here);
-        } else if rise_in > 0.0 && rise_out < 0.0 {
-            if let Some(floor) = trough {
-                let too_low = here - floor < MIN_RISE || here < 0.0;
-                if !too_low {
-                    return (lag - 1) as f64;
-                }
+        } else if rise_in > 0.0
+            && rise_out < 0.0
+            && let Some(floor) = trough
+        {
+            let too_low = here - floor < MIN_RISE || here < 0.0;
+            if !too_low {
+                return (lag - 1) as f64;
             }
         }
         (before, here) = (here, after);

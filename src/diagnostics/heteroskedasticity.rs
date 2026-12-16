@@ -310,7 +310,7 @@ fn fit(cols: &[Vec<f64>], y: &[f64]) -> Option<Fit> {
 
     let yc = centre(y);
     let tss = dot(&yc, &yc);
-    if !(tss > 0.0) {
+    if tss <= 0.0 || tss.is_nan() {
         return None;
     }
 
@@ -329,7 +329,7 @@ fn fit(cols: &[Vec<f64>], y: &[f64]) -> Option<Fit> {
             }
         }
         let norm = dot(&v, &v).sqrt();
-        if !(norm > 1e-10 * size) {
+        if norm.partial_cmp(&(1e-10 * size)) != Some(std::cmp::Ordering::Greater) {
             continue;
         }
         for x in &mut v {

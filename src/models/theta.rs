@@ -408,13 +408,13 @@ fn fit(y: &[f64], opts: ThetaOpts, dynamic: bool) -> Result<ThetaFit, ThetaError
         return Err(ThetaError::SeriesTooShort { n, min: 3 });
     }
     check_finite(y).map_err(|_| ThetaError::NonFinite)?;
-    if !(opts.theta >= 1.0) || !opts.theta.is_finite() {
+    if opts.theta < 1.0 || !opts.theta.is_finite() {
         return Err(ThetaError::InvalidTheta(opts.theta));
     }
-    if let Some(a) = opts.alpha {
-        if !(a > 0.0 && a <= 1.0) {
-            return Err(ThetaError::InvalidAlpha(a));
-        }
+    if let Some(a) = opts.alpha
+        && !(a > 0.0 && a <= 1.0)
+    {
+        return Err(ThetaError::InvalidAlpha(a));
     }
 
     // Seasonal adjustment, if asked for and warranted.

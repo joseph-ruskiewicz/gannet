@@ -134,7 +134,7 @@ pub fn shapiro_wilk(x: &[f64]) -> NormalityTest {
     let nf = n as f64;
     let mean = sorted.iter().sum::<f64>() / nf;
     let ss: f64 = sorted.iter().map(|v| (v - mean) * (v - mean)).sum();
-    if !(ss > 0.0) {
+    if ss <= 0.0 || ss.is_nan() {
         return NormalityTest::undefined();
     }
 
@@ -236,7 +236,7 @@ pub fn shapiro_wilk(x: &[f64]) -> NormalityTest {
 /// ```
 pub fn kolmogorov_smirnov(x: &[f64], mean: f64, std_dev: f64) -> NormalityTest {
     let n = x.len();
-    if n == 0 || !(std_dev > 0.0) || !std_dev.is_finite() || !mean.is_finite() {
+    if n == 0 || std_dev <= 0.0 || !std_dev.is_finite() || !mean.is_finite() {
         return NormalityTest::undefined();
     }
     let Some(d) = ks_distance(x, mean, std_dev) else {
@@ -280,7 +280,7 @@ pub fn lilliefors(x: &[f64]) -> NormalityTest {
     }
     let mean = crate::stats::mean(x);
     let sd = crate::stats::std_dev(x, 1);
-    if !(sd > 0.0) || !sd.is_finite() {
+    if sd <= 0.0 || !sd.is_finite() {
         return NormalityTest::undefined();
     }
     let Some(d) = ks_distance(x, mean, sd) else {
@@ -484,7 +484,11 @@ mod tests {
     /// Roughly normal: the sum of six uniforms.
     fn bell(n: usize, seed: u64) -> Vec<f64> {
         let u = noise(6 * n, seed);
-        u.chunks_exact(6).map(|c| c.iter().sum()).collect()
+        u.as_chunks::<6>()
+            .0
+            .iter()
+            .map(|c| c.iter().sum())
+            .collect()
     }
 
     /// Right-skewed: the square of a uniform on [0, 1).
@@ -599,7 +603,7 @@ mod tests {
             }
             let (half, e_half) = mat_power(a, m, n / 2);
             let squared = mat_mul(&half, &half, m);
-            let (mut v, mut e) = if n % 2 == 0 {
+            let (mut v, mut e) = if n.is_multiple_of(2) {
                 (squared, 2 * e_half)
             } else {
                 (mat_mul(a, &squared, m), 2 * e_half)
@@ -768,7 +772,7 @@ mod tests {
         (0.0, 0.7, 0.1320154096153907, 0.31957507635840643),
         (
             0.05,
-            0.7071067811865476,
+            std::f64::consts::FRAC_1_SQRT_2,
             0.06959570909429458,
             0.0395501361807401,
         ),
@@ -783,7 +787,7 @@ mod tests {
         (-0.2, 0.9, 0.43580842260463765, 0.14901528788825047),
         (
             0.0,
-            0.7071067811865476,
+            std::f64::consts::FRAC_1_SQRT_2,
             0.02312848637933329,
             0.39267772847646254,
         ),

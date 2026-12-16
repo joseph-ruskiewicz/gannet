@@ -93,6 +93,10 @@ const RANDOM: [f64; 32] = [
     f64::NAN,
 ];
 
+#[allow(
+    clippy::approx_constant,
+    reason = "Preserve rounded statsmodels seasonal factors"
+)]
 const MULT_SEASONAL: [f64; 32] = [
     1.0815, 1.5538, 0.6716, 0.6931, 1.0815, 1.5538, 0.6716, 0.6931, 1.0815, 1.5538, 0.6716, 0.6931,
     1.0815, 1.5538, 0.6716, 0.6931, 1.0815, 1.5538, 0.6716, 0.6931, 1.0815, 1.5538, 0.6716, 0.6931,

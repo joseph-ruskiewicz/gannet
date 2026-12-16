@@ -497,10 +497,10 @@ fn kmedoids_matches_pam_and_fasterpam() {
         // Not asserted: from BUILD, gannet (like classic PAM) can stop at a
         // local optimum worse than scikit-learn-extra's alternate method
         // from k-medoids++. Seed 7008 does: 152.044 against 149.507.
-        if let Some(alt) = c.sklearn_extra_alternate_inertia {
-            if one.inertia > alt + tol {
-                worse_than_alternate.push(c.seed);
-            }
+        if let Some(alt) = c.sklearn_extra_alternate_inertia
+            && one.inertia > alt + tol
+        {
+            worse_than_alternate.push(c.seed);
         }
         // No single swap improves gannet's answer.
         let cost = |meds: &[usize]| -> f64 {

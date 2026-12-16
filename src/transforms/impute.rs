@@ -125,9 +125,9 @@ pub(crate) fn try_linear_interpolate(y: &[f64]) -> Option<Vec<f64>> {
         let lo = out[i - 1];
         let hi = out[j];
         let gap = (j - (i - 1)) as f64;
-        for k in i..j {
-            let alpha = (k - (i - 1)) as f64 / gap;
-            out[k] = lo + alpha * (hi - lo);
+        for (offset, value) in out[i..j].iter_mut().enumerate() {
+            let alpha = (offset + 1) as f64 / gap;
+            *value = lo + alpha * (hi - lo);
         }
         i = j + 1;
     }

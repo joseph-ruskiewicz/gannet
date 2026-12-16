@@ -67,8 +67,11 @@ fn matrix(job: &Map<String, Value>) -> Vec<Vec<f64>> {
         let bytes = std::fs::read(path).expect("read matrix file");
         assert_eq!(bytes.len(), n * n * 8, "matrix file size must be n*n*8");
         let flat: Vec<f64> = bytes
-            .chunks_exact(8)
-            .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(f64::from_le_bytes)
             .collect();
         return flat.chunks(n).map(|r| r.to_vec()).collect();
     }

@@ -59,7 +59,7 @@ fn multiplicative_reconstruction_in_inner_band() {
     let n = y.len();
     let d = seasonal_decompose(
         &y,
-        (SeasonalDecomposeOpts::new(period).with_mode(DecomposeMode::Multiplicative)),
+        SeasonalDecomposeOpts::new(period).with_mode(DecomposeMode::Multiplicative),
     )
     .unwrap();
     for i in half..(n - half) {
@@ -101,7 +101,7 @@ fn validation_paths() {
     assert!(matches!(
         seasonal_decompose(
             &bad,
-            (SeasonalDecomposeOpts::new(4).with_mode(DecomposeMode::Multiplicative))
+            SeasonalDecomposeOpts::new(4).with_mode(DecomposeMode::Multiplicative)
         ),
         Err(SeasonalDecomposeError::NonPositiveForMultiplicative { .. })
     ));
@@ -133,7 +133,7 @@ fn missing_interpolate_fills_residual_nan() {
     y[51] = f64::NAN;
     y[100] = f64::INFINITY;
 
-    let opts = (SeasonalDecomposeOpts::new(period as u32).with_missing(Missing::Interpolate));
+    let opts = SeasonalDecomposeOpts::new(period as u32).with_missing(Missing::Interpolate);
     let d = seasonal_decompose(&y, opts).unwrap();
     let half = period / 2;
 
@@ -183,7 +183,7 @@ fn missing_error_still_default() {
 #[test]
 fn missing_interpolate_all_nan_errors() {
     let y = vec![f64::NAN; 48];
-    let opts = (SeasonalDecomposeOpts::new(4).with_missing(Missing::Interpolate));
+    let opts = SeasonalDecomposeOpts::new(4).with_missing(Missing::Interpolate);
     assert!(matches!(
         seasonal_decompose(&y, opts),
         Err(SeasonalDecomposeError::NonFinite)

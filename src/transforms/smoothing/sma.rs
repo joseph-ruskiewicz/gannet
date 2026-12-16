@@ -57,14 +57,14 @@ pub fn sma(y: &[f64], window: usize) -> Vec<f64> {
     // a series takes the direct route.
     const RESYNC: usize = 32;
     if window < 8 || !y.iter().all(|v| v.is_finite()) {
-        for i in half..(n - half) {
-            out[i] = finish(i, inner(i));
+        for (i, value) in out.iter_mut().enumerate().take(n - half).skip(half) {
+            *value = finish(i, inner(i));
         }
         return out;
     }
     let mut s = 0.0;
     for i in half..(n - half) {
-        if (i - half) % RESYNC == 0 {
+        if (i - half).is_multiple_of(RESYNC) {
             s = inner(i);
         } else {
             s += y[i + trail] - y[i - lead - 1];

@@ -383,7 +383,7 @@ pub fn ocsb(y: &[f64], period: usize, opts: OcsbOpts) -> OcsbResult {
                 _ => 2.0,
             };
             let ic = nobs * (fit.ssr / nobs).ln() + penalty * (l + 2) as f64;
-            if ic.is_finite() && best.map_or(true, |(b, _)| ic < b) {
+            if ic.is_finite() && best.is_none_or(|(b, _)| ic < b) {
                 best = Some((ic, l));
             }
         }
@@ -451,8 +451,8 @@ fn ocsb_fit(x: &[f64], m: usize, lag: usize, max_lag: usize) -> Option<OcsbFit> 
     for (r, t) in (start..n).enumerate() {
         target[r] = w(t);
         let row = &mut design[r * p..(r + 1) * p];
-        for i in 0..lag {
-            row[i] = w(t - 1 - i);
+        for (i, value) in row[..lag].iter_mut().enumerate() {
+            *value = w(t - 1 - i);
         }
         let mut z4 = dm(t - 1);
         let mut z5 = dx(t - m);
@@ -592,7 +592,7 @@ fn ch_statistic(y: &[f64], m: usize) -> f64 {
     // for an odd period their bookkeeping leaves out the sine term of
     // the highest one. Follow that, since the critical values were
     // simulated for the statistic as coded.
-    let q = if m % 2 == 0 { p } else { p - 1 };
+    let q = if m.is_multiple_of(2) { p } else { p - 1 };
     if q == 0 {
         return 0.0;
     }
@@ -711,7 +711,12 @@ pub fn seasonal_strength(y: &[f64], period: u32) -> f64 {
     if var_rs <= 0.0 {
         return 0.0;
     }
-    (1.0 - var_r / var_rs).max(0.0).min(1.0)
+    let strength = 1.0 - var_r / var_rs;
+    if strength.is_nan() {
+        0.0
+    } else {
+        strength.clamp(0.0, 1.0)
+    }
 }
 
 #[cfg(test)]
@@ -747,8 +752,19 @@ mod tests {
     #[test]
     fn ocsb_matches_reference() {
         use LagSelection::{Aic, Bic, Fixed};
+        type Case = (
+            &'static str,
+            usize,
+            usize,
+            u64,
+            LagSelection,
+            usize,
+            f64,
+            f64,
+            usize,
+        );
         #[rustfmt::skip]
-        let cases: &[(&str, usize, usize, u64, LagSelection, usize, f64, f64, usize)] = &[
+        let cases: &[Case] = &[
             ("srw", 4, 120, 1, Aic, 3, 0.2881153889220932, -1.8926999246557656, 0),
             ("srw", 4, 120, 1, Fixed, 2, -0.3719303199108463, -1.8926999246557656, 2),
             ("stable", 4, 120, 2, Aic, 3, -0.6400554582920812, -1.8926999246557656, 3),

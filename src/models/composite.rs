@@ -425,12 +425,11 @@ mod tests {
         .unwrap();
         let f = fit.forecast(12);
         let last = fit.adjusted[95];
-        for h in 0..12 {
-            assert_relative_eq!(
-                f[h],
-                last + fit.seasonal_forecast(12)[h],
-                max_relative = 1e-12
-            );
+        let seasonal = fit.seasonal_forecast(12);
+        assert_eq!(f.len(), 12);
+        assert_eq!(seasonal.len(), 12);
+        for (&value, component) in f.iter().zip(seasonal) {
+            assert_relative_eq!(value, last + component, max_relative = 1e-12);
         }
     }
 }

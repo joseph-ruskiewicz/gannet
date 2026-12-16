@@ -96,9 +96,10 @@ fn stl_returns_dataframe_with_expected_schema() {
     let trend = f64s(&d.trend);
     let seasonal = f64s(&d.seasonal);
     let residual = f64s(&d.residual);
-    for i in 0..n {
+    assert_eq!(y.len(), n);
+    for (i, &expected) in y.iter().enumerate() {
         let recon = trend.get(i).unwrap() + seasonal.get(i).unwrap() + residual.get(i).unwrap();
-        assert!((recon - y[i]).abs() < 1e-9);
+        assert!((recon - expected).abs() < 1e-9);
     }
 }
 
@@ -134,7 +135,7 @@ fn seasonal_decompose_preserves_nan_edges() {
 fn df_of_series(names: &[&str], series: Vec<Vec<f64>>) -> DataFrame {
     let columns: Vec<Column> = names
         .iter()
-        .zip(series.into_iter())
+        .zip(series)
         .map(|(name, vals)| Series::new((*name).into(), vals).into_column())
         .collect();
     let h = columns[0].len();
@@ -327,7 +328,7 @@ fn stl_interpolate_handles_polars_nulls() {
 
     let s = Series::new("y".into(), with_nulls);
 
-    let opts = (StlOpts::new(period as u32).with_missing(Missing::Interpolate));
+    let opts = StlOpts::new(period as u32).with_missing(Missing::Interpolate);
     let d = stl(&s, opts).unwrap();
     assert_eq!(d.trend.len(), n);
 
@@ -389,7 +390,7 @@ fn stl_batch_interpolate_handles_polars_nulls() {
     )
     .unwrap();
 
-    let opts = (StlOpts::new(period).with_missing(Missing::Interpolate));
+    let opts = StlOpts::new(period).with_missing(Missing::Interpolate);
     let res = stl_batch(&df, opts).unwrap();
 
     // Clean column: finite residual everywhere.

@@ -94,16 +94,16 @@ fn test_default_trend() {
     for &(period, seasonal) in &[(12u32, 17u32), (12, 7)] {
         let raw = 1.5 * period as f64 / (1.0 - 1.5 / seasonal as f64);
         let mut expected = raw.ceil() as u32;
-        if expected % 2 == 0 {
+        if expected.is_multiple_of(2) {
             expected += 1;
         }
 
-        let opts_default = (StlOpts::new(period)
+        let opts_default = StlOpts::new(period)
             .with_seasonal_window(SeasonalWindow::Window(seasonal))
-            .with_trend_window(None));
-        let opts_explicit = (StlOpts::new(period)
+            .with_trend_window(None);
+        let opts_explicit = StlOpts::new(period)
             .with_seasonal_window(SeasonalWindow::Window(seasonal))
-            .with_trend_window(Some(expected)));
+            .with_trend_window(Some(expected));
 
         let d_default = stl(&y, opts_default).unwrap();
         let d_explicit = stl(&y, opts_explicit).unwrap();

@@ -406,7 +406,7 @@ pub(super) fn adf_core(y: &[f64], opts: AdfOpts) -> Option<(f64, usize, usize)> 
             let mut best: Option<(f64, usize)> = None;
             for (lags, &ssr) in ssr.iter().enumerate() {
                 let k = lags + 1 + reg.terms();
-                if !(ssr > 0.0) || rows <= k as f64 {
+                if ssr <= 0.0 || ssr.is_nan() || rows <= k as f64 {
                     continue;
                 }
                 let ic = rows * (ssr / rows).ln() + penalty * k as f64;
@@ -884,7 +884,7 @@ fn za_scan(
             }
         }
         let norm = dot(&v, &v).sqrt();
-        if !(norm > scale * 1e-10) {
+        if norm.partial_cmp(&(scale * 1e-10)) != Some(std::cmp::Ordering::Greater) {
             return None;
         }
         for x in &mut v {
@@ -980,14 +980,17 @@ fn za_scan(
         ];
         // x = S⁻¹·rhs and w = S⁻¹·last.
         let (x, w) = if nb == 1 {
-            if !(sc[0][0] > bb[0][0] * 1e-10) {
+            if sc[0][0].partial_cmp(&(bb[0][0] * 1e-10)) != Some(std::cmp::Ordering::Greater) {
                 out.push(f64::NAN);
                 continue;
             }
             ([rhs[0] / sc[0][0], 0.0], [last[0] / sc[0][0], 0.0])
         } else {
             let det = sc[0][0] * sc[1][1] - sc[0][1] * sc[1][0];
-            if !(sc[0][0] > bb[0][0] * 1e-10) || !(det > sc[0][0] * bb[1][1] * 1e-10) {
+            if sc[0][0].partial_cmp(&(bb[0][0] * 1e-10)) != Some(std::cmp::Ordering::Greater)
+                || det.partial_cmp(&(sc[0][0] * bb[1][1] * 1e-10))
+                    != Some(std::cmp::Ordering::Greater)
+            {
                 out.push(f64::NAN);
                 continue;
             }
@@ -1114,7 +1117,7 @@ fn nested_ssr(
                 s -= l[i * k + c] * l[j * k + c];
             }
             if i == j {
-                if !(s > gram[i * k + i] * 1e-10) {
+                if s.partial_cmp(&(gram[i * k + i] * 1e-10)) != Some(std::cmp::Ordering::Greater) {
                     return None;
                 }
                 l[i * k + i] = s.sqrt();
