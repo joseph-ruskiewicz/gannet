@@ -58,9 +58,27 @@ Backtests use 10,000 observations, 256 training points, a gap of three and
 the timer. Backtests include refitting. These local measurements don't
 establish speed on other CPUs or with other data distributions.
 
-Profile coverage and sMAPE first. Check whether the finite-value tests and
-overflow handling inhibit vectorization. Keep the extreme-value checks as
-acceptance tests for any optimization.
+## Follow-up on coverage and sMAPE
+
+Rechecked the optimized metrics against `05a57dc` with the same probe and
+settings. Both runs passed all 13 reference checks. Both metrics beat the
+original times on this machine. The target was at most 5% slower.
+
+| Metric | Run | Baseline (µs) | Optimized (µs) | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Coverage | 1 | 554.625 | 489.521 | −11.7% |
+| Coverage | 2 | 542.292 | 491.042 | −9.5% |
+| sMAPE | 1 | 705.354 | 535.605 | −24.1% |
+| sMAPE | 2 | 695.167 | 538.604 | −22.5% |
+
+Coverage counts hits and finite rows independently. sMAPE divides before
+applying the percentage factor and retries with scaled operands when the
+first pass produces a non-finite result. The timings cover ordinary finite
+inputs. An overflow can require a second pass over the entire series.
+
+[Process medians](metrics-optimized.csv) use `current` for the optimized
+build. To repeat this comparison, replace both occurrences of `db97959`
+in the commands below with the commit that added this CSV.
 
 ## Reproduce
 

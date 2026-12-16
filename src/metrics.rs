@@ -171,7 +171,22 @@ pub fn smape(actual: &[f64], forecast: &[f64]) -> f64 {
 /// Checked symmetric mean absolute percentage error.
 pub fn try_smape(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::MetricError> {
     check_lengths(actual, forecast)?;
-    Ok(100.0
+    let ratio = mean_of(actual, forecast, |a, p| {
+        let denom = a.abs() + p.abs();
+        // Clamp only zero, preserving even the smallest positive subnormal.
+        // Zero times an infinite denominator flags overflow for the retry.
+        (a - p).abs() / denom.max(f64::from_bits(1)) + 0.0 * denom
+    });
+    if ratio.is_finite() {
+        Ok(200.0 * ratio)
+    } else {
+        Ok(smape_scaled(actual, forecast))
+    }
+}
+
+#[cold]
+fn smape_scaled(actual: &[f64], forecast: &[f64]) -> f64 {
+    100.0
         * mean_of(actual, forecast, |a, p| {
             // Scaling both operands by a power of two preserves the ratio
             // and leaves room for twice the difference of opposite signs.
@@ -186,7 +201,7 @@ pub fn try_smape(actual: &[f64], forecast: &[f64]) -> Result<f64, crate::error::
             } else {
                 2.0 * (a - p).abs() / denom
             }
-        }))
+        })
 }
 
 /// Mean of `f(train[t] − train[t − m])` over the training series: the
@@ -437,16 +452,19 @@ pub fn try_coverage(
     upper: &[f64],
 ) -> Result<f64, crate::error::MetricError> {
     check_interval(actual, lower, upper)?;
-    let sum = crate::linalg::sum_map3(actual, lower, upper, |a, l, u| {
-        if !a.is_finite() || !l.is_finite() || !u.is_finite() {
-            f64::NAN
-        } else if l <= a && a <= u {
-            1.0
-        } else {
-            0.0
-        }
-    });
-    Ok(sum / actual.len() as f64)
+    // Two independent counts let the loop vectorize. Comparing magnitudes
+    // with MAX rejects NaN and both infinities without adding the inputs.
+    let mut hits = 0usize;
+    let mut valid = 0usize;
+    for ((&a, &l), &u) in actual.iter().zip(lower).zip(upper) {
+        hits += usize::from((l <= a) & (a <= u));
+        valid += usize::from((a.abs() <= f64::MAX) & (l.abs() <= f64::MAX) & (u.abs() <= f64::MAX));
+    }
+    Ok(if valid == actual.len() {
+        hits as f64 / actual.len() as f64
+    } else {
+        f64::NAN
+    })
 }
 
 /// Winkler score of a `(1 − alpha)` prediction interval: its width,
@@ -526,6 +544,57 @@ mod tests {
         assert_eq!(smape(&[f64::MAX], &[0.0]), 200.0);
         assert_eq!(smape(&[f64::MAX], &[-f64::MAX]), 200.0);
         assert!(smape(&[f64::INFINITY], &[1.0]).is_nan());
+    }
+
+    #[test]
+    fn smape_fast_path_matches_scaled_arithmetic() {
+        // Exercise full chunks and tails near the limits of each exponent.
+        for exponent in [0, 1, 128, 1023, 2045, 2046] {
+            let values: Vec<_> = (0..35u64)
+                .map(|i| f64::from_bits((exponent << 52) | (i << 46)))
+                .collect();
+            let flipped: Vec<_> = values.iter().rev().map(|v| -v).collect();
+            for n in 1..=values.len() {
+                for other in [&values[1..], flipped.as_slice()] {
+                    let k = n.min(other.len());
+                    assert_eq!(
+                        smape(&values[..k], &other[..k]),
+                        smape_scaled(&values[..k], &other[..k])
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn smape_preserves_subnormals_and_retries_mixed_overflow() {
+        let tiny = f64::from_bits(1);
+        let mut actual = [0.0; 11];
+        let mut forecast = [0.0; 11];
+        actual[0] = tiny;
+        forecast[1] = -tiny;
+        actual[8] = 3.0;
+        forecast[8] = 1.0;
+        close(smape(&actual, &forecast), 500.0 / 11.0);
+        actual[7] = f64::MAX;
+        forecast[7] = f64::MAX / 2.0;
+        close(smape(&actual, &forecast), (500.0 + 200.0 / 3.0) / 11.0);
+        forecast[10] = f64::NAN;
+        assert!(smape(&actual, &forecast).is_nan());
+    }
+
+    #[test]
+    fn coverage_rejects_nonfinite_values_in_any_position() {
+        let zeros = [0.0; 17];
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for i in 0..zeros.len() {
+                let mut values = zeros;
+                values[i] = invalid;
+                assert!(coverage(&values, &zeros, &zeros).is_nan());
+                assert!(coverage(&zeros, &values, &zeros).is_nan());
+                assert!(coverage(&zeros, &zeros, &values).is_nan());
+            }
+        }
     }
 
     #[test]
