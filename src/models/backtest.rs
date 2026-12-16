@@ -27,6 +27,28 @@ use std::collections::BTreeMap;
 /// A model fit failed or the backtest inputs were invalid.
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum BacktestError<E> {
+    /// Ranges must be nonempty, ordered, disjoint and within the series.
+    #[error("fold {fold}: expected nonempty training and test ranges in time order within {len} observations, got {split:?}")]
+    InvalidSplit {
+        /// Zero-based fold index.
+        fold: usize,
+        /// Ranges supplied by the caller.
+        split: Split,
+        /// Length of the input series.
+        len: usize,
+    },
+    /// A forecaster returned the wrong number of values.
+    #[error("fold {fold}: expected {expected} values for {field} including the gap, got {actual}")]
+    ForecastLength {
+        /// Zero-based fold index.
+        fold: usize,
+        /// Point forecast or interval field with the wrong length.
+        field: &'static str,
+        /// Number of steps from the training cutoff through the test end.
+        expected: usize,
+        /// Number of values returned by the model.
+        actual: usize,
+    },
     /// The requested interval has an invalid tail probability.
     #[error("alpha must be strictly between 0 and 1")]
     InvalidAlpha,
@@ -180,11 +202,10 @@ impl Backtest {
 ///
 /// Returns [`BacktestError::Fit`] if fitting fails, or [`BacktestError::Predictors`]
 /// if the fit needs external predictors. Use [`backtest_with_predictors`] to supply them.
-///
-/// # Panics
-///
-/// Panics if a split reaches past the end of `y`, or its test range
-/// starts before its training range ends.
+/// Each fold must satisfy `train.start < train.end <= test.start < test.end <= y.len()`
+/// or the run returns [`BacktestError::InvalidSplit`] before fitting that fold.
+/// [`BacktestError::ForecastLength`] reports short or long forecasts, including
+/// any interval field whose length differs from the gap plus the test length.
 pub fn backtest<F, E, M>(
     y: &[f64],
     splits: impl IntoIterator<Item = Split>,
@@ -258,11 +279,18 @@ where
         }
     }
     let mut folds = Vec::new();
-    for split in splits {
-        assert!(
-            split.train.end <= split.test.start,
-            "a fold must train before it tests"
-        );
+    for (fold, split) in splits.into_iter().enumerate() {
+        if split.train.is_empty()
+            || split.test.is_empty()
+            || split.train.end > split.test.start
+            || split.test.end > y.len()
+        {
+            return Err(BacktestError::InvalidSplit {
+                fold,
+                split,
+                len: y.len(),
+            });
+        }
         let (train, actual) = split.slices(y);
         let training: Vec<_> = predictors
             .iter()
@@ -274,15 +302,30 @@ where
             .collect();
         let model = fit_model(train, &training).map_err(BacktestError::Fit)?;
         let skip = split.test.start - split.train.end;
-        let steps = skip + actual.len();
+        let steps = split.test.end - split.train.end;
+        let check_length = |field, actual| {
+            if actual != steps {
+                return Err(BacktestError::ForecastLength {
+                    fold,
+                    field,
+                    expected: steps,
+                    actual,
+                });
+            }
+            Ok(())
+        };
         let (forecast, lower, upper) = match alpha {
-            None => (
-                model.try_forecast(steps, &future)?[skip..].to_vec(),
-                Vec::new(),
-                Vec::new(),
-            ),
+            None => {
+                let forecast = model.try_forecast(steps, &future)?;
+                check_length("forecast", forecast.len())?;
+                (forecast[skip..].to_vec(), Vec::new(), Vec::new())
+            }
             Some(alpha) => {
                 let f = model.try_forecast_with_intervals(steps, &future, alpha)?;
+                check_length("mean", f.mean.len())?;
+                check_length("variance", f.variance.len())?;
+                check_length("lower", f.lower.len())?;
+                check_length("upper", f.upper.len())?;
                 (
                     f.mean[skip..].to_vec(),
                     f.lower[skip..].to_vec(),
@@ -317,6 +360,91 @@ mod tests {
         (0..n)
             .map(|t| 20.0 + 0.1 * t as f64 + ((t * 37 % 11) as f64 - 5.0))
             .collect()
+    }
+
+    #[test]
+    fn invalid_splits_stop_before_fitting_the_bad_fold() {
+        let y = line(8);
+        let valid = Split {
+            train: 0..3,
+            test: 3..5,
+        };
+        let reversed = std::ops::Range { start: 4, end: 2 };
+        for (train, test) in [
+            (0..4, 3..6),
+            (0..4, 5..9),
+            (2..2, 3..6),
+            (0..3, 4..4),
+            (reversed.clone(), 5..7),
+            (0..2, reversed),
+            (0..usize::MAX, 6..8),
+        ] {
+            let split = Split { train, test };
+            let mut fits = 0;
+            let err = backtest(&y, [valid.clone(), split.clone()], |train| {
+                fits += 1;
+                naive(train)
+            })
+            .unwrap_err();
+            assert_eq!(fits, 1);
+            assert_eq!(
+                err,
+                BacktestError::InvalidSplit {
+                    fold: 1,
+                    split,
+                    len: y.len()
+                }
+            );
+        }
+    }
+
+    struct WrongLength {
+        field: &'static str,
+        len: usize,
+    }
+
+    impl Forecaster for WrongLength {
+        fn forecast(&self, _: usize) -> Vec<f64> {
+            vec![0.0; self.len]
+        }
+
+        fn forecast_with_intervals(&self, steps: usize, _: f64) -> crate::ForecastResult {
+            let values = |name| vec![0.0; if self.field == name { self.len } else { steps }];
+            crate::ForecastResult {
+                mean: values("mean"),
+                variance: values("variance"),
+                lower: values("lower"),
+                upper: values("upper"),
+            }
+        }
+    }
+
+    #[test]
+    fn forecast_lengths_include_the_gap_and_all_interval_fields() {
+        let y = line(8);
+        let split = Split {
+            train: 0..3,
+            test: 6..8,
+        };
+        for field in ["forecast", "mean", "variance", "lower", "upper"] {
+            for len in [2, 4, 6] {
+                let fit = |_: &[f64]| Ok::<_, Infallible>(WrongLength { field, len });
+                let result = if field == "forecast" {
+                    backtest(&y, [split.clone()], fit)
+                } else {
+                    backtest_with_intervals(&y, [split.clone()], 0.05, fit)
+                };
+                assert_eq!(
+                    result.unwrap_err(),
+                    BacktestError::ForecastLength {
+                        fold: 0,
+                        field,
+                        expected: 5,
+                        actual: len
+                    }
+                );
+            }
+        }
     }
 
     #[test]

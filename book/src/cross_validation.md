@@ -233,6 +233,16 @@ one with more arguments, pass a closure:
 `forecast`, and `split` are in `bt.folds` if you want to score them
 another way.
 
+For custom Rust splits, both ranges must be nonempty and satisfy
+`train.start < train.end <= test.start < test.end <= y.len()`.
+`BacktestError::InvalidSplit` identifies the zero-based fold, its ranges
+and the series length. Earlier folds may already have run.
+
+A custom forecaster must return exactly `test.end - train.end` values
+for each output, including the mean, variance and both interval bounds
+when requested. `BacktestError::ForecastLength` identifies the fold,
+output, expected length and actual length.
+
 With a gap, the model still forecasts from the end of its training
 data. The forecasts that land in the gap are dropped, so each kept
 forecast is the right number of steps ahead.
