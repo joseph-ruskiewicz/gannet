@@ -10,7 +10,7 @@
 //!
 //!   cargo run --release --example standard_scaler
 
-use gannet::{standardize, StandardScaler};
+use gannet::{StandardScaler, standardize};
 
 fn main() {
     // ── Train and test on the same generating process. ──────────────

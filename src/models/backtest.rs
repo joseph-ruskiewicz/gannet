@@ -20,7 +20,7 @@
 //! assert!(bt.mean_score(mae) < 1e-9); // drift is exact on a line
 //! ```
 
-use crate::models::forecaster::{validate_alpha, ForecastInputError, Forecaster};
+use crate::models::forecaster::{ForecastInputError, Forecaster, validate_alpha};
 use crate::splitters::Split;
 use std::collections::BTreeMap;
 
@@ -28,7 +28,9 @@ use std::collections::BTreeMap;
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum BacktestError<E> {
     /// Ranges must be nonempty, ordered, disjoint and within the series.
-    #[error("fold {fold}: expected nonempty training and test ranges in time order within {len} observations, got {split:?}")]
+    #[error(
+        "fold {fold}: expected nonempty training and test ranges in time order within {len} observations, got {split:?}"
+    )]
     InvalidSplit {
         /// Zero-based fold index.
         fold: usize,
@@ -457,7 +459,7 @@ mod tests {
 
     #[test]
     fn arimax_backtest_checks_future_inputs_and_keeps_the_correct_rows() {
-        use crate::{arima_with_predictors, ArimaOpts};
+        use crate::{ArimaOpts, arima_with_predictors};
         let x: Vec<_> = (0..80).map(|i| ((i * 17) % 23) as f64).collect();
         let y: Vec<_> = x
             .iter()

@@ -11,7 +11,7 @@
 //! Pair with `tests/golden/bench_scaling_r.R` and
 //! `tests/golden/bench_scaling_statsmodels.py`.
 
-use gannet::{arima, ArimaMethod, ArimaOpts};
+use gannet::{ArimaMethod, ArimaOpts, arima};
 use std::time::Instant;
 
 struct Rng(u64);

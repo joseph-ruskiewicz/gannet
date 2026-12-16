@@ -15,8 +15,8 @@
 //! searches over the other orders.
 
 use super::seasonality::seasonal_strength;
-use super::seasonality::{canova_hansen, ocsb, OcsbOpts};
-use super::stationarity::{kpss, KpssRegression};
+use super::seasonality::{OcsbOpts, canova_hansen, ocsb};
+use super::stationarity::{KpssRegression, kpss};
 
 /// Choose ordinary differencing order `d` by iterating KPSS until the
 /// series is judged stationary, capped at `max_d`. Matches the

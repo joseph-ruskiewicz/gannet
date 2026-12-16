@@ -17,9 +17,9 @@ mod mstl;
 pub mod stl;
 
 pub use decompose::seasonal_decompose;
-pub use deseasonalize::{deseasonalize, Deseasonalizer};
-pub use detrend::{detrend, Detrender};
-pub use mstl::{mstl, MstlDecomposition, MstlOpts};
+pub use deseasonalize::{Deseasonalizer, deseasonalize};
+pub use detrend::{Detrender, detrend};
+pub use mstl::{MstlDecomposition, MstlOpts, mstl};
 pub use stl::stl;
 
 /// Output of a seasonal-trend decomposition. The components reconstruct

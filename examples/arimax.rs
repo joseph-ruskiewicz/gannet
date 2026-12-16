@@ -23,7 +23,7 @@
 //!
 //!   cargo run --release --example arimax
 
-use gannet::{arima, arima_with_predictors, ArimaOpts};
+use gannet::{ArimaOpts, arima, arima_with_predictors};
 
 fn main() {
     // ── 1. Simulate two years of weekly history. ────────────────────
@@ -53,11 +53,7 @@ fn main() {
     let holiday: Vec<f64> = (0..n)
         .map(|i| {
             let w = i % 52;
-            if w == 22 || w == 47 {
-                1.0
-            } else {
-                0.0
-            }
+            if w == 22 || w == 47 { 1.0 } else { 0.0 }
         })
         .collect();
 
@@ -65,11 +61,7 @@ fn main() {
     let promo: Vec<f64> = (0..n)
         .map(|i| {
             let w = i % 52;
-            if w == 10 || w == 35 {
-                1.0
-            } else {
-                0.0
-            }
+            if w == 10 || w == 35 { 1.0 } else { 0.0 }
         })
         .collect();
 

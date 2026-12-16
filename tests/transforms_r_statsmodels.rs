@@ -21,7 +21,7 @@
 
 use approx::assert_relative_eq;
 use gannet::error::BoxCoxError;
-use gannet::{box_cox, center, inv_box_cox, min_max_scale, standardize, Lambda};
+use gannet::{Lambda, box_cox, center, inv_box_cox, min_max_scale, standardize};
 
 /// numpy.testing.assert_almost_equal semantics: tolerance = 1.5 * 10^-decimal.
 fn approx_eq(a: f64, b: f64, decimal: i32, ctx: &str) {

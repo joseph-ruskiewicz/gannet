@@ -13,7 +13,7 @@
 
 use crate::error::{StlError, StlForecastError};
 use crate::models::forecaster::{ForecastInputError, ForecastResult, Forecaster};
-use crate::transforms::decomposition::{stl, DecomposeMode, Decomposition, StlOpts};
+use crate::transforms::decomposition::{DecomposeMode, Decomposition, StlOpts, stl};
 
 /// An STL decomposition paired with a model fitted to the seasonally
 /// adjusted series. Returned by [`stl_forecast`].
@@ -210,10 +210,10 @@ where
 mod tests {
     use super::*;
     use crate::error::{ArimaError, BaselineError};
-    use crate::models::arima::{arima, ArimaOpts};
+    use crate::models::arima::{ArimaOpts, arima};
     use crate::models::baselines::{drift, naive};
-    use crate::models::holt_winters::{auto_holt_winters, AutoHoltWintersOpts};
-    use crate::models::theta::{theta, ThetaOpts};
+    use crate::models::holt_winters::{AutoHoltWintersOpts, auto_holt_winters};
+    use crate::models::theta::{ThetaOpts, theta};
     use crate::transforms::decomposition::{Missing, SeasonalWindow};
     use approx::assert_relative_eq;
 

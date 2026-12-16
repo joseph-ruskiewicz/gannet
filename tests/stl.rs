@@ -2,7 +2,7 @@
 
 use approx::assert_relative_eq;
 use gannet::error::StlError;
-use gannet::transforms::{stl, DecomposeMode, Missing, SeasonalWindow, StlOpts};
+use gannet::transforms::{DecomposeMode, Missing, SeasonalWindow, StlOpts, stl};
 
 #[test]
 fn pure_linear_trend_recovered_everywhere() {

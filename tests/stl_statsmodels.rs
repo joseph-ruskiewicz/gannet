@@ -8,7 +8,7 @@
 //! covered by our generated parity tests in `tests/stl_golden.rs`.
 
 use gannet::error::StlError;
-use gannet::transforms::{stl, SeasonalWindow, StlOpts};
+use gannet::transforms::{SeasonalWindow, StlOpts, stl};
 
 fn dummy_series(n: usize, period: usize) -> Vec<f64> {
     // Cleveland-style: trend + sin seasonal + noise-free.

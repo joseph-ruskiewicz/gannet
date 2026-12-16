@@ -1,7 +1,7 @@
 //! Generated checks of public API contracts. Run with cargo test --test properties.
 use gannet::metrics::{coverage, mae, rmse, smape};
 use gannet::splitters::{ExpandingWindowSplit, SlidingWindowSplit};
-use gannet::{stl, DecomposeMode, MinMaxScaler, SeasonalDifferencer, StandardScaler, StlOpts};
+use gannet::{DecomposeMode, MinMaxScaler, SeasonalDifferencer, StandardScaler, StlOpts, stl};
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
 

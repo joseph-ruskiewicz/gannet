@@ -152,11 +152,7 @@ pub(crate) fn erfc(x: f64) -> f64 {
     // result.
     let cut = (y * 16.0).trunc() / 16.0;
     let scaled = (-cut * cut).exp() * (-(y - cut) * (y + cut)).exp() * tail;
-    if x > 0.0 {
-        scaled
-    } else {
-        2.0 - scaled
-    }
+    if x > 0.0 { scaled } else { 2.0 - scaled }
 }
 
 /// Upper tail of the standard normal, `P[Z > z]`, to full precision.

@@ -158,13 +158,15 @@ mod simd_kernel {
             window: usize,
             degree: u8,
         ) -> Vec<f64> {
-            let c0 = chunk_idx * LANES;
-            let mut out_chunk = vec![0.0f64; n * LANES];
-            for i in 0..n {
-                let alpha = fit_point(packed, n, p_padded, c0, i, window, degree);
-                _mm256_storeu_pd(out_chunk[i * LANES..].as_mut_ptr(), alpha);
+            unsafe {
+                let c0 = chunk_idx * LANES;
+                let mut out_chunk = vec![0.0f64; n * LANES];
+                for i in 0..n {
+                    let alpha = fit_point(packed, n, p_padded, c0, i, window, degree);
+                    _mm256_storeu_pd(out_chunk[i * LANES..].as_mut_ptr(), alpha);
+                }
+                out_chunk
             }
-            out_chunk
         }
 
         #[inline]
@@ -178,64 +180,66 @@ mod simd_kernel {
             window: usize,
             degree: u8,
         ) -> __m256d {
-            let half = window / 2;
-            let lo_unclamped = (i as isize) - (half as isize);
-            let lo = (lo_unclamped.max(0) as usize).min(n.saturating_sub(window));
-            let hi = (lo + window).min(n);
+            unsafe {
+                let half = window / 2;
+                let lo_unclamped = (i as isize) - (half as isize);
+                let lo = (lo_unclamped.max(0) as usize).min(n.saturating_sub(window));
+                let hi = (lo + window).min(n);
 
-            let left = (i as f64 - lo as f64).abs();
-            let right = ((hi - 1) as f64 - i as f64).abs();
-            let max_dist = left.max(right).max(1.0) + 1.0;
+                let left = (i as f64 - lo as f64).abs();
+                let right = ((hi - 1) as f64 - i as f64).abs();
+                let max_dist = left.max(right).max(1.0) + 1.0;
 
-            let mut wsum = 0.0f64;
-            let mut swdx = 0.0f64;
-            let mut swdx2 = 0.0f64;
-            let mut wy = _mm256_setzero_pd();
-            let mut swdxy = _mm256_setzero_pd();
+                let mut wsum = 0.0f64;
+                let mut swdx = 0.0f64;
+                let mut swdx2 = 0.0f64;
+                let mut wy = _mm256_setzero_pd();
+                let mut swdxy = _mm256_setzero_pd();
 
-            for k in lo..hi {
-                let dx = k as f64 - i as f64;
-                let abs_d = dx.abs() / max_dist;
-                let w = if abs_d >= 1.0 {
-                    0.0
-                } else {
-                    let u = 1.0 - abs_d * abs_d * abs_d;
-                    u * u * u
-                };
-                if w == 0.0 {
-                    continue;
+                for k in lo..hi {
+                    let dx = k as f64 - i as f64;
+                    let abs_d = dx.abs() / max_dist;
+                    let w = if abs_d >= 1.0 {
+                        0.0
+                    } else {
+                        let u = 1.0 - abs_d * abs_d * abs_d;
+                        u * u * u
+                    };
+                    if w == 0.0 {
+                        continue;
+                    }
+                    wsum += w;
+                    swdx += w * dx;
+                    swdx2 += w * dx * dx;
+
+                    let yvec = _mm256_loadu_pd(packed[k * p_padded + c0..].as_ptr());
+                    let wv = _mm256_set1_pd(w);
+                    // wy += w * yvec
+                    wy = _mm256_fmadd_pd(wv, yvec, wy);
+                    if degree >= 1 {
+                        let wdv = _mm256_set1_pd(w * dx);
+                        swdxy = _mm256_fmadd_pd(wdv, yvec, swdxy);
+                    }
                 }
-                wsum += w;
-                swdx += w * dx;
-                swdx2 += w * dx * dx;
 
-                let yvec = _mm256_loadu_pd(packed[k * p_padded + c0..].as_ptr());
-                let wv = _mm256_set1_pd(w);
-                // wy += w * yvec
-                wy = _mm256_fmadd_pd(wv, yvec, wy);
-                if degree >= 1 {
-                    let wdv = _mm256_set1_pd(w * dx);
-                    swdxy = _mm256_fmadd_pd(wdv, yvec, swdxy);
+                if wsum == 0.0 {
+                    let nearest = i.min(n - 1);
+                    return _mm256_loadu_pd(packed[nearest * p_padded + c0..].as_ptr());
                 }
+                if degree == 0 {
+                    return _mm256_div_pd(wy, _mm256_set1_pd(wsum));
+                }
+                let det = wsum * swdx2 - swdx * swdx;
+                if det.abs() < 1e-12 {
+                    return _mm256_div_pd(wy, _mm256_set1_pd(wsum));
+                }
+                // (swdx2 * wy − swdx * swdxy) / det
+                let numer = _mm256_sub_pd(
+                    _mm256_mul_pd(_mm256_set1_pd(swdx2), wy),
+                    _mm256_mul_pd(_mm256_set1_pd(swdx), swdxy),
+                );
+                _mm256_div_pd(numer, _mm256_set1_pd(det))
             }
-
-            if wsum == 0.0 {
-                let nearest = i.min(n - 1);
-                return _mm256_loadu_pd(packed[nearest * p_padded + c0..].as_ptr());
-            }
-            if degree == 0 {
-                return _mm256_div_pd(wy, _mm256_set1_pd(wsum));
-            }
-            let det = wsum * swdx2 - swdx * swdx;
-            if det.abs() < 1e-12 {
-                return _mm256_div_pd(wy, _mm256_set1_pd(wsum));
-            }
-            // (swdx2 * wy − swdx * swdxy) / det
-            let numer = _mm256_sub_pd(
-                _mm256_mul_pd(_mm256_set1_pd(swdx2), wy),
-                _mm256_mul_pd(_mm256_set1_pd(swdx), swdxy),
-            );
-            _mm256_div_pd(numer, _mm256_set1_pd(det))
         }
     }
 
@@ -307,13 +311,15 @@ mod simd_kernel {
             window: usize,
             degree: u8,
         ) -> Vec<f64> {
-            let c0 = chunk_idx * LANES;
-            let mut out_chunk = vec![0.0f64; n * LANES];
-            for i in 0..n {
-                let alpha = fit_point(packed, n, p_padded, c0, i, window, degree);
-                vst1q_f64(out_chunk[i * LANES..].as_mut_ptr(), alpha);
+            unsafe {
+                let c0 = chunk_idx * LANES;
+                let mut out_chunk = vec![0.0f64; n * LANES];
+                for i in 0..n {
+                    let alpha = fit_point(packed, n, p_padded, c0, i, window, degree);
+                    vst1q_f64(out_chunk[i * LANES..].as_mut_ptr(), alpha);
+                }
+                out_chunk
             }
-            out_chunk
         }
 
         #[inline]
@@ -327,63 +333,65 @@ mod simd_kernel {
             window: usize,
             degree: u8,
         ) -> float64x2_t {
-            let half = window / 2;
-            let lo_unclamped = (i as isize) - (half as isize);
-            let lo = (lo_unclamped.max(0) as usize).min(n.saturating_sub(window));
-            let hi = (lo + window).min(n);
+            unsafe {
+                let half = window / 2;
+                let lo_unclamped = (i as isize) - (half as isize);
+                let lo = (lo_unclamped.max(0) as usize).min(n.saturating_sub(window));
+                let hi = (lo + window).min(n);
 
-            let left = (i as f64 - lo as f64).abs();
-            let right = ((hi - 1) as f64 - i as f64).abs();
-            let max_dist = left.max(right).max(1.0) + 1.0;
+                let left = (i as f64 - lo as f64).abs();
+                let right = ((hi - 1) as f64 - i as f64).abs();
+                let max_dist = left.max(right).max(1.0) + 1.0;
 
-            let mut wsum = 0.0f64;
-            let mut swdx = 0.0f64;
-            let mut swdx2 = 0.0f64;
-            let mut wy = vdupq_n_f64(0.0);
-            let mut swdxy = vdupq_n_f64(0.0);
+                let mut wsum = 0.0f64;
+                let mut swdx = 0.0f64;
+                let mut swdx2 = 0.0f64;
+                let mut wy = vdupq_n_f64(0.0);
+                let mut swdxy = vdupq_n_f64(0.0);
 
-            for k in lo..hi {
-                let dx = k as f64 - i as f64;
-                let abs_d = dx.abs() / max_dist;
-                let w = if abs_d >= 1.0 {
-                    0.0
-                } else {
-                    let u = 1.0 - abs_d * abs_d * abs_d;
-                    u * u * u
-                };
-                if w == 0.0 {
-                    continue;
+                for k in lo..hi {
+                    let dx = k as f64 - i as f64;
+                    let abs_d = dx.abs() / max_dist;
+                    let w = if abs_d >= 1.0 {
+                        0.0
+                    } else {
+                        let u = 1.0 - abs_d * abs_d * abs_d;
+                        u * u * u
+                    };
+                    if w == 0.0 {
+                        continue;
+                    }
+                    wsum += w;
+                    swdx += w * dx;
+                    swdx2 += w * dx * dx;
+
+                    let yvec = vld1q_f64(packed[k * p_padded + c0..].as_ptr());
+                    let wv = vdupq_n_f64(w);
+                    // vfmaq_f64(addend, factor_a, factor_b) = addend + a*b
+                    wy = vfmaq_f64(wy, wv, yvec);
+                    if degree >= 1 {
+                        let wdv = vdupq_n_f64(w * dx);
+                        swdxy = vfmaq_f64(swdxy, wdv, yvec);
+                    }
                 }
-                wsum += w;
-                swdx += w * dx;
-                swdx2 += w * dx * dx;
 
-                let yvec = vld1q_f64(packed[k * p_padded + c0..].as_ptr());
-                let wv = vdupq_n_f64(w);
-                // vfmaq_f64(addend, factor_a, factor_b) = addend + a*b
-                wy = vfmaq_f64(wy, wv, yvec);
-                if degree >= 1 {
-                    let wdv = vdupq_n_f64(w * dx);
-                    swdxy = vfmaq_f64(swdxy, wdv, yvec);
+                if wsum == 0.0 {
+                    let nearest = i.min(n - 1);
+                    return vld1q_f64(packed[nearest * p_padded + c0..].as_ptr());
                 }
+                if degree == 0 {
+                    return vdivq_f64(wy, vdupq_n_f64(wsum));
+                }
+                let det = wsum * swdx2 - swdx * swdx;
+                if det.abs() < 1e-12 {
+                    return vdivq_f64(wy, vdupq_n_f64(wsum));
+                }
+                let numer = vsubq_f64(
+                    vmulq_f64(vdupq_n_f64(swdx2), wy),
+                    vmulq_f64(vdupq_n_f64(swdx), swdxy),
+                );
+                vdivq_f64(numer, vdupq_n_f64(det))
             }
-
-            if wsum == 0.0 {
-                let nearest = i.min(n - 1);
-                return vld1q_f64(packed[nearest * p_padded + c0..].as_ptr());
-            }
-            if degree == 0 {
-                return vdivq_f64(wy, vdupq_n_f64(wsum));
-            }
-            let det = wsum * swdx2 - swdx * swdx;
-            if det.abs() < 1e-12 {
-                return vdivq_f64(wy, vdupq_n_f64(wsum));
-            }
-            let numer = vsubq_f64(
-                vmulq_f64(vdupq_n_f64(swdx2), wy),
-                vmulq_f64(vdupq_n_f64(swdx), swdxy),
-            );
-            vdivq_f64(numer, vdupq_n_f64(det))
         }
     }
 }

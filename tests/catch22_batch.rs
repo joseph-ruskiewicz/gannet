@@ -10,8 +10,8 @@
 
 use gannet::transforms::features::catch22::features as k;
 use gannet::transforms::features::catch22::{
-    catch22, catch22_batch, catch24, catch24_batch, features_batch, Catch22, Feature, Workspace,
-    CATCH22_NAMES, CATCH22_SHORT_NAMES, CATCH24_EXTRA_NAMES, CATCH24_EXTRA_SHORT_NAMES,
+    CATCH22_NAMES, CATCH22_SHORT_NAMES, CATCH24_EXTRA_NAMES, CATCH24_EXTRA_SHORT_NAMES, Catch22,
+    Feature, Workspace, catch22, catch22_batch, catch24, catch24_batch, features_batch,
 };
 
 /// xorshift64 with a Box-Muller transform, as in the benches.

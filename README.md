@@ -25,6 +25,10 @@ pip install "gannet-ts[polars]"  # plus Polars expressions
 
 ## Quick start
 
+Building this checkout requires Rust 1.88 or newer. The `polars` and
+`polars-lazy` features require Rust 1.91 or newer. Building the Python
+bindings from source requires Rust 1.95. Prebuilt wheels don't require Rust.
+
 Add the dependency:
 
 ```toml

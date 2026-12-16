@@ -13,7 +13,7 @@
 //!
 //!   cargo run --release --features datasets --example holt_winters
 
-use gannet::{holt_winters, DecomposeMode, HoltWintersOpts};
+use gannet::{DecomposeMode, HoltWintersOpts, holt_winters};
 
 fn main() {
     // ── AirPassengers: monthly, with a trend and a seasonal swing

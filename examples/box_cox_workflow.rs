@@ -9,7 +9,7 @@
 //!
 //!   cargo run --release --features datasets --example box_cox_workflow
 
-use gannet::{arima, box_cox, inv_box_cox, ArimaOpts, BoxCox, Lambda};
+use gannet::{ArimaOpts, BoxCox, Lambda, arima, box_cox, inv_box_cox};
 
 fn main() {
     // ── 1. Load AirPassengers: monthly, 1949 to 1960. ───────────────

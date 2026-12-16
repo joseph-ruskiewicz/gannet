@@ -31,15 +31,15 @@ use crate::error::{
 };
 use crate::error::{ClusteringError, DistanceError};
 use crate::models::clustering::{
-    kmeans as core_kmeans, kmedoids as core_kmedoids, kshape as core_kshape, KMeansFit, KMeansOpts,
-    KMedoidsFit, KMedoidsOpts, KShapeFit, KShapeOpts,
+    KMeansFit, KMeansOpts, KMedoidsFit, KMedoidsOpts, KShapeFit, KShapeOpts, kmeans as core_kmeans,
+    kmedoids as core_kmedoids, kshape as core_kshape,
 };
-use crate::stats::{pairwise_distances as core_pairwise, Metric};
+use crate::stats::{Metric, pairwise_distances as core_pairwise};
 use crate::transforms::impute::try_linear_interpolate as interpolate_missing;
 use crate::transforms::smoothing::loess as core_loess;
 use crate::transforms::{
-    self as core, seasonal_decompose as core_sd, stl as core_stl, DecomposeMode, Lambda, Missing,
-    OutputDistribution, SeasonalDecomposeOpts, StlOpts,
+    self as core, DecomposeMode, Lambda, Missing, OutputDistribution, SeasonalDecomposeOpts,
+    StlOpts, seasonal_decompose as core_sd, stl as core_stl,
 };
 
 /// Errors returned by the Polars adapters.

@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use super::rng::Rng;
 use super::{check_k, plus_plus};
 use crate::error::{ClusteringError, DistanceError};
-use crate::stats::{check_collection, pairwise_unchecked, Metric};
+use crate::stats::{Metric, check_collection, pairwise_unchecked};
 
 /// How [`kmedoids`] picks the medoids it starts from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

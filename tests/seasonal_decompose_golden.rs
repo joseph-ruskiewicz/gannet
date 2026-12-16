@@ -7,7 +7,7 @@
 //! parity is bitwise up to float roundoff.
 
 use approx::assert_relative_eq;
-use gannet::transforms::{seasonal_decompose, DecomposeMode, SeasonalDecomposeOpts};
+use gannet::transforms::{DecomposeMode, SeasonalDecomposeOpts, seasonal_decompose};
 use serde::Deserialize;
 use std::path::PathBuf;
 

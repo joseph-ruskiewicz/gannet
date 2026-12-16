@@ -11,7 +11,7 @@
 //!
 //! Pair with `tests/golden/bench_auto_arima_pmdarima.py`.
 
-use gannet::{auto_arima, ArimaMethod, AutoArimaOpts};
+use gannet::{ArimaMethod, AutoArimaOpts, auto_arima};
 use std::time::Instant;
 
 struct Rng(u64);

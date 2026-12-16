@@ -24,7 +24,7 @@ use rayon::prelude::*;
 use crate::diagnostics;
 use crate::error::ArimaError;
 
-use super::{arima, ArimaFit, ArimaMethod, ArimaOpts};
+use super::{ArimaFit, ArimaMethod, ArimaOpts, arima};
 
 /// Options for [`auto_arima`].
 #[derive(Debug, Clone, Copy)]

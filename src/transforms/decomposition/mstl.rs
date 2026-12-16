@@ -18,9 +18,9 @@
 //! ```
 
 use crate::error::{MstlError, StlError};
-use crate::transforms::decomposition::{stl, DecomposeMode, Missing, SeasonalWindow, StlOpts};
+use crate::transforms::decomposition::{DecomposeMode, Missing, SeasonalWindow, StlOpts, stl};
 use crate::transforms::impute::try_linear_interpolate;
-use crate::validation::{check_positive, has_non_finite, InputIssue};
+use crate::validation::{InputIssue, check_positive, has_non_finite};
 
 /// Output of [`mstl`]: one trend, one seasonal component per period,
 /// and a residual. The components reconstruct the input:

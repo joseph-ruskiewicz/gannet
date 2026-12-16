@@ -18,8 +18,8 @@
 //! and effect. A third series driving both can produce it.
 
 use super::dist::{chi2_sf, f_sf};
-use super::stationarity::{adf_core, AdfOpts, LagSelection, UnitRootRegression};
-use crate::linalg::{cholesky, solve_lower, solve_upper_transposed, PIVOT_TOL};
+use super::stationarity::{AdfOpts, LagSelection, UnitRootRegression, adf_core};
+use crate::linalg::{PIVOT_TOL, cholesky, solve_lower, solve_upper_transposed};
 use crate::validation::{all_finite, all_finite_columns};
 
 /// Result of a [`granger_causality`] test.

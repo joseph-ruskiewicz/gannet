@@ -721,7 +721,8 @@ data, so for those use `gt.backtest(...).scores("mase")`.
 
 ## Building from source
 
-Needs a Rust toolchain and [maturin](https://www.maturin.rs).
+Building from source requires Rust 1.95 or newer and
+[maturin](https://www.maturin.rs). Prebuilt wheels don't require Rust.
 
 ```sh
 cd gannet-py

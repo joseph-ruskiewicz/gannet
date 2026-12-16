@@ -15,7 +15,7 @@
 //! no SIMD intrinsics in `core::arch`, and Holt-Winters' recurrence
 //! has a hard data dependency between steps).
 
-use gannet::models::{holt_winters, DecomposeMode, HoltWintersOpts};
+use gannet::models::{DecomposeMode, HoltWintersOpts, holt_winters};
 use gannet::transforms::{box_cox, center, min_max_scale, standardize};
 use std::time::Instant;
 

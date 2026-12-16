@@ -14,7 +14,7 @@
 //!   cargo run --release --features datasets --example decomposition
 
 use gannet::{
-    seasonal_decompose, stl, DecomposeMode, SeasonalDecomposeOpts, SeasonalWindow, StlOpts,
+    DecomposeMode, SeasonalDecomposeOpts, SeasonalWindow, StlOpts, seasonal_decompose, stl,
 };
 
 fn main() {

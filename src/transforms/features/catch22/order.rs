@@ -111,11 +111,7 @@ pub(crate) fn tercile_edges(values: &mut [f64]) -> [f64; GROUPS + 1] {
 #[inline(always)]
 fn group(v: f64, edges: &[f64; GROUPS + 1]) -> usize {
     let cleared = usize::from(v > edges[0]) + usize::from(v > edges[1]) + usize::from(v > edges[2]);
-    if v > edges[3] {
-        0
-    } else {
-        cleared
-    }
+    if v > edges[3] { 0 } else { cleared }
 }
 
 /// How often each group is followed by each group, over consecutive values.
@@ -277,22 +273,14 @@ impl OutlierSweep {
             } else {
                 median
             };
-            if same {
-                after
-            } else {
-                moved
-            }
+            if same { after } else { moved }
         } else {
             let moved = if earlier {
                 median
             } else {
                 self.prev[median as usize]
             };
-            if same {
-                before
-            } else {
-                moved
-            }
+            if same { before } else { moved }
         };
     }
 }
@@ -379,11 +367,7 @@ pub(crate) fn outlier_timing(
     sweep.next.clear();
     sweep.next.extend((1..=started as u32).map(
         |rank| {
-            if rank as usize == started {
-                NONE
-            } else {
-                rank
-            }
+            if rank as usize == started { NONE } else { rank }
         },
     ));
     sweep.prev.clear();

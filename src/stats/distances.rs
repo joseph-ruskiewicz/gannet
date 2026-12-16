@@ -1592,8 +1592,10 @@ mod tests {
             soft_dtw(&[0.0, 0.0], &[0.0, 0.0], 1e-310),
             Err(DistanceError::InvalidGamma(1e-310))
         );
-        assert!(soft_dtw(&[0.0, 1.0], &[0.0, 0.0], 1e-300)
-            .unwrap()
-            .is_finite());
+        assert!(
+            soft_dtw(&[0.0, 1.0], &[0.0, 0.0], 1e-300)
+                .unwrap()
+                .is_finite()
+        );
     }
 }

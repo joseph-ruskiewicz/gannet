@@ -9,7 +9,7 @@
 //!   cargo run --release --example bench_catch22 -- all
 
 use gannet::transforms::features::catch22::{
-    catch22, catch22_batch, catch24, catch24_batch, Catch22, Feature, Workspace,
+    Catch22, Feature, Workspace, catch22, catch22_batch, catch24, catch24_batch,
 };
 use std::hint::black_box;
 use std::time::Instant;

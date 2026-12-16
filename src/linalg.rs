@@ -472,10 +472,12 @@ mod tests {
         assert!(least_squares(vec![a.clone(), twice], vec![1.0; 4]).is_none());
         assert!(least_squares(vec![a.clone(), vec![0.0; 4]], vec![1.0; 4]).is_none());
         assert!(least_squares(vec![vec![1.0], vec![2.0]], vec![1.0]).is_none());
-        assert!(least_squares(Vec::new(), vec![1.0; 3])
-            .unwrap()
-            .beta
-            .is_empty());
+        assert!(
+            least_squares(Vec::new(), vec![1.0; 3])
+                .unwrap()
+                .beta
+                .is_empty()
+        );
     }
 
     #[test]

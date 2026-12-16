@@ -8,7 +8,7 @@
 //! close for the round-off of the transform to be trusted.
 
 use super::scan::{mean, sample_std_about};
-use super::spectral::{padded_len, Fft};
+use super::spectral::{Fft, padded_len};
 
 /// Lag, interpolated between samples, at which the autocorrelation first
 /// falls below 1/e. The length of `acf` if it never does, and `NaN` for

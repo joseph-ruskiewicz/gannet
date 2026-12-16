@@ -56,15 +56,15 @@ mod rng;
 
 pub use crate::error::ClusteringError;
 pub use barycenters::{
-    dba, dba_with_init, euclidean_barycenter, shape_extraction, soft_dtw_barycenter,
-    soft_dtw_barycenter_with_init, BarycenterOpts,
+    BarycenterOpts, dba, dba_with_init, euclidean_barycenter, shape_extraction,
+    soft_dtw_barycenter, soft_dtw_barycenter_with_init,
 };
 pub use evaluation::{adjusted_rand_index, silhouette_samples, silhouette_score};
-pub use kmeans::{kmeans, KMeansFit, KMeansOpts};
+pub use kmeans::{KMeansFit, KMeansOpts, kmeans};
 pub use kmedoids::{
-    kmedoids, kmedoids_precomputed, KMedoidsAssignment, KMedoidsFit, KMedoidsInit, KMedoidsOpts,
+    KMedoidsAssignment, KMedoidsFit, KMedoidsInit, KMedoidsOpts, kmedoids, kmedoids_precomputed,
 };
-pub use kshape::{kshape, KShapeFit, KShapeOpts};
+pub use kshape::{KShapeFit, KShapeOpts, kshape};
 
 use rng::Rng;
 

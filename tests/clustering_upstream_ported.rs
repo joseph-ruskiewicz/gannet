@@ -44,13 +44,13 @@
 )]
 
 use gannet::models::clustering::{
-    dba, dba_with_init, euclidean_barycenter, kmeans, kmedoids, kshape, silhouette_samples,
-    silhouette_score, soft_dtw_barycenter, soft_dtw_barycenter_with_init, BarycenterOpts,
-    ClusteringError, KMeansOpts, KMedoidsOpts, KShapeOpts,
+    BarycenterOpts, ClusteringError, KMeansOpts, KMedoidsOpts, KShapeOpts, dba, dba_with_init,
+    euclidean_barycenter, kmeans, kmedoids, kshape, silhouette_samples, silhouette_score,
+    soft_dtw_barycenter, soft_dtw_barycenter_with_init,
 };
 use gannet::stats::{
-    cross_distances, dtw, dtw_path, dtw_with_window, euclidean, lb_keogh, pairwise_distances, sbd,
-    soft_dtw, soft_dtw_divergence, Metric,
+    Metric, cross_distances, dtw, dtw_path, dtw_with_window, euclidean, lb_keogh,
+    pairwise_distances, sbd, soft_dtw, soft_dtw_divergence,
 };
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -722,10 +722,12 @@ fn tslearn_test_silhouette_samples() {
     )
     .unwrap();
     let unconstrained = silhouette_samples(&cases[0].0, labels).unwrap();
-    assert!(constrained
-        .iter()
-        .zip(&unconstrained)
-        .any(|(a, b)| (a - b).abs() > 1e-8));
+    assert!(
+        constrained
+            .iter()
+            .zip(&unconstrained)
+            .any(|(a, b)| (a - b).abs() > 1e-8)
+    );
 }
 
 // ===========================================================================

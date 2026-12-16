@@ -15,7 +15,7 @@
 //! and exposes any internal bug that does not show in component drift.
 
 use approx::assert_relative_eq;
-use gannet::transforms::{stl, DecomposeMode, SeasonalWindow, StlOpts};
+use gannet::transforms::{DecomposeMode, SeasonalWindow, StlOpts, stl};
 use serde::Deserialize;
 use std::path::PathBuf;
 

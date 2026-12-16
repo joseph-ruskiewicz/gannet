@@ -108,7 +108,7 @@ mod spectral;
 mod workspace;
 
 pub use feature::Feature;
-pub use workspace::{catch22_batch, catch24_batch, features_batch, Catch22, Workspace};
+pub use workspace::{Catch22, Workspace, catch22_batch, catch24_batch, features_batch};
 
 /// Names of the 22 catch22 features in the canonical pycatch22 order.
 /// Reference: <https://github.com/DynamicsAndNeuralSystems/catch22>

@@ -31,7 +31,7 @@ use crate::transforms::decomposition::{
 };
 use crate::transforms::impute::try_linear_interpolate;
 use crate::transforms::smoothing::sma;
-use crate::validation::{check_finite, check_positive, has_non_finite, InputIssue};
+use crate::validation::{InputIssue, check_finite, check_positive, has_non_finite};
 
 /// Classical centered-MA seasonal decomposition. Faster and simpler
 /// than the [`stl`](super::stl::stl) function but coarser: the seasonal pattern is exactly

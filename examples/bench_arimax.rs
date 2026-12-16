@@ -4,7 +4,7 @@
 //! predictors and ARIMA-correlated residuals. Sizes mirror
 //! the existing `bench_arima.rs` triad (144, 720, 2880).
 
-use gannet::{arima_with_predictors, ArimaMethod, ArimaOpts};
+use gannet::{ArimaMethod, ArimaOpts, arima_with_predictors};
 use std::time::Instant;
 
 struct Rng(u64);

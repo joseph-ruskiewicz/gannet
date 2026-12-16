@@ -665,7 +665,7 @@ fn fit_on(
     let train: Vec<f64> = y
         .iter()
         .zip(mask)
-        .filter(|(_, &m)| m)
+        .filter(|&(_, &m)| m)
         .map(|(v, _)| *v)
         .collect();
     core::Fitted::fit(spec, &train).map_err(compute_error)

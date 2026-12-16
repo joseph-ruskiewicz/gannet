@@ -7,7 +7,7 @@
 //!
 //!   cargo run --release --example min_max_scaler
 
-use gannet::{min_max_scale, MinMaxScaler};
+use gannet::{MinMaxScaler, min_max_scale};
 
 fn main() {
     // ── Training data covers some range; test data goes both above

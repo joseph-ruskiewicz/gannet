@@ -11,8 +11,8 @@
 //!   cargo run --release --example distances
 
 use gannet::stats::{
-    dtw, dtw_path, dtw_with_window, euclidean, lb_keogh, pairwise_distances, sbd, sbd_with_shift,
-    soft_dtw, soft_dtw_divergence, Metric,
+    Metric, dtw, dtw_path, dtw_with_window, euclidean, lb_keogh, pairwise_distances, sbd,
+    sbd_with_shift, soft_dtw, soft_dtw_divergence,
 };
 
 /// A smooth bump of the given width and height, starting at `at`, on a

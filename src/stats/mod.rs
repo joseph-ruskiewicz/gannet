@@ -46,15 +46,15 @@ pub use descriptive::{
 };
 #[cfg(feature = "models")]
 pub(crate) use distances::{
-    check_collection, check_values, dtw_sq_bounded, envelope, euclidean_sq, lb_keogh_sq,
-    pairwise_unchecked, soft_dtw_grad, soft_dtw_unchecked, Aligner, Prepared, Xcorr,
+    Aligner, Prepared, Xcorr, check_collection, check_values, dtw_sq_bounded, envelope,
+    euclidean_sq, lb_keogh_sq, pairwise_unchecked, soft_dtw_grad, soft_dtw_unchecked,
 };
 pub use distances::{
-    cross_distances, dtw, dtw_path, dtw_with_window, euclidean, lb_keogh, pairwise_distances, sbd,
-    sbd_with_shift, soft_dtw, soft_dtw_divergence, DistanceError, Metric,
+    DistanceError, Metric, cross_distances, dtw, dtw_path, dtw_with_window, euclidean, lb_keogh,
+    pairwise_distances, sbd, sbd_with_shift, soft_dtw, soft_dtw_divergence,
 };
 #[cfg(feature = "spectral")]
 #[cfg_attr(docsrs, doc(cfg(feature = "spectral")))]
 pub use spectral::{
-    irfft, periodogram, rfft, rfftfreq, welch, Complex, Detrend, Psd, WelchOpts, Window,
+    Complex, Detrend, Psd, WelchOpts, Window, irfft, periodogram, rfft, rfftfreq, welch,
 };

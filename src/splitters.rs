@@ -550,20 +550,26 @@ mod tests {
     fn short_series_give_no_folds() {
         assert!(ExpandingWindowSplit::new(4, 2).split(5).is_empty());
         assert!(ExpandingWindowSplit::new(4, 2).split(0).is_empty());
-        assert!(SlidingWindowSplit::new(4, 2)
-            .with_gap(1)
-            .split(6)
-            .is_empty());
+        assert!(
+            SlidingWindowSplit::new(4, 2)
+                .with_gap(1)
+                .split(6)
+                .is_empty()
+        );
         // Exactly enough for one.
         assert_eq!(SlidingWindowSplit::new(4, 2).split(6).len(), 1);
         // Huge settings don't overflow.
-        assert!(ExpandingWindowSplit::new(usize::MAX, 1)
-            .split(10)
-            .is_empty());
-        assert!(ExpandingWindowSplit::new(1, 1)
-            .with_gap(usize::MAX)
-            .split(10)
-            .is_empty());
+        assert!(
+            ExpandingWindowSplit::new(usize::MAX, 1)
+                .split(10)
+                .is_empty()
+        );
+        assert!(
+            ExpandingWindowSplit::new(1, 1)
+                .with_gap(usize::MAX)
+                .split(10)
+                .is_empty()
+        );
         assert_eq!(
             SlidingWindowSplit::new(2, 1)
                 .with_step(usize::MAX)

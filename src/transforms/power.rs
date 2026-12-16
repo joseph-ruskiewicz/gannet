@@ -361,11 +361,7 @@ fn golden_section_minimize<F: Fn(f64) -> f64>(
             f2 = f(x2);
         }
     }
-    if f1 < f2 {
-        x1
-    } else {
-        x2
-    }
+    if f1 < f2 { x1 } else { x2 }
 }
 
 /// Box-Cox power transformation.

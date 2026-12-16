@@ -7,8 +7,8 @@
 //! segment is the same power spectrum at half the resolution, which is every
 //! second bin. One forward transform therefore serves both.
 
-use realfft::num_complex::Complex;
 use realfft::RealFftPlanner;
+use realfft::num_complex::Complex;
 use std::f64::consts::TAU;
 
 /// FFT plans and buffers, kept between transforms so that a run over many

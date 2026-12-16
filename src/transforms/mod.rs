@@ -59,19 +59,19 @@ mod scaler;
 pub mod smoothing;
 
 pub use decomposition::{
-    deseasonalize, detrend, mstl, seasonal_decompose, stl, DecomposeMode, Decomposition,
-    Deseasonalizer, Detrender, Missing, MstlDecomposition, MstlOpts, SeasonalDecomposeOpts,
-    SeasonalWindow, StlOpts,
+    DecomposeMode, Decomposition, Deseasonalizer, Detrender, Missing, MstlDecomposition, MstlOpts,
+    SeasonalDecomposeOpts, SeasonalWindow, StlOpts, deseasonalize, detrend, mstl,
+    seasonal_decompose, stl,
 };
-pub use differencer::{difference, seasonal_difference, Differencer, SeasonalDifferencer};
+pub use differencer::{Differencer, SeasonalDifferencer, difference, seasonal_difference};
 pub use impute::{backward_fill, forward_fill, linear_interpolate};
 pub use power::{
-    box_cox, inv_box_cox, inv_yeo_johnson, yeo_johnson, BoxCox, BoxCoxOutput, Lambda, YeoJohnson,
-    YeoJohnsonOutput,
+    BoxCox, BoxCoxOutput, Lambda, YeoJohnson, YeoJohnsonOutput, box_cox, inv_box_cox,
+    inv_yeo_johnson, yeo_johnson,
 };
 pub use scaler::{
-    min_max_scale, quantile_transform, robust_scale, standardize, MinMaxScaler, OutputDistribution,
-    QuantileTransformer, RobustScaler, StandardScaler,
+    MinMaxScaler, OutputDistribution, QuantileTransformer, RobustScaler, StandardScaler,
+    min_max_scale, quantile_transform, robust_scale, standardize,
 };
 pub use smoothing::{ewma, loess, loess_at, sma};
 
@@ -103,11 +103,7 @@ mod scalar {
                 count += 1;
             }
         }
-        if count == 0 {
-            0.0
-        } else {
-            sum / count as f64
-        }
+        if count == 0 { 0.0 } else { sum / count as f64 }
     }
 
     /// Sample standard deviation (ddof = 1) over the finite entries.
@@ -144,11 +140,7 @@ mod scalar {
                 any = true;
             }
         }
-        if any {
-            (lo, hi)
-        } else {
-            (0.0, 0.0)
-        }
+        if any { (lo, hi) } else { (0.0, 0.0) }
     }
 
     pub(super) fn center(y: &[f64]) -> Vec<f64> {
@@ -346,15 +338,17 @@ pub(crate) mod simd_impl {
 
         #[inline(always)]
         unsafe fn abs_pd(v: __m256d) -> __m256d {
-            // andnot(sign_mask, v) clears bit 63 of every lane.
-            _mm256_andnot_pd(_mm256_set1_pd(-0.0_f64), v)
+            unsafe {
+                // andnot(sign_mask, v) clears bit 63 of every lane.
+                _mm256_andnot_pd(_mm256_set1_pd(-0.0_f64), v)
+            }
         }
 
         /// Lanewise finite mask: `abs(v) < +∞`. NaN propagates as false
         /// because any comparison with NaN under `_CMP_LT_OQ` is false.
         #[inline(always)]
         unsafe fn finite_mask(v: __m256d) -> __m256d {
-            _mm256_cmp_pd::<_CMP_LT_OQ>(abs_pd(v), _mm256_set1_pd(f64::INFINITY))
+            unsafe { _mm256_cmp_pd::<_CMP_LT_OQ>(abs_pd(v), _mm256_set1_pd(f64::INFINITY)) }
         }
 
         #[inline]
@@ -389,128 +383,138 @@ pub(crate) mod simd_impl {
 
         #[target_feature(enable = "avx2,fma")]
         pub(super) unsafe fn finite_sum_count_avx2(y: &[f64]) -> (f64, usize) {
-            let zero = _mm256_setzero_pd();
-            let one = _mm256_set1_pd(1.0);
-            let mut sum_v = zero;
-            let mut cnt_v = zero;
+            unsafe {
+                let zero = _mm256_setzero_pd();
+                let one = _mm256_set1_pd(1.0);
+                let mut sum_v = zero;
+                let mut cnt_v = zero;
 
-            let mut chunks = y.chunks_exact(LANES);
-            for chunk in &mut chunks {
-                let v = _mm256_loadu_pd(chunk.as_ptr());
-                let m = finite_mask(v);
-                sum_v = _mm256_add_pd(sum_v, _mm256_blendv_pd(zero, v, m));
-                cnt_v = _mm256_add_pd(cnt_v, _mm256_blendv_pd(zero, one, m));
-            }
-
-            let mut sum = reduce_sum(sum_v);
-            let mut cnt = reduce_sum(cnt_v) as usize;
-            for &v in chunks.remainder() {
-                if v.is_finite() {
-                    sum += v;
-                    cnt += 1;
+                let mut chunks = y.chunks_exact(LANES);
+                for chunk in &mut chunks {
+                    let v = _mm256_loadu_pd(chunk.as_ptr());
+                    let m = finite_mask(v);
+                    sum_v = _mm256_add_pd(sum_v, _mm256_blendv_pd(zero, v, m));
+                    cnt_v = _mm256_add_pd(cnt_v, _mm256_blendv_pd(zero, one, m));
                 }
+
+                let mut sum = reduce_sum(sum_v);
+                let mut cnt = reduce_sum(cnt_v) as usize;
+                for &v in chunks.remainder() {
+                    if v.is_finite() {
+                        sum += v;
+                        cnt += 1;
+                    }
+                }
+                (sum, cnt)
             }
-            (sum, cnt)
         }
 
         #[target_feature(enable = "avx2,fma")]
         pub(super) unsafe fn finite_sum_sq_avx2(y: &[f64], mean: f64) -> f64 {
-            let mean_v = _mm256_set1_pd(mean);
-            let zero = _mm256_setzero_pd();
-            let mut acc = zero;
+            unsafe {
+                let mean_v = _mm256_set1_pd(mean);
+                let zero = _mm256_setzero_pd();
+                let mut acc = zero;
 
-            let mut chunks = y.chunks_exact(LANES);
-            for chunk in &mut chunks {
-                let v = _mm256_loadu_pd(chunk.as_ptr());
-                let m = finite_mask(v);
-                let d = _mm256_sub_pd(v, mean_v);
-                let dd = _mm256_mul_pd(d, d);
-                acc = _mm256_add_pd(acc, _mm256_blendv_pd(zero, dd, m));
-            }
-
-            let mut s = reduce_sum(acc);
-            for &v in chunks.remainder() {
-                if v.is_finite() {
-                    let d = v - mean;
-                    s += d * d;
+                let mut chunks = y.chunks_exact(LANES);
+                for chunk in &mut chunks {
+                    let v = _mm256_loadu_pd(chunk.as_ptr());
+                    let m = finite_mask(v);
+                    let d = _mm256_sub_pd(v, mean_v);
+                    let dd = _mm256_mul_pd(d, d);
+                    acc = _mm256_add_pd(acc, _mm256_blendv_pd(zero, dd, m));
                 }
+
+                let mut s = reduce_sum(acc);
+                for &v in chunks.remainder() {
+                    if v.is_finite() {
+                        let d = v - mean;
+                        s += d * d;
+                    }
+                }
+                s
             }
-            s
         }
 
         #[target_feature(enable = "avx2,fma")]
         pub(super) unsafe fn finite_min_max_avx2(y: &[f64]) -> (f64, f64) {
-            let pos_inf = _mm256_set1_pd(f64::INFINITY);
-            let neg_inf = _mm256_set1_pd(f64::NEG_INFINITY);
-            let mut lo_v = pos_inf;
-            let mut hi_v = neg_inf;
+            unsafe {
+                let pos_inf = _mm256_set1_pd(f64::INFINITY);
+                let neg_inf = _mm256_set1_pd(f64::NEG_INFINITY);
+                let mut lo_v = pos_inf;
+                let mut hi_v = neg_inf;
 
-            let mut chunks = y.chunks_exact(LANES);
-            for chunk in &mut chunks {
-                let v = _mm256_loadu_pd(chunk.as_ptr());
-                let m = finite_mask(v);
-                // Non-finite lanes become the losing sentinel before each
-                // reduce so they can't poison the min/max.
-                lo_v = _mm256_min_pd(lo_v, _mm256_blendv_pd(pos_inf, v, m));
-                hi_v = _mm256_max_pd(hi_v, _mm256_blendv_pd(neg_inf, v, m));
-            }
+                let mut chunks = y.chunks_exact(LANES);
+                for chunk in &mut chunks {
+                    let v = _mm256_loadu_pd(chunk.as_ptr());
+                    let m = finite_mask(v);
+                    // Non-finite lanes become the losing sentinel before each
+                    // reduce so they can't poison the min/max.
+                    lo_v = _mm256_min_pd(lo_v, _mm256_blendv_pd(pos_inf, v, m));
+                    hi_v = _mm256_max_pd(hi_v, _mm256_blendv_pd(neg_inf, v, m));
+                }
 
-            let mut lo = reduce_min(lo_v);
-            let mut hi = reduce_max(hi_v);
-            for &v in chunks.remainder() {
-                if v.is_finite() {
-                    if v < lo {
-                        lo = v;
-                    }
-                    if v > hi {
-                        hi = v;
+                let mut lo = reduce_min(lo_v);
+                let mut hi = reduce_max(hi_v);
+                for &v in chunks.remainder() {
+                    if v.is_finite() {
+                        if v < lo {
+                            lo = v;
+                        }
+                        if v > hi {
+                            hi = v;
+                        }
                     }
                 }
-            }
-            // No finite value at all → collapse to (0, 0).
-            if lo == f64::INFINITY && hi == f64::NEG_INFINITY {
-                (0.0, 0.0)
-            } else {
-                (lo, hi)
+                // No finite value at all → collapse to (0, 0).
+                if lo == f64::INFINITY && hi == f64::NEG_INFINITY {
+                    (0.0, 0.0)
+                } else {
+                    (lo, hi)
+                }
             }
         }
 
         #[target_feature(enable = "avx2,fma")]
         pub(super) unsafe fn affine_into_avx2(y: &[f64], out: &mut [f64], c: f64, k: f64) {
-            let c_v = _mm256_set1_pd(c);
-            let k_v = _mm256_set1_pd(k);
+            unsafe {
+                let c_v = _mm256_set1_pd(c);
+                let k_v = _mm256_set1_pd(k);
 
-            let mut y_iter = y.chunks_exact(LANES);
-            let mut o_iter = out.chunks_exact_mut(LANES);
-            for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
-                let v = _mm256_loadu_pd(yc.as_ptr());
-                let r = _mm256_mul_pd(_mm256_sub_pd(v, c_v), k_v);
-                _mm256_storeu_pd(oc.as_mut_ptr(), r);
-            }
-            let y_tail = y_iter.remainder();
-            let o_tail = o_iter.into_remainder();
-            for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
-                *ov = (*yv - c) * k;
+                let mut y_iter = y.chunks_exact(LANES);
+                let mut o_iter = out.chunks_exact_mut(LANES);
+                for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
+                    let v = _mm256_loadu_pd(yc.as_ptr());
+                    let r = _mm256_mul_pd(_mm256_sub_pd(v, c_v), k_v);
+                    _mm256_storeu_pd(oc.as_mut_ptr(), r);
+                }
+                let y_tail = y_iter.remainder();
+                let o_tail = o_iter.into_remainder();
+                for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
+                    *ov = (*yv - c) * k;
+                }
             }
         }
 
         #[target_feature(enable = "avx2,fma")]
         pub(super) unsafe fn mul_add_into_avx2(y: &[f64], out: &mut [f64], k: f64, c: f64) {
-            let c_v = _mm256_set1_pd(c);
-            let k_v = _mm256_set1_pd(k);
+            unsafe {
+                let c_v = _mm256_set1_pd(c);
+                let k_v = _mm256_set1_pd(k);
 
-            let mut y_iter = y.chunks_exact(LANES);
-            let mut o_iter = out.chunks_exact_mut(LANES);
-            for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
-                let v = _mm256_loadu_pd(yc.as_ptr());
-                // y * k + c — one fused multiply-add per chunk.
-                let r = _mm256_fmadd_pd(v, k_v, c_v);
-                _mm256_storeu_pd(oc.as_mut_ptr(), r);
-            }
-            let y_tail = y_iter.remainder();
-            let o_tail = o_iter.into_remainder();
-            for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
-                *ov = *yv * k + c;
+                let mut y_iter = y.chunks_exact(LANES);
+                let mut o_iter = out.chunks_exact_mut(LANES);
+                for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
+                    let v = _mm256_loadu_pd(yc.as_ptr());
+                    // y * k + c — one fused multiply-add per chunk.
+                    let r = _mm256_fmadd_pd(v, k_v, c_v);
+                    _mm256_storeu_pd(oc.as_mut_ptr(), r);
+                }
+                let y_tail = y_iter.remainder();
+                let o_tail = o_iter.into_remainder();
+                for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
+                    *ov = *yv * k + c;
+                }
             }
         }
     }
@@ -525,130 +529,140 @@ pub(crate) mod simd_impl {
 
         #[inline(always)]
         unsafe fn finite_mask(v: float64x2_t) -> uint64x2_t {
-            vcltq_f64(vabsq_f64(v), vdupq_n_f64(f64::INFINITY))
+            unsafe { vcltq_f64(vabsq_f64(v), vdupq_n_f64(f64::INFINITY)) }
         }
 
         #[target_feature(enable = "neon")]
         pub(super) unsafe fn finite_sum_count_neon(y: &[f64]) -> (f64, usize) {
-            let zero = vdupq_n_f64(0.0);
-            let one = vdupq_n_f64(1.0);
-            let mut sum_v = zero;
-            let mut cnt_v = zero;
+            unsafe {
+                let zero = vdupq_n_f64(0.0);
+                let one = vdupq_n_f64(1.0);
+                let mut sum_v = zero;
+                let mut cnt_v = zero;
 
-            let mut chunks = y.chunks_exact(LANES);
-            for chunk in &mut chunks {
-                let v = vld1q_f64(chunk.as_ptr());
-                let m = finite_mask(v);
-                sum_v = vaddq_f64(sum_v, vbslq_f64(m, v, zero));
-                cnt_v = vaddq_f64(cnt_v, vbslq_f64(m, one, zero));
-            }
-
-            let mut sum = vaddvq_f64(sum_v);
-            let mut cnt = vaddvq_f64(cnt_v) as usize;
-            for &v in chunks.remainder() {
-                if v.is_finite() {
-                    sum += v;
-                    cnt += 1;
+                let mut chunks = y.chunks_exact(LANES);
+                for chunk in &mut chunks {
+                    let v = vld1q_f64(chunk.as_ptr());
+                    let m = finite_mask(v);
+                    sum_v = vaddq_f64(sum_v, vbslq_f64(m, v, zero));
+                    cnt_v = vaddq_f64(cnt_v, vbslq_f64(m, one, zero));
                 }
+
+                let mut sum = vaddvq_f64(sum_v);
+                let mut cnt = vaddvq_f64(cnt_v) as usize;
+                for &v in chunks.remainder() {
+                    if v.is_finite() {
+                        sum += v;
+                        cnt += 1;
+                    }
+                }
+                (sum, cnt)
             }
-            (sum, cnt)
         }
 
         #[target_feature(enable = "neon")]
         pub(super) unsafe fn finite_sum_sq_neon(y: &[f64], mean: f64) -> f64 {
-            let mean_v = vdupq_n_f64(mean);
-            let zero = vdupq_n_f64(0.0);
-            let mut acc = zero;
+            unsafe {
+                let mean_v = vdupq_n_f64(mean);
+                let zero = vdupq_n_f64(0.0);
+                let mut acc = zero;
 
-            let mut chunks = y.chunks_exact(LANES);
-            for chunk in &mut chunks {
-                let v = vld1q_f64(chunk.as_ptr());
-                let m = finite_mask(v);
-                let d = vsubq_f64(v, mean_v);
-                let dd = vmulq_f64(d, d);
-                acc = vaddq_f64(acc, vbslq_f64(m, dd, zero));
-            }
-
-            let mut s = vaddvq_f64(acc);
-            for &v in chunks.remainder() {
-                if v.is_finite() {
-                    let d = v - mean;
-                    s += d * d;
+                let mut chunks = y.chunks_exact(LANES);
+                for chunk in &mut chunks {
+                    let v = vld1q_f64(chunk.as_ptr());
+                    let m = finite_mask(v);
+                    let d = vsubq_f64(v, mean_v);
+                    let dd = vmulq_f64(d, d);
+                    acc = vaddq_f64(acc, vbslq_f64(m, dd, zero));
                 }
+
+                let mut s = vaddvq_f64(acc);
+                for &v in chunks.remainder() {
+                    if v.is_finite() {
+                        let d = v - mean;
+                        s += d * d;
+                    }
+                }
+                s
             }
-            s
         }
 
         #[target_feature(enable = "neon")]
         pub(super) unsafe fn finite_min_max_neon(y: &[f64]) -> (f64, f64) {
-            let pos_inf = vdupq_n_f64(f64::INFINITY);
-            let neg_inf = vdupq_n_f64(f64::NEG_INFINITY);
-            let mut lo_v = pos_inf;
-            let mut hi_v = neg_inf;
+            unsafe {
+                let pos_inf = vdupq_n_f64(f64::INFINITY);
+                let neg_inf = vdupq_n_f64(f64::NEG_INFINITY);
+                let mut lo_v = pos_inf;
+                let mut hi_v = neg_inf;
 
-            let mut chunks = y.chunks_exact(LANES);
-            for chunk in &mut chunks {
-                let v = vld1q_f64(chunk.as_ptr());
-                let m = finite_mask(v);
-                lo_v = vminq_f64(lo_v, vbslq_f64(m, v, pos_inf));
-                hi_v = vmaxq_f64(hi_v, vbslq_f64(m, v, neg_inf));
-            }
+                let mut chunks = y.chunks_exact(LANES);
+                for chunk in &mut chunks {
+                    let v = vld1q_f64(chunk.as_ptr());
+                    let m = finite_mask(v);
+                    lo_v = vminq_f64(lo_v, vbslq_f64(m, v, pos_inf));
+                    hi_v = vmaxq_f64(hi_v, vbslq_f64(m, v, neg_inf));
+                }
 
-            let mut lo = vminvq_f64(lo_v);
-            let mut hi = vmaxvq_f64(hi_v);
-            for &v in chunks.remainder() {
-                if v.is_finite() {
-                    if v < lo {
-                        lo = v;
-                    }
-                    if v > hi {
-                        hi = v;
+                let mut lo = vminvq_f64(lo_v);
+                let mut hi = vmaxvq_f64(hi_v);
+                for &v in chunks.remainder() {
+                    if v.is_finite() {
+                        if v < lo {
+                            lo = v;
+                        }
+                        if v > hi {
+                            hi = v;
+                        }
                     }
                 }
-            }
-            if lo == f64::INFINITY && hi == f64::NEG_INFINITY {
-                (0.0, 0.0)
-            } else {
-                (lo, hi)
+                if lo == f64::INFINITY && hi == f64::NEG_INFINITY {
+                    (0.0, 0.0)
+                } else {
+                    (lo, hi)
+                }
             }
         }
 
         #[target_feature(enable = "neon")]
         pub(super) unsafe fn affine_into_neon(y: &[f64], out: &mut [f64], c: f64, k: f64) {
-            let c_v = vdupq_n_f64(c);
-            let k_v = vdupq_n_f64(k);
+            unsafe {
+                let c_v = vdupq_n_f64(c);
+                let k_v = vdupq_n_f64(k);
 
-            let mut y_iter = y.chunks_exact(LANES);
-            let mut o_iter = out.chunks_exact_mut(LANES);
-            for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
-                let v = vld1q_f64(yc.as_ptr());
-                let r = vmulq_f64(vsubq_f64(v, c_v), k_v);
-                vst1q_f64(oc.as_mut_ptr(), r);
-            }
-            let y_tail = y_iter.remainder();
-            let o_tail = o_iter.into_remainder();
-            for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
-                *ov = (*yv - c) * k;
+                let mut y_iter = y.chunks_exact(LANES);
+                let mut o_iter = out.chunks_exact_mut(LANES);
+                for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
+                    let v = vld1q_f64(yc.as_ptr());
+                    let r = vmulq_f64(vsubq_f64(v, c_v), k_v);
+                    vst1q_f64(oc.as_mut_ptr(), r);
+                }
+                let y_tail = y_iter.remainder();
+                let o_tail = o_iter.into_remainder();
+                for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
+                    *ov = (*yv - c) * k;
+                }
             }
         }
 
         #[target_feature(enable = "neon")]
         pub(super) unsafe fn mul_add_into_neon(y: &[f64], out: &mut [f64], k: f64, c: f64) {
-            let c_v = vdupq_n_f64(c);
-            let k_v = vdupq_n_f64(k);
+            unsafe {
+                let c_v = vdupq_n_f64(c);
+                let k_v = vdupq_n_f64(k);
 
-            let mut y_iter = y.chunks_exact(LANES);
-            let mut o_iter = out.chunks_exact_mut(LANES);
-            for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
-                let v = vld1q_f64(yc.as_ptr());
-                // vfmaq_f64(a, b, c) = a + b*c — i.e. addend, factor_a, factor_b.
-                let r = vfmaq_f64(c_v, v, k_v);
-                vst1q_f64(oc.as_mut_ptr(), r);
-            }
-            let y_tail = y_iter.remainder();
-            let o_tail = o_iter.into_remainder();
-            for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
-                *ov = *yv * k + c;
+                let mut y_iter = y.chunks_exact(LANES);
+                let mut o_iter = out.chunks_exact_mut(LANES);
+                for (yc, oc) in (&mut y_iter).zip(&mut o_iter) {
+                    let v = vld1q_f64(yc.as_ptr());
+                    // vfmaq_f64(a, b, c) = a + b*c — i.e. addend, factor_a, factor_b.
+                    let r = vfmaq_f64(c_v, v, k_v);
+                    vst1q_f64(oc.as_mut_ptr(), r);
+                }
+                let y_tail = y_iter.remainder();
+                let o_tail = o_iter.into_remainder();
+                for (yv, ov) in y_tail.iter().zip(o_tail.iter_mut()) {
+                    *ov = *yv * k + c;
+                }
             }
         }
     }

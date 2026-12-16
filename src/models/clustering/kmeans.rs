@@ -6,7 +6,7 @@ use super::barycenters::{dba_refine, mean_of, soft_refine};
 use super::rng::Rng;
 use super::{check_k, fill_empty, members_of, plus_plus};
 use crate::error::{ClusteringError, DistanceError};
-use crate::stats::{check_collection, dtw_sq_bounded, envelope, euclidean_sq, lb_keogh_sq, Metric};
+use crate::stats::{Metric, check_collection, dtw_sq_bounded, envelope, euclidean_sq, lb_keogh_sq};
 
 /// Options for [`kmeans`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -641,11 +641,13 @@ mod tests {
             kmeans(&series, KMeansOpts::new(2).with_metric(Metric::Sbd)).unwrap_err(),
             ClusteringError::UnsupportedMetric(_)
         ));
-        assert!(kmeans(
-            &series,
-            KMeansOpts::new(2).with_metric(Metric::SoftDtw { gamma: 0.0 })
-        )
-        .is_err());
+        assert!(
+            kmeans(
+                &series,
+                KMeansOpts::new(2).with_metric(Metric::SoftDtw { gamma: 0.0 })
+            )
+            .is_err()
+        );
         assert!(kmeans(&[vec![f64::NAN], vec![1.0]], KMeansOpts::new(1)).is_err());
         let fit = kmeans(&series, KMeansOpts::new(2)).unwrap();
         assert!(fit.predict(&[vec![1.0]]).is_err());

@@ -33,12 +33,12 @@
 #![cfg(feature = "models")]
 
 use gannet::models::clustering::{
-    adjusted_rand_index, dba_with_init, kmedoids_precomputed, shape_extraction, silhouette_samples,
-    silhouette_score, soft_dtw_barycenter_with_init, BarycenterOpts, KMedoidsOpts,
+    BarycenterOpts, KMedoidsOpts, adjusted_rand_index, dba_with_init, kmedoids_precomputed,
+    shape_extraction, silhouette_samples, silhouette_score, soft_dtw_barycenter_with_init,
 };
 use gannet::stats::{dtw, sbd_with_shift, soft_dtw};
-use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 
 fn load<T: DeserializeOwned>(name: &str) -> T {
@@ -171,7 +171,10 @@ fn dba_matches_tslearn_from_the_same_start() {
         );
         assert!((cost - c.tslearn_cost).abs() <= 1e-9 * c.tslearn_cost.max(1.0));
     }
-    println!("PARITY | dba_with_init vs tslearn dtw_barycenter_averaging (values) | {} | {worst:.3e} | | 1e-10 | pass |", f.dba.len());
+    println!(
+        "PARITY | dba_with_init vs tslearn dtw_barycenter_averaging (values) | {} | {worst:.3e} | | 1e-10 | pass |",
+        f.dba.len()
+    );
 }
 
 #[test]
@@ -206,7 +209,9 @@ fn dba_versus_aeon_from_the_same_start() {
             c.max_iter
         );
     }
-    println!("PARITY | dba_with_init vs aeon petitjean_barycenter_average (values) | {count} | {worst:.3e} | | 1e-10 | pass |");
+    println!(
+        "PARITY | dba_with_init vs aeon petitjean_barycenter_average (values) | {count} | {worst:.3e} | | 1e-10 | pass |"
+    );
     assert!(count > 0);
 }
 
@@ -326,9 +331,15 @@ fn shape_extraction_matches_the_kshape_package() {
         worst_direct = worst_direct.max(diff_up_to_sign(&direct, &c.kshape_reference).0);
     }
     let count = f.shape_extraction.len();
-    println!("PARITY | shape_extraction(None) * sqrt((n-1)/n) vs kshape _extract_shape (zero centre, up to sign) | {count} | {worst_none:.3e} | | 1e-6 | pass |");
-    println!("PARITY | kshape pipeline rebuilt from sbd_with_shift + shape_extraction vs kshape _extract_shape(ref) | {count} | {worst_rebuilt:.3e} | | 1e-6 | pass |");
-    println!("shape_extraction(ref) vs kshape _extract_shape(ref), no re-normalisation after the shift: max abs diff {worst_direct:.3e} (expected to differ)");
+    println!(
+        "PARITY | shape_extraction(None) * sqrt((n-1)/n) vs kshape _extract_shape (zero centre, up to sign) | {count} | {worst_none:.3e} | | 1e-6 | pass |"
+    );
+    println!(
+        "PARITY | kshape pipeline rebuilt from sbd_with_shift + shape_extraction vs kshape _extract_shape(ref) | {count} | {worst_rebuilt:.3e} | | 1e-6 | pass |"
+    );
+    println!(
+        "shape_extraction(ref) vs kshape _extract_shape(ref), no re-normalisation after the shift: max abs diff {worst_direct:.3e} (expected to differ)"
+    );
     println!("shape_extraction sign agrees with kshape in {sign_agree} of {count}");
 }
 
@@ -424,7 +435,9 @@ struct KmCase {
 fn kmedoids_matches_pam_and_fasterpam() {
     let f: KMedoids = load("clustering_kmedoids_reference.json");
     println!("versions: {:?}", f.versions);
-    println!("| seed | kind | n | k | gannet BUILD+SWAP | kmedoids.pam | sklearn-extra pam | gannet best of 10 starts | FasterPAM best of 10 | FasterPAM mean of 10 | sklearn-extra alternate |");
+    println!(
+        "| seed | kind | n | k | gannet BUILD+SWAP | kmedoids.pam | sklearn-extra pam | gannet best of 10 starts | FasterPAM best of 10 | FasterPAM mean of 10 | sklearn-extra alternate |"
+    );
     let mut equal_pam = 0;
     let mut lower_than_pam = 0;
     let mut worse_than_alternate = Vec::new();

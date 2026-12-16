@@ -8,7 +8,7 @@
 
 use crate::error::SeasonalDecomposeError;
 use crate::transforms::decomposition::{
-    seasonal_decompose, DecomposeMode, Missing, SeasonalDecomposeOpts,
+    DecomposeMode, Missing, SeasonalDecomposeOpts, seasonal_decompose,
 };
 
 /// Remove the seasonal pattern of the given `period` from `y`. The

@@ -168,7 +168,9 @@ pub enum BoxCoxError {
 pub enum YeoJohnsonError {
     /// The inverse transform was undefined: the value lies outside the
     /// range the forward transform can produce for this lambda.
-    #[error("inverse Yeo-Johnson is undefined: y={value} is outside the transform's range for λ={lambda}")]
+    #[error(
+        "inverse Yeo-Johnson is undefined: y={value} is outside the transform's range for λ={lambda}"
+    )]
     NonInvertible {
         /// Value being inverted.
         value: f64,
@@ -518,7 +520,9 @@ pub enum ClusteringError {
     /// A distance matrix was not square, was not symmetric where it has
     /// to be, held a negative or non-finite entry, or had a non-zero
     /// diagonal.
-    #[error("distance matrix must be square and symmetric, with finite, non-negative entries and a zero diagonal")]
+    #[error(
+        "distance matrix must be square and symmetric, with finite, non-negative entries and a zero diagonal"
+    )]
     InvalidMatrix,
     /// Labels and data disagreed in length, or the labels did not form
     /// at least two clusters where two are needed.

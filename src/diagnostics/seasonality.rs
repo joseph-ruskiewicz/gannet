@@ -29,7 +29,7 @@
 
 use super::dist::chi2_sf;
 use super::stationarity::LagSelection;
-use crate::linalg::{dot, invert_spd, least_squares, PIVOT_TOL};
+use crate::linalg::{PIVOT_TOL, dot, invert_spd, least_squares};
 use crate::transforms::decomposition;
 use crate::validation::has_non_finite;
 
@@ -578,11 +578,7 @@ fn ch_statistic(y: &[f64], m: usize) -> f64 {
             (1..=n)
                 .map(|t| {
                     let angle = std::f64::consts::TAU * harmonic * t as f64 / m as f64;
-                    if c % 2 == 0 {
-                        angle.cos()
-                    } else {
-                        angle.sin()
-                    }
+                    if c % 2 == 0 { angle.cos() } else { angle.sin() }
                 })
                 .collect()
         })

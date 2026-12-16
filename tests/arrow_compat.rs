@@ -9,12 +9,12 @@ use arrow::array::{Array, Float64Array, Int64Array, LargeListArray, ListArray, R
 use arrow::datatypes::{DataType, Field, Float64Type, Int64Type, Schema};
 
 use gannet::arrow_compat::{
-    self, kmeans_batch, kmeans_list, kmedoids_batch, kmedoids_list, kshape_batch, kshape_list,
-    labels_array, loess, loess_batch, pairwise_distances_batch, pairwise_distances_list,
-    seasonal_decompose, seasonal_decompose_batch, stl, stl_batch, ArrowError,
+    self, ArrowError, kmeans_batch, kmeans_list, kmedoids_batch, kmedoids_list, kshape_batch,
+    kshape_list, labels_array, loess, loess_batch, pairwise_distances_batch,
+    pairwise_distances_list, seasonal_decompose, seasonal_decompose_batch, stl, stl_batch,
 };
-use gannet::models::clustering::{kmeans, kmedoids, kshape, KMeansOpts, KMedoidsOpts, KShapeOpts};
-use gannet::stats::{pairwise_distances, Metric};
+use gannet::models::clustering::{KMeansOpts, KMedoidsOpts, KShapeOpts, kmeans, kmedoids, kshape};
+use gannet::stats::{Metric, pairwise_distances};
 use gannet::{DecomposeMode, SeasonalDecomposeOpts, StlOpts};
 
 // ── LOESS ───────────────────────────────────────────────────────────────

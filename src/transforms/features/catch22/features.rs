@@ -11,13 +11,13 @@
 //! A function here and the matching [`Feature`](super::Feature) return the
 //! same value for the same z-scored series.
 
+use super::PARALLEL_FROM;
 use super::autocorr::{self, EdgeSums};
 use super::fluctuation::{self, Residual};
 use super::order::{self, OutlierSweep};
 use super::periodicity;
 use super::scan;
 use super::spectral::{self, Fft};
-use super::PARALLEL_FROM;
 
 fn has_nan(x: &[f64]) -> bool {
     x.iter().any(|v| v.is_nan())

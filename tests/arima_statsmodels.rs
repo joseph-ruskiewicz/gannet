@@ -17,7 +17,7 @@
 
 #![cfg(feature = "models")]
 
-use gannet::models::{arima, ArimaOpts};
+use gannet::models::{ArimaOpts, arima};
 
 /// 40-point synthetic series with clear trend + small oscillation.
 /// Deterministic and small enough to embed in both languages.

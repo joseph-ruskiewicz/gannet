@@ -9,7 +9,7 @@
 #![cfg(feature = "catch22")]
 
 use gannet::transforms::features::catch22::{
-    catch24, CATCH22_NAMES, CATCH22_SHORT_NAMES, CATCH24_EXTRA_NAMES, CATCH24_EXTRA_SHORT_NAMES,
+    CATCH22_NAMES, CATCH22_SHORT_NAMES, CATCH24_EXTRA_NAMES, CATCH24_EXTRA_SHORT_NAMES, catch24,
 };
 use serde::Deserialize;
 use std::collections::HashMap;

@@ -11,7 +11,7 @@
 //!
 //!   cargo run --release --example catch22_fingerprint
 
-use gannet::transforms::features::catch22::{catch22, CATCH22_NAMES};
+use gannet::transforms::features::catch22::{CATCH22_NAMES, catch22};
 
 /// A uniform draw in [0, 1) from a fixed stream.
 fn uniform(state: &mut u64) -> f64 {

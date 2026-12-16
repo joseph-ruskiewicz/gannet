@@ -43,25 +43,25 @@ mod period;
 mod seasonality;
 mod stationarity;
 
-pub use autocorrelation::{ljung_box, LjungBox};
+pub use autocorrelation::{LjungBox, ljung_box};
 pub use causality::{
-    engle_granger, granger_causality, johansen, CointegrationResult, EngleGrangerOpts,
-    GrangerResult, JohansenResult, JohansenTrend,
+    CointegrationResult, EngleGrangerOpts, GrangerResult, JohansenResult, JohansenTrend,
+    engle_granger, granger_causality, johansen,
 };
 pub use heteroskedasticity::{
-    arch_lm, breusch_pagan, white, BreuschPaganForm, HeteroskedasticityTest,
+    BreuschPaganForm, HeteroskedasticityTest, arch_lm, breusch_pagan, white,
 };
-pub use normality::{jarque_bera, kolmogorov_smirnov, lilliefors, shapiro_wilk, NormalityTest};
+pub use normality::{NormalityTest, jarque_bera, kolmogorov_smirnov, lilliefors, shapiro_wilk};
 pub use order_selection::nsdiffs;
-pub use order_selection::{ndiffs, nsdiffs_with, SeasonalDiffTest};
-pub use period::{detect_period, find_periods, PeriodCandidate};
+pub use order_selection::{SeasonalDiffTest, ndiffs, nsdiffs_with};
+pub use period::{PeriodCandidate, detect_period, find_periods};
 pub use seasonality::seasonal_strength;
 pub use seasonality::{
-    canova_hansen, friedman_test, kruskal_wallis_test, ocsb, qs_test, CanovaHansenResult, OcsbOpts,
-    OcsbResult, SeasonalityTest,
+    CanovaHansenResult, OcsbOpts, OcsbResult, SeasonalityTest, canova_hansen, friedman_test,
+    kruskal_wallis_test, ocsb, qs_test,
 };
 pub use stationarity::{
-    adf, kpss, phillips_perron, zivot_andrews, AdfOpts, BreakRegression, KpssRegression,
-    KpssResult, LagSelection, PhillipsPerronOpts, UnitRootRegression, UnitRootResult,
-    ZivotAndrewsOpts, ZivotAndrewsResult,
+    AdfOpts, BreakRegression, KpssRegression, KpssResult, LagSelection, PhillipsPerronOpts,
+    UnitRootRegression, UnitRootResult, ZivotAndrewsOpts, ZivotAndrewsResult, adf, kpss,
+    phillips_perron, zivot_andrews,
 };

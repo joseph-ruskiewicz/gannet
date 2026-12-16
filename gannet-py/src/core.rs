@@ -619,7 +619,7 @@ impl ModelSpec {
             other => {
                 return Err(format!(
                     "method must be \"css\", \"mle\", or \"css-mle\", got {other:?}"
-                ))
+                ));
             }
         };
         let [p, d, q] = self.order;
@@ -665,7 +665,7 @@ impl ModelSpec {
             other => {
                 return Err(format!(
                     "variant must be \"classic\", \"sba\", or \"tsb\", got {other:?}"
-                ))
+                ));
             }
         };
         let alpha = self.alpha.unwrap_or(0.1);
@@ -829,7 +829,7 @@ pub fn splits(
         other => {
             return Err(format!(
                 "window must be \"expanding\" or \"sliding\", got {other:?}"
-            ))
+            ));
         }
     }
     .map_err(text)
@@ -1280,11 +1280,11 @@ pub fn metric(spec: &MetricSpec, columns: &[&[f64]]) -> Result<f64, String> {
         "rmsse" => m::try_rmsse(a, b, columns[2], spec.period),
         "coverage" => {
             return m::try_coverage(a, b, columns[2])
-                .map_err(|_| interval_lengths(a, b, columns[2]))
+                .map_err(|_| interval_lengths(a, b, columns[2]));
         }
         "winkler_score" => {
             return m::try_winkler_score(a, b, columns[2], alpha(spec.level)?)
-                .map_err(|_| interval_lengths(a, b, columns[2]))
+                .map_err(|_| interval_lengths(a, b, columns[2]));
         }
         other => return Err(format!("unknown metric {other:?}")),
     }
@@ -1607,7 +1607,7 @@ impl TestSpec {
                 return Err(format!(
                     "window must be \"boxcar\", \"hann\", \"hamming\", or \"blackman\", \
                      got {other:?}"
-                ))
+                ));
             }
         };
         let detrend = match self.detrend.as_str() {
@@ -1617,7 +1617,7 @@ impl TestSpec {
             other => {
                 return Err(format!(
                     "detrend must be \"none\", \"constant\", or \"linear\", got {other:?}"
-                ))
+                ));
             }
         };
         if self.nperseg == 0 {
@@ -1717,7 +1717,7 @@ pub fn test(spec: &TestSpec, series: &[&[f64]]) -> Result<Vec<(&'static str, Val
                 other => {
                     return Err(format!(
                         "test must be \"strength\", \"ocsb\", or \"ch\", got {other:?}"
-                    ))
+                    ));
                 }
             };
             let d = diagnostics::nsdiffs_with(y, period32()?, spec.max_d, test);
@@ -1771,7 +1771,7 @@ pub fn test(spec: &TestSpec, series: &[&[f64]]) -> Result<Vec<(&'static str, Val
                 other => {
                     return Err(format!(
                         "regression must be \"c\", \"t\", or \"ct\", got {other:?}"
-                    ))
+                    ));
                 }
             };
             let opts = ZivotAndrewsOpts::default()
@@ -1889,7 +1889,7 @@ pub fn test(spec: &TestSpec, series: &[&[f64]]) -> Result<Vec<(&'static str, Val
                     other => {
                         return Err(format!(
                             "form must be \"koenker\" or \"original\", got {other:?}"
-                        ))
+                        ));
                     }
                 };
                 diagnostics::breusch_pagan(y, predictors, form)
@@ -1909,7 +1909,7 @@ pub fn test(spec: &TestSpec, series: &[&[f64]]) -> Result<Vec<(&'static str, Val
                 other => {
                     return Err(format!(
                         "trend must be \"n\", \"c\", or \"ct\", got {other:?}"
-                    ))
+                    ));
                 }
             };
             let k = series.len();

@@ -2,7 +2,7 @@
 
 use approx::assert_relative_eq;
 use gannet::error::SeasonalDecomposeError;
-use gannet::transforms::{seasonal_decompose, DecomposeMode, Missing, SeasonalDecomposeOpts};
+use gannet::transforms::{DecomposeMode, Missing, SeasonalDecomposeOpts, seasonal_decompose};
 
 #[test]
 fn linear_trend_recovered_in_inner_band() {

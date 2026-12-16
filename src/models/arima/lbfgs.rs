@@ -77,11 +77,7 @@ where
         // initial α = 1.
         let alpha_init = if s_hist.is_empty() {
             let dir_norm: f64 = direction.iter().map(|d| d * d).sum::<f64>().sqrt();
-            if dir_norm > 1.0 {
-                1.0 / dir_norm
-            } else {
-                1.0
-            }
+            if dir_norm > 1.0 { 1.0 / dir_norm } else { 1.0 }
         } else {
             1.0
         };
@@ -162,11 +158,7 @@ where
         }
         let alpha_init = if s_hist.is_empty() {
             let dir_norm: f64 = direction.iter().map(|d| d * d).sum::<f64>().sqrt();
-            if dir_norm > 1.0 {
-                1.0 / dir_norm
-            } else {
-                1.0
-            }
+            if dir_norm > 1.0 { 1.0 / dir_norm } else { 1.0 }
         } else {
             1.0
         };
@@ -350,11 +342,7 @@ fn two_loop(grad: &[f64], s_hist: &[Vec<f64>], y_hist: &[Vec<f64>], rho_hist: &[
             .map(|(a, b)| a * b)
             .sum();
         let yy: f64 = y_hist[last].iter().map(|v| v * v).sum();
-        if yy > 1e-10 {
-            sy / yy
-        } else {
-            1.0
-        }
+        if yy > 1e-10 { sy / yy } else { 1.0 }
     } else {
         1.0
     };

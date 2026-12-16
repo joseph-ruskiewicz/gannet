@@ -12,7 +12,7 @@
 
 pub(crate) mod lag;
 mod time_features;
-pub use lag::{lag_matrix, LagMatrix};
+pub use lag::{LagMatrix, lag_matrix};
 pub use time_features::{fourier_terms, linear_trend, seasonal_dummies};
 
 #[cfg(feature = "catch22")]

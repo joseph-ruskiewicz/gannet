@@ -4,14 +4,14 @@
 
 use polars::prelude::*;
 
-use gannet::models::clustering::{kmeans, kmedoids, kshape, KMeansOpts, KMedoidsOpts, KShapeOpts};
+use gannet::models::clustering::{KMeansOpts, KMedoidsOpts, KShapeOpts, kmeans, kmedoids, kshape};
 use gannet::polars_compat::{
-    self, centroids_frame, kmeans_columns, kmeans_series, kmedoids_columns, kmedoids_series,
-    kshape_columns, kshape_series, labels_series, loess, loess_batch, pairwise_distances_columns,
-    pairwise_distances_series, seasonal_decompose, seasonal_decompose_batch, stl, stl_batch,
-    PolarsCompatError,
+    self, PolarsCompatError, centroids_frame, kmeans_columns, kmeans_series, kmedoids_columns,
+    kmedoids_series, kshape_columns, kshape_series, labels_series, loess, loess_batch,
+    pairwise_distances_columns, pairwise_distances_series, seasonal_decompose,
+    seasonal_decompose_batch, stl, stl_batch,
 };
-use gannet::stats::{pairwise_distances, Metric};
+use gannet::stats::{Metric, pairwise_distances};
 use gannet::{DecomposeMode, Missing, SeasonalDecomposeOpts, StlOpts};
 
 fn series_with_seasonality(n: usize, period: usize, seed: u64) -> Vec<f64> {
@@ -829,7 +829,7 @@ fn zero_column_transforms_preserve_height() {
 #[cfg(feature = "polars-lazy")]
 #[test]
 fn arima_expressions() -> PolarsResult<()> {
-    use gannet::{polars_compat::GannetExpr, ArimaOpts};
+    use gannet::{ArimaOpts, polars_compat::GannetExpr};
     let history = df!(
         "sales" => (0..120).map(|i| i%7 + 10*(i%2)).collect::<Vec<_>>(),
         "promo" => (0..120).map(|i| i%2).collect::<Vec<_>>(),
@@ -864,7 +864,7 @@ fn arima_expressions() -> PolarsResult<()> {
 #[cfg(feature = "polars-lazy")]
 #[test]
 fn arima_expression_matches_slice_forecast() -> PolarsResult<()> {
-    use gannet::{arima_with_predictors, polars_compat::GannetExpr, ArimaOpts};
+    use gannet::{ArimaOpts, arima_with_predictors, polars_compat::GannetExpr};
     let sales = series_with_seasonality(96, 12, 42);
     let holiday: Vec<_> = (0..96).map(|i| (i % 11 == 0) as u8 as f64).collect();
     let promo: Vec<_> = (0..96).map(|i| (i % 5) as f64).collect();
@@ -903,7 +903,7 @@ fn arima_expression_matches_slice_forecast() -> PolarsResult<()> {
 #[cfg(feature = "polars-lazy")]
 #[test]
 fn arima_group_schedules() -> PolarsResult<()> {
-    use gannet::{polars_compat::GannetExpr, ArimaOpts};
+    use gannet::{ArimaOpts, polars_compat::GannetExpr};
     let history = df!(
         "sales" => (0..240).map(|i| (i%120)%7 + 10*(i%2)).collect::<Vec<_>>(),
         "promo" => (0..240).map(|i| i%2).collect::<Vec<_>>(),
@@ -947,10 +947,12 @@ fn arima_group_schedules() -> PolarsResult<()> {
     assert!(grouped(&df!("store"=>[Some("a"),None], "promo"=>[0,1])?).is_err());
     assert!(grouped(&future.head(Some(3))).is_err());
     assert!(grouped(&df!("store"=>["a","a"], "promo"=>[0,1])?).is_err());
-    assert!(history
-        .lazy()
-        .select([forecast(&future)])
-        .collect()
-        .is_err());
+    assert!(
+        history
+            .lazy()
+            .select([forecast(&future)])
+            .collect()
+            .is_err()
+    );
     Ok(())
 }

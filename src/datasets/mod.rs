@@ -25,7 +25,7 @@
 
 mod cbf;
 
-pub use cbf::{cbf, LabeledDataset};
+pub use cbf::{LabeledDataset, cbf};
 
 /// How often a series is observed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -115,7 +115,7 @@ fn combined_diff_then_integrate_roundtrips() {
 /// series the model fits.
 #[test]
 fn differencing_agrees_with_public_transforms() {
-    use crate::transforms::{difference, seasonal_difference, Differencer, SeasonalDifferencer};
+    use crate::transforms::{Differencer, SeasonalDifferencer, difference, seasonal_difference};
     let y: Vec<f64> = (0..72)
         .map(|i| (i as f64 * 0.4).sin() * 3.0 + 0.02 * (i * i) as f64)
         .collect();

@@ -3,7 +3,7 @@
 
 use gannet::transforms::smoothing::loess;
 use gannet::transforms::{
-    seasonal_decompose, stl, DecomposeMode, SeasonalDecomposeOpts, SeasonalWindow, StlOpts,
+    DecomposeMode, SeasonalDecomposeOpts, SeasonalWindow, StlOpts, seasonal_decompose, stl,
 };
 use serde::Deserialize;
 use std::path::PathBuf;

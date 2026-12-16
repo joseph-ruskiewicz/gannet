@@ -28,14 +28,14 @@ use crate::error::{
 };
 use crate::error::{ClusteringError, DistanceError};
 use crate::models::clustering::{
-    kmeans as kmeans_core, kmedoids as kmedoids_core, kshape as kshape_core, KMeansFit, KMeansOpts,
-    KMedoidsFit, KMedoidsOpts, KShapeFit, KShapeOpts,
+    KMeansFit, KMeansOpts, KMedoidsFit, KMedoidsOpts, KShapeFit, KShapeOpts, kmeans as kmeans_core,
+    kmedoids as kmedoids_core, kshape as kshape_core,
 };
-use crate::stats::{pairwise_distances as pairwise_core, Metric};
+use crate::stats::{Metric, pairwise_distances as pairwise_core};
 use crate::transforms::smoothing::loess as loess_core;
 use crate::transforms::{
-    self as core, seasonal_decompose as sd_core, stl as stl_core, DecomposeMode, Decomposition,
-    Lambda, OutputDistribution, SeasonalDecomposeOpts, StlOpts,
+    self as core, DecomposeMode, Decomposition, Lambda, OutputDistribution, SeasonalDecomposeOpts,
+    StlOpts, seasonal_decompose as sd_core, stl as stl_core,
 };
 
 /// Errors from the Arrow compatibility adapters.

@@ -233,138 +233,146 @@ mod arm {
     /// `odd = [l2, l3]`.
     #[inline(always)]
     unsafe fn reduce(even: float64x2_t, odd: float64x2_t) -> f64 {
-        vaddvq_f64(vaddq_f64(even, odd))
+        unsafe { vaddvq_f64(vaddq_f64(even, odd)) }
     }
 
     #[target_feature(enable = "neon")]
     pub(super) unsafe fn diff_cubes_and_jumps(x: &[f64], jump: f64) -> (f64, usize) {
-        if x.len() < 2 {
-            return (0.0, 0);
+        unsafe {
+            if x.len() < 2 {
+                return (0.0, 0);
+            }
+            let (lead, trail) = (&x[1..], &x[..x.len() - 1]);
+            let jump_v = vdupq_n_f64(jump);
+            let (mut cubes0, mut cubes1) = (vdupq_n_f64(0.0), vdupq_n_f64(0.0));
+            let (mut jumps0, mut jumps1) = (vdupq_n_u64(0), vdupq_n_u64(0));
+            let (a, a_rest) = lead.as_chunks::<LANES>();
+            let (b, b_rest) = trail.as_chunks::<LANES>();
+            for (a, b) in a.iter().zip(b) {
+                let d0 = vsubq_f64(vld1q_f64(a.as_ptr()), vld1q_f64(b.as_ptr()));
+                let d1 = vsubq_f64(vld1q_f64(a.as_ptr().add(2)), vld1q_f64(b.as_ptr().add(2)));
+                cubes0 = vaddq_f64(cubes0, vmulq_f64(vmulq_f64(d0, d0), d0));
+                cubes1 = vaddq_f64(cubes1, vmulq_f64(vmulq_f64(d1, d1), d1));
+                // A true comparison is all ones, which is −1: subtract to count.
+                jumps0 = vsubq_u64(jumps0, vcgtq_f64(vabsq_f64(d0), jump_v));
+                jumps1 = vsubq_u64(jumps1, vcgtq_f64(vabsq_f64(d1), jump_v));
+            }
+            let mut sum = reduce(cubes0, cubes1);
+            let mut count = vaddvq_u64(vaddq_u64(jumps0, jumps1)) as usize;
+            for (a, b) in a_rest.iter().zip(b_rest) {
+                let d = a - b;
+                sum += d * d * d;
+                count += usize::from(d.abs() > jump);
+            }
+            (sum, count)
         }
-        let (lead, trail) = (&x[1..], &x[..x.len() - 1]);
-        let jump_v = vdupq_n_f64(jump);
-        let (mut cubes0, mut cubes1) = (vdupq_n_f64(0.0), vdupq_n_f64(0.0));
-        let (mut jumps0, mut jumps1) = (vdupq_n_u64(0), vdupq_n_u64(0));
-        let (a, a_rest) = lead.as_chunks::<LANES>();
-        let (b, b_rest) = trail.as_chunks::<LANES>();
-        for (a, b) in a.iter().zip(b) {
-            let d0 = vsubq_f64(vld1q_f64(a.as_ptr()), vld1q_f64(b.as_ptr()));
-            let d1 = vsubq_f64(vld1q_f64(a.as_ptr().add(2)), vld1q_f64(b.as_ptr().add(2)));
-            cubes0 = vaddq_f64(cubes0, vmulq_f64(vmulq_f64(d0, d0), d0));
-            cubes1 = vaddq_f64(cubes1, vmulq_f64(vmulq_f64(d1, d1), d1));
-            // A true comparison is all ones, which is −1: subtract to count.
-            jumps0 = vsubq_u64(jumps0, vcgtq_f64(vabsq_f64(d0), jump_v));
-            jumps1 = vsubq_u64(jumps1, vcgtq_f64(vabsq_f64(d1), jump_v));
-        }
-        let mut sum = reduce(cubes0, cubes1);
-        let mut count = vaddvq_u64(vaddq_u64(jumps0, jumps1)) as usize;
-        for (a, b) in a_rest.iter().zip(b_rest) {
-            let d = a - b;
-            sum += d * d * d;
-            count += usize::from(d.abs() > jump);
-        }
-        (sum, count)
     }
 
     #[target_feature(enable = "neon")]
     pub(super) unsafe fn ramp_sums(y: &[f64]) -> (f64, f64) {
-        let (mut plain0, mut plain1) = (vdupq_n_f64(0.0), vdupq_n_f64(0.0));
-        let (mut ramped0, mut ramped1) = (vdupq_n_f64(0.0), vdupq_n_f64(0.0));
-        let ramp: [f64; 4] = [1.0, 2.0, 3.0, 4.0];
-        let mut position0 = vld1q_f64(ramp.as_ptr());
-        let mut position1 = vld1q_f64(ramp.as_ptr().add(2));
-        let step = vdupq_n_f64(LANES as f64);
-        let (blocks, rest) = y.as_chunks::<LANES>();
-        for block in blocks {
-            let v0 = vld1q_f64(block.as_ptr());
-            let v1 = vld1q_f64(block.as_ptr().add(2));
-            plain0 = vaddq_f64(plain0, v0);
-            plain1 = vaddq_f64(plain1, v1);
-            ramped0 = vaddq_f64(ramped0, vmulq_f64(position0, v0));
-            ramped1 = vaddq_f64(ramped1, vmulq_f64(position1, v1));
-            position0 = vaddq_f64(position0, step);
-            position1 = vaddq_f64(position1, step);
+        unsafe {
+            let (mut plain0, mut plain1) = (vdupq_n_f64(0.0), vdupq_n_f64(0.0));
+            let (mut ramped0, mut ramped1) = (vdupq_n_f64(0.0), vdupq_n_f64(0.0));
+            let ramp: [f64; 4] = [1.0, 2.0, 3.0, 4.0];
+            let mut position0 = vld1q_f64(ramp.as_ptr());
+            let mut position1 = vld1q_f64(ramp.as_ptr().add(2));
+            let step = vdupq_n_f64(LANES as f64);
+            let (blocks, rest) = y.as_chunks::<LANES>();
+            for block in blocks {
+                let v0 = vld1q_f64(block.as_ptr());
+                let v1 = vld1q_f64(block.as_ptr().add(2));
+                plain0 = vaddq_f64(plain0, v0);
+                plain1 = vaddq_f64(plain1, v1);
+                ramped0 = vaddq_f64(ramped0, vmulq_f64(position0, v0));
+                ramped1 = vaddq_f64(ramped1, vmulq_f64(position1, v1));
+                position0 = vaddq_f64(position0, step);
+                position1 = vaddq_f64(position1, step);
+            }
+            let (mut sum, mut ramp) = (reduce(plain0, plain1), reduce(ramped0, ramped1));
+            let mut position = vgetq_lane_f64::<0>(position0);
+            for &v in rest {
+                sum += v;
+                ramp += position * v;
+                position += 1.0;
+            }
+            (sum, ramp)
         }
-        let (mut sum, mut ramp) = (reduce(plain0, plain1), reduce(ramped0, ramped1));
-        let mut position = vgetq_lane_f64::<0>(position0);
-        for &v in rest {
-            sum += v;
-            ramp += position * v;
-            position += 1.0;
-        }
-        (sum, ramp)
     }
 
     #[target_feature(enable = "neon")]
     pub(super) unsafe fn detrended_range(y: &[f64], slope: f64, intercept: f64) -> (f64, f64) {
-        let (slope_v, intercept_v) = (vdupq_n_f64(slope), vdupq_n_f64(intercept));
-        let (mut lo0, mut lo1) = (vdupq_n_f64(f64::INFINITY), vdupq_n_f64(f64::INFINITY));
-        let (mut hi0, mut hi1) = (
-            vdupq_n_f64(f64::NEG_INFINITY),
-            vdupq_n_f64(f64::NEG_INFINITY),
-        );
-        let ramp: [f64; 4] = [1.0, 2.0, 3.0, 4.0];
-        let mut position0 = vld1q_f64(ramp.as_ptr());
-        let mut position1 = vld1q_f64(ramp.as_ptr().add(2));
-        let step = vdupq_n_f64(LANES as f64);
-        let (blocks, rest) = y.as_chunks::<LANES>();
-        for block in blocks {
-            let fit0 = vaddq_f64(vmulq_f64(slope_v, position0), intercept_v);
-            let fit1 = vaddq_f64(vmulq_f64(slope_v, position1), intercept_v);
-            let r0 = vsubq_f64(vld1q_f64(block.as_ptr()), fit0);
-            let r1 = vsubq_f64(vld1q_f64(block.as_ptr().add(2)), fit1);
-            // The "number" forms return the other operand when one is NaN,
-            // which is what the scalar `if r < lo` does.
-            lo0 = vminnmq_f64(lo0, r0);
-            lo1 = vminnmq_f64(lo1, r1);
-            hi0 = vmaxnmq_f64(hi0, r0);
-            hi1 = vmaxnmq_f64(hi1, r1);
-            position0 = vaddq_f64(position0, step);
-            position1 = vaddq_f64(position1, step);
-        }
-        let mut lo = vminnmvq_f64(vminnmq_f64(lo0, lo1));
-        let mut hi = vmaxnmvq_f64(vmaxnmq_f64(hi0, hi1));
-        let mut position = vgetq_lane_f64::<0>(position0);
-        for &v in rest {
-            let r = v - (slope * position + intercept);
-            if r < lo {
-                lo = r;
+        unsafe {
+            let (slope_v, intercept_v) = (vdupq_n_f64(slope), vdupq_n_f64(intercept));
+            let (mut lo0, mut lo1) = (vdupq_n_f64(f64::INFINITY), vdupq_n_f64(f64::INFINITY));
+            let (mut hi0, mut hi1) = (
+                vdupq_n_f64(f64::NEG_INFINITY),
+                vdupq_n_f64(f64::NEG_INFINITY),
+            );
+            let ramp: [f64; 4] = [1.0, 2.0, 3.0, 4.0];
+            let mut position0 = vld1q_f64(ramp.as_ptr());
+            let mut position1 = vld1q_f64(ramp.as_ptr().add(2));
+            let step = vdupq_n_f64(LANES as f64);
+            let (blocks, rest) = y.as_chunks::<LANES>();
+            for block in blocks {
+                let fit0 = vaddq_f64(vmulq_f64(slope_v, position0), intercept_v);
+                let fit1 = vaddq_f64(vmulq_f64(slope_v, position1), intercept_v);
+                let r0 = vsubq_f64(vld1q_f64(block.as_ptr()), fit0);
+                let r1 = vsubq_f64(vld1q_f64(block.as_ptr().add(2)), fit1);
+                // The "number" forms return the other operand when one is NaN,
+                // which is what the scalar `if r < lo` does.
+                lo0 = vminnmq_f64(lo0, r0);
+                lo1 = vminnmq_f64(lo1, r1);
+                hi0 = vmaxnmq_f64(hi0, r0);
+                hi1 = vmaxnmq_f64(hi1, r1);
+                position0 = vaddq_f64(position0, step);
+                position1 = vaddq_f64(position1, step);
             }
-            if r > hi {
-                hi = r;
+            let mut lo = vminnmvq_f64(vminnmq_f64(lo0, lo1));
+            let mut hi = vmaxnmvq_f64(vmaxnmq_f64(hi0, hi1));
+            let mut position = vgetq_lane_f64::<0>(position0);
+            for &v in rest {
+                let r = v - (slope * position + intercept);
+                if r < lo {
+                    lo = r;
+                }
+                if r > hi {
+                    hi = r;
+                }
+                position += 1.0;
             }
-            position += 1.0;
+            (lo, hi)
         }
-        (lo, hi)
     }
 
     #[target_feature(enable = "neon")]
     pub(super) unsafe fn detrended_energy(y: &[f64], slope: f64, intercept: f64) -> f64 {
-        let (slope_v, intercept_v) = (vdupq_n_f64(slope), vdupq_n_f64(intercept));
-        let (mut energy0, mut energy1) = (vdupq_n_f64(0.0), vdupq_n_f64(0.0));
-        let ramp: [f64; 4] = [1.0, 2.0, 3.0, 4.0];
-        let mut position0 = vld1q_f64(ramp.as_ptr());
-        let mut position1 = vld1q_f64(ramp.as_ptr().add(2));
-        let step = vdupq_n_f64(LANES as f64);
-        let (blocks, rest) = y.as_chunks::<LANES>();
-        for block in blocks {
-            let fit0 = vaddq_f64(vmulq_f64(slope_v, position0), intercept_v);
-            let fit1 = vaddq_f64(vmulq_f64(slope_v, position1), intercept_v);
-            let r0 = vsubq_f64(vld1q_f64(block.as_ptr()), fit0);
-            let r1 = vsubq_f64(vld1q_f64(block.as_ptr().add(2)), fit1);
-            energy0 = vaddq_f64(energy0, vmulq_f64(r0, r0));
-            energy1 = vaddq_f64(energy1, vmulq_f64(r1, r1));
-            position0 = vaddq_f64(position0, step);
-            position1 = vaddq_f64(position1, step);
+        unsafe {
+            let (slope_v, intercept_v) = (vdupq_n_f64(slope), vdupq_n_f64(intercept));
+            let (mut energy0, mut energy1) = (vdupq_n_f64(0.0), vdupq_n_f64(0.0));
+            let ramp: [f64; 4] = [1.0, 2.0, 3.0, 4.0];
+            let mut position0 = vld1q_f64(ramp.as_ptr());
+            let mut position1 = vld1q_f64(ramp.as_ptr().add(2));
+            let step = vdupq_n_f64(LANES as f64);
+            let (blocks, rest) = y.as_chunks::<LANES>();
+            for block in blocks {
+                let fit0 = vaddq_f64(vmulq_f64(slope_v, position0), intercept_v);
+                let fit1 = vaddq_f64(vmulq_f64(slope_v, position1), intercept_v);
+                let r0 = vsubq_f64(vld1q_f64(block.as_ptr()), fit0);
+                let r1 = vsubq_f64(vld1q_f64(block.as_ptr().add(2)), fit1);
+                energy0 = vaddq_f64(energy0, vmulq_f64(r0, r0));
+                energy1 = vaddq_f64(energy1, vmulq_f64(r1, r1));
+                position0 = vaddq_f64(position0, step);
+                position1 = vaddq_f64(position1, step);
+            }
+            let mut sum = reduce(energy0, energy1);
+            let mut position = vgetq_lane_f64::<0>(position0);
+            for &v in rest {
+                let r = v - (slope * position + intercept);
+                sum += r * r;
+                position += 1.0;
+            }
+            sum
         }
-        let mut sum = reduce(energy0, energy1);
-        let mut position = vgetq_lane_f64::<0>(position0);
-        for &v in rest {
-            let r = v - (slope * position + intercept);
-            sum += r * r;
-            position += 1.0;
-        }
-        sum
     }
 }
 

@@ -1,4 +1,4 @@
-use crate::{arima_with_predictors, ArimaOpts};
+use crate::{ArimaOpts, arima_with_predictors};
 use polars::prelude::*;
 use std::collections::HashMap;
 

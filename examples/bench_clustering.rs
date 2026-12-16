@@ -27,11 +27,11 @@
 use std::time::Instant;
 
 use gannet::models::clustering::{
-    dba_with_init, kmeans, kmedoids, kmedoids_precomputed, kshape, BarycenterOpts, KMeansOpts,
-    KMedoidsInit, KMedoidsOpts, KShapeOpts,
+    BarycenterOpts, KMeansOpts, KMedoidsInit, KMedoidsOpts, KShapeOpts, dba_with_init, kmeans,
+    kmedoids, kmedoids_precomputed, kshape,
 };
-use gannet::stats::{dtw_with_window, pairwise_distances, Metric};
-use serde_json::{json, Map, Value};
+use gannet::stats::{Metric, dtw_with_window, pairwise_distances};
+use serde_json::{Map, Value, json};
 
 fn get_usize(job: &Map<String, Value>, key: &str, default: usize) -> usize {
     job.get(key)

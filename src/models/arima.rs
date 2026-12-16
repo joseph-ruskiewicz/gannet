@@ -10,7 +10,7 @@
 
 use crate::error::ArimaError;
 use crate::models::forecaster::{
-    validate_alpha, validate_predictors, ForecastInputError, ForecastResult,
+    ForecastInputError, ForecastResult, validate_alpha, validate_predictors,
 };
 use crate::stats::distributions::interval_z;
 use crate::validation::check_finite;
@@ -21,7 +21,7 @@ pub(crate) mod lbfgs;
 pub(crate) mod nelder_mead;
 mod transform;
 
-pub use auto::{auto_arima, AutoArimaOpts};
+pub use auto::{AutoArimaOpts, auto_arima};
 
 /// Estimation method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

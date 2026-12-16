@@ -786,11 +786,13 @@ mod fft {
     impl Cv for C {
         #[inline(always)]
         unsafe fn load(p: *const C) -> Self {
-            *p
+            unsafe { *p }
         }
         #[inline(always)]
         unsafe fn store(self, p: *mut C) {
-            *p = self;
+            unsafe {
+                *p = self;
+            }
         }
         #[inline(always)]
         fn add(self, o: Self) -> Self {
@@ -827,7 +829,7 @@ mod fft {
 
     #[cfg(target_arch = "aarch64")]
     mod arm {
-        use super::{Cv, C};
+        use super::{C, Cv};
         use core::arch::aarch64::*;
 
         /// A complex number as `[re, im]` in one NEON register.
@@ -840,11 +842,11 @@ mod fft {
         impl Cv for Neon {
             #[inline(always)]
             unsafe fn load(p: *const C) -> Self {
-                Neon(vld1q_f64(p.cast()))
+                unsafe { Neon(vld1q_f64(p.cast())) }
             }
             #[inline(always)]
             unsafe fn store(self, p: *mut C) {
-                vst1q_f64(p.cast(), self.0)
+                unsafe { vst1q_f64(p.cast(), self.0) }
             }
             #[inline(always)]
             fn add(self, o: Self) -> Self {
@@ -886,14 +888,18 @@ mod fft {
 
         #[inline(always)]
         unsafe fn flip_lane0(v: float64x2_t) -> float64x2_t {
-            let sign = vcombine_u64(vcreate_u64(1 << 63), vcreate_u64(0));
-            vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(v), sign))
+            unsafe {
+                let sign = vcombine_u64(vcreate_u64(1 << 63), vcreate_u64(0));
+                vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(v), sign))
+            }
         }
 
         #[inline(always)]
         unsafe fn flip_lane1(v: float64x2_t) -> float64x2_t {
-            let sign = vcombine_u64(vcreate_u64(0), vcreate_u64(1 << 63));
-            vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(v), sign))
+            unsafe {
+                let sign = vcombine_u64(vcreate_u64(0), vcreate_u64(1 << 63));
+                vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(v), sign))
+            }
         }
     }
 
@@ -1048,18 +1054,20 @@ mod fft {
     /// and `tw` must hold `2 · len / 3` values.
     #[inline(always)]
     unsafe fn pass3<V: Cv>(data: &mut [C], len: usize, tw: &[C]) {
-        let m = len / 3;
-        debug_assert!(data.len().is_multiple_of(len) && tw.len() >= 2 * m);
-        let w = tw.as_ptr();
-        for chunk in data.chunks_exact_mut(len) {
-            let p = chunk.as_mut_ptr();
-            for k in 0..m {
-                let t1 = V::load(p.add(k + m)).mul(V::load(w.add(2 * k)));
-                let t2 = V::load(p.add(k + 2 * m)).mul(V::load(w.add(2 * k + 1)));
-                let [x0, x1, x2] = dft3(V::load(p.add(k)), t1, t2);
-                x0.store(p.add(k));
-                x1.store(p.add(k + m));
-                x2.store(p.add(k + 2 * m));
+        unsafe {
+            let m = len / 3;
+            debug_assert!(data.len().is_multiple_of(len) && tw.len() >= 2 * m);
+            let w = tw.as_ptr();
+            for chunk in data.chunks_exact_mut(len) {
+                let p = chunk.as_mut_ptr();
+                for k in 0..m {
+                    let t1 = V::load(p.add(k + m)).mul(V::load(w.add(2 * k)));
+                    let t2 = V::load(p.add(k + 2 * m)).mul(V::load(w.add(2 * k + 1)));
+                    let [x0, x1, x2] = dft3(V::load(p.add(k)), t1, t2);
+                    x0.store(p.add(k));
+                    x1.store(p.add(k + m));
+                    x2.store(p.add(k + 2 * m));
+                }
             }
         }
     }
@@ -1070,20 +1078,22 @@ mod fft {
     /// As [`pass3`], with `len` a multiple of 4 and `3 · len / 4` twiddles.
     #[inline(always)]
     unsafe fn pass4<V: Cv>(data: &mut [C], len: usize, tw: &[C]) {
-        let m = len / 4;
-        debug_assert!(data.len().is_multiple_of(len) && tw.len() >= 3 * m);
-        let w = tw.as_ptr();
-        for chunk in data.chunks_exact_mut(len) {
-            let p = chunk.as_mut_ptr();
-            for k in 0..m {
-                let t1 = V::load(p.add(k + m)).mul(V::load(w.add(3 * k)));
-                let t2 = V::load(p.add(k + 2 * m)).mul(V::load(w.add(3 * k + 1)));
-                let t3 = V::load(p.add(k + 3 * m)).mul(V::load(w.add(3 * k + 2)));
-                let [x0, x1, x2, x3] = dft4(V::load(p.add(k)), t1, t2, t3);
-                x0.store(p.add(k));
-                x1.store(p.add(k + m));
-                x2.store(p.add(k + 2 * m));
-                x3.store(p.add(k + 3 * m));
+        unsafe {
+            let m = len / 4;
+            debug_assert!(data.len().is_multiple_of(len) && tw.len() >= 3 * m);
+            let w = tw.as_ptr();
+            for chunk in data.chunks_exact_mut(len) {
+                let p = chunk.as_mut_ptr();
+                for k in 0..m {
+                    let t1 = V::load(p.add(k + m)).mul(V::load(w.add(3 * k)));
+                    let t2 = V::load(p.add(k + 2 * m)).mul(V::load(w.add(3 * k + 1)));
+                    let t3 = V::load(p.add(k + 3 * m)).mul(V::load(w.add(3 * k + 2)));
+                    let [x0, x1, x2, x3] = dft4(V::load(p.add(k)), t1, t2, t3);
+                    x0.store(p.add(k));
+                    x1.store(p.add(k + m));
+                    x2.store(p.add(k + 2 * m));
+                    x3.store(p.add(k + 3 * m));
+                }
             }
         }
     }
@@ -1094,19 +1104,21 @@ mod fft {
     /// As [`pass3`], with `len` a multiple of 5 and `4 · len / 5` twiddles.
     #[inline(always)]
     unsafe fn pass5<V: Cv>(data: &mut [C], len: usize, tw: &[C]) {
-        let m = len / 5;
-        debug_assert!(data.len().is_multiple_of(len) && tw.len() >= 4 * m);
-        let w = tw.as_ptr();
-        for chunk in data.chunks_exact_mut(len) {
-            let p = chunk.as_mut_ptr();
-            for k in 0..m {
-                let t1 = V::load(p.add(k + m)).mul(V::load(w.add(4 * k)));
-                let t2 = V::load(p.add(k + 2 * m)).mul(V::load(w.add(4 * k + 1)));
-                let t3 = V::load(p.add(k + 3 * m)).mul(V::load(w.add(4 * k + 2)));
-                let t4 = V::load(p.add(k + 4 * m)).mul(V::load(w.add(4 * k + 3)));
-                let x = dft5(V::load(p.add(k)), t1, t2, t3, t4);
-                for (q, v) in x.into_iter().enumerate() {
-                    v.store(p.add(k + q * m));
+        unsafe {
+            let m = len / 5;
+            debug_assert!(data.len().is_multiple_of(len) && tw.len() >= 4 * m);
+            let w = tw.as_ptr();
+            for chunk in data.chunks_exact_mut(len) {
+                let p = chunk.as_mut_ptr();
+                for k in 0..m {
+                    let t1 = V::load(p.add(k + m)).mul(V::load(w.add(4 * k)));
+                    let t2 = V::load(p.add(k + 2 * m)).mul(V::load(w.add(4 * k + 1)));
+                    let t3 = V::load(p.add(k + 3 * m)).mul(V::load(w.add(4 * k + 2)));
+                    let t4 = V::load(p.add(k + 4 * m)).mul(V::load(w.add(4 * k + 3)));
+                    let x = dft5(V::load(p.add(k)), t1, t2, t3, t4);
+                    for (q, v) in x.into_iter().enumerate() {
+                        v.store(p.add(k + q * m));
+                    }
                 }
             }
         }
@@ -1149,30 +1161,33 @@ mod fft {
         step: usize,
         offs: &[u32],
     ) {
-        debug_assert!(out.len() == p * offs.len());
-        debug_assert!(offs
-            .iter()
-            .all(|&o| first + o as usize * stride + (p - 1) * step < input.len()));
-        let src = input.as_ptr().add(first);
-        let dst = out.as_mut_ptr();
-        macro_rules! each_leaf {
-            ($n:literal, $dft:expr) => {
-                for (i, &o) in offs.iter().enumerate() {
-                    let s = src.add(o as usize * stride);
-                    let x: [V; $n] = core::array::from_fn(|j| V::load(s.add(j * step)));
-                    for (q, v) in $dft(x).into_iter().enumerate() {
-                        v.store(dst.add($n * i + q));
+        unsafe {
+            debug_assert!(out.len() == p * offs.len());
+            debug_assert!(
+                offs.iter()
+                    .all(|&o| first + o as usize * stride + (p - 1) * step < input.len())
+            );
+            let src = input.as_ptr().add(first);
+            let dst = out.as_mut_ptr();
+            macro_rules! each_leaf {
+                ($n:literal, $dft:expr_2021) => {
+                    for (i, &o) in offs.iter().enumerate() {
+                        let s = src.add(o as usize * stride);
+                        let x: [V; $n] = core::array::from_fn(|j| V::load(s.add(j * step)));
+                        for (q, v) in $dft(x).into_iter().enumerate() {
+                            v.store(dst.add($n * i + q));
+                        }
                     }
-                }
-            };
-        }
-        match p {
-            2 => each_leaf!(2, |x: [V; 2]| dft2(x[0], x[1])),
-            3 => each_leaf!(3, |x: [V; 3]| dft3(x[0], x[1], x[2])),
-            4 => each_leaf!(4, |x: [V; 4]| dft4(x[0], x[1], x[2], x[3])),
-            5 => each_leaf!(5, |x: [V; 5]| dft5(x[0], x[1], x[2], x[3], x[4])),
-            8 => each_leaf!(8, dft8),
-            _ => each_leaf!(16, dft16),
+                };
+            }
+            match p {
+                2 => each_leaf!(2, |x: [V; 2]| dft2(x[0], x[1])),
+                3 => each_leaf!(3, |x: [V; 3]| dft3(x[0], x[1], x[2])),
+                4 => each_leaf!(4, |x: [V; 4]| dft4(x[0], x[1], x[2], x[3])),
+                5 => each_leaf!(5, |x: [V; 5]| dft5(x[0], x[1], x[2], x[3], x[4])),
+                8 => each_leaf!(8, dft8),
+                _ => each_leaf!(16, dft16),
+            }
         }
     }
 
@@ -1186,28 +1201,30 @@ mod fft {
     /// `m / 2 + 1` values.
     #[inline(always)]
     unsafe fn unpack_real<V: Cv>(z: &mut [C], post: &[C]) {
-        let m = z.len() - 1;
-        debug_assert!(post.len() > m / 2);
-        let z0 = z[0];
-        z[0] = C::new(z0.re + z0.im, 0.0);
-        z[m] = C::new(z0.re - z0.im, 0.0);
-        let p = z.as_mut_ptr();
-        let w = post.as_ptr();
-        let mut k = 1;
-        while 2 * k < m {
-            let a = V::load(p.add(k));
-            let b = V::load(p.add(m - k)).conj();
-            let s = a.add(b).scale(0.5);
-            let t = a.sub(b).mul(V::load(w.add(k)));
-            s.sub(t).store(p.add(k));
-            s.add(t).conj().store(p.add(m - k));
-            k += 1;
-        }
-        if 2 * k == m {
-            let a = z[k];
-            let s = Cv::scale(a.add(Cv::conj(a)), 0.5);
-            let t = Cv::mul(a.sub(Cv::conj(a)), post[k]);
-            z[k] = s.sub(t);
+        unsafe {
+            let m = z.len() - 1;
+            debug_assert!(post.len() > m / 2);
+            let z0 = z[0];
+            z[0] = C::new(z0.re + z0.im, 0.0);
+            z[m] = C::new(z0.re - z0.im, 0.0);
+            let p = z.as_mut_ptr();
+            let w = post.as_ptr();
+            let mut k = 1;
+            while 2 * k < m {
+                let a = V::load(p.add(k));
+                let b = V::load(p.add(m - k)).conj();
+                let s = a.add(b).scale(0.5);
+                let t = a.sub(b).mul(V::load(w.add(k)));
+                s.sub(t).store(p.add(k));
+                s.add(t).conj().store(p.add(m - k));
+                k += 1;
+            }
+            if 2 * k == m {
+                let a = z[k];
+                let s = Cv::scale(a.add(Cv::conj(a)), 0.5);
+                let t = Cv::mul(a.sub(Cv::conj(a)), post[k]);
+                z[k] = s.sub(t);
+            }
         }
     }
 
@@ -1220,30 +1237,32 @@ mod fft {
     /// must hold `m / 2 + 1` values.
     #[inline(always)]
     unsafe fn pack_real<V: Cv>(x: &[C], z: &mut [C], post: &[C]) {
-        let m = z.len();
-        debug_assert!(x.len() == m + 1 && post.len() > m / 2);
-        // A real series has a real mean and a real Nyquist bin.
-        let (x0, xm) = (x[0].re, x[m].re);
-        z[0] = C::new(0.5 * (x0 + xm), -0.5 * (x0 - xm));
-        let src = x.as_ptr();
-        let dst = z.as_mut_ptr();
-        let w = post.as_ptr();
-        let mut k = 1;
-        while 2 * k < m {
-            let a = V::load(src.add(k));
-            let b = V::load(src.add(m - k)).conj();
-            let s = a.add(b).scale(0.5);
-            // (i/2)·conj(w^k) is minus the conjugate of post[k].
-            let t = a.sub(b).mul(V::load(w.add(k)).conj());
-            s.sub(t).conj().store(dst.add(k));
-            s.add(t).store(dst.add(m - k));
-            k += 1;
-        }
-        if 2 * k == m {
-            let a = x[k];
-            let s = Cv::scale(a.add(Cv::conj(a)), 0.5);
-            let t = Cv::mul(a.sub(Cv::conj(a)), Cv::conj(post[k]));
-            z[k] = Cv::conj(s.sub(t));
+        unsafe {
+            let m = z.len();
+            debug_assert!(x.len() == m + 1 && post.len() > m / 2);
+            // A real series has a real mean and a real Nyquist bin.
+            let (x0, xm) = (x[0].re, x[m].re);
+            z[0] = C::new(0.5 * (x0 + xm), -0.5 * (x0 - xm));
+            let src = x.as_ptr();
+            let dst = z.as_mut_ptr();
+            let w = post.as_ptr();
+            let mut k = 1;
+            while 2 * k < m {
+                let a = V::load(src.add(k));
+                let b = V::load(src.add(m - k)).conj();
+                let s = a.add(b).scale(0.5);
+                // (i/2)·conj(w^k) is minus the conjugate of post[k].
+                let t = a.sub(b).mul(V::load(w.add(k)).conj());
+                s.sub(t).conj().store(dst.add(k));
+                s.add(t).store(dst.add(m - k));
+                k += 1;
+            }
+            if 2 * k == m {
+                let a = x[k];
+                let s = Cv::scale(a.add(Cv::conj(a)), 0.5);
+                let t = Cv::mul(a.sub(Cv::conj(a)), Cv::conj(post[k]));
+                z[k] = Cv::conj(s.sub(t));
+            }
         }
     }
 
@@ -1270,7 +1289,7 @@ mod fft {
 
     /// Runs `$f::<V>($args)` with `V` picked by `$isa`.
     macro_rules! dispatch {
-        ($isa:expr, $f:ident($($arg:expr),*)) => {
+        ($isa:expr_2021, $f:ident($($arg:expr_2021),*)) => {
             match $isa {
                 Isa::Scalar => $f::<C>($($arg),*),
                 #[cfg(target_arch = "aarch64")]

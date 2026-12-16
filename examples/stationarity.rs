@@ -11,7 +11,7 @@
 //!
 //!   cargo run --release --example stationarity
 
-use gannet::diagnostics::{kpss, ndiffs, nsdiffs, seasonal_strength, KpssRegression};
+use gannet::diagnostics::{KpssRegression, kpss, ndiffs, nsdiffs, seasonal_strength};
 
 fn main() {
     // ── Build three series with a deterministic noise generator. ────

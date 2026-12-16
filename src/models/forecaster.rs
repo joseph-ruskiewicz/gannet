@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn interval_levels_are_consistent_across_models() {
-        use crate::models::{arima, holt_winters, theta, ArimaOpts, HoltWintersOpts, ThetaOpts};
+        use crate::models::{ArimaOpts, HoltWintersOpts, ThetaOpts, arima, holt_winters, theta};
         let y: Vec<_> = (0..50).map(|i| 4.0 + (i as f64).sin()).collect();
         let fits: Vec<Box<dyn Forecaster>> = vec![
             Box::new(arima(&y, ArimaOpts::new(1, 0, 0)).unwrap()),

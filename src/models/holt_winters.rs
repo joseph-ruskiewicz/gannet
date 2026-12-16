@@ -27,7 +27,7 @@ use crate::models::arima::nelder_mead;
 use crate::models::forecaster::ForecastResult;
 use crate::stats::distributions::{interval_z, valid_alpha};
 use crate::transforms::decomposition::DecomposeMode;
-use crate::validation::{check_finite, check_positive, InputIssue};
+use crate::validation::{InputIssue, check_finite, check_positive};
 
 /// Options for [`holt_winters`].
 #[derive(Debug, Clone)]
@@ -949,11 +949,7 @@ pub fn auto_holt_winters(
     let sse_at = |params: [f64; 4]| -> f64 {
         let mut state = start.clone();
         let sse = run(y, &spec, params, &mut state, None);
-        if sse.is_finite() {
-            sse
-        } else {
-            BAD
-        }
+        if sse.is_finite() { sse } else { BAD }
     };
 
     let mut best = expand(
@@ -1248,18 +1244,21 @@ mod tests {
         assert!(f.variance.iter().all(|v| v.is_nan()));
         let fit = holt_winters(&[1.0, 2.0, 4.0, 3.0], HoltWintersOpts::new(0.5)).unwrap();
         for alpha in [0.0, 1.0, -0.5, f64::NAN] {
-            assert!(fit
-                .forecast_with_intervals(2, alpha)
-                .lower
-                .iter()
-                .all(|v| v.is_nan()));
+            assert!(
+                fit.forecast_with_intervals(2, alpha)
+                    .lower
+                    .iter()
+                    .all(|v| v.is_nan())
+            );
         }
         let empty = holt_winters(&[], HoltWintersOpts::new(0.5)).unwrap();
-        assert!(empty
-            .forecast_with_intervals(2, 0.05)
-            .variance
-            .iter()
-            .all(|v| v.is_nan()));
+        assert!(
+            empty
+                .forecast_with_intervals(2, 0.05)
+                .variance
+                .iter()
+                .all(|v| v.is_nan())
+        );
     }
 
     #[test]

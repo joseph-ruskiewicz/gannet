@@ -349,11 +349,7 @@ pub fn try_pinball_loss(
     }
     Ok(mean_of(actual, forecast, |a, p| {
         let d = a - p;
-        if d >= 0.0 {
-            q * d
-        } else {
-            (q - 1.0) * d
-        }
+        if d >= 0.0 { q * d } else { (q - 1.0) * d }
     }))
 }
 

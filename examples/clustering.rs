@@ -13,11 +13,11 @@
 //!   cargo run --release --example clustering
 
 use gannet::models::clustering::{
-    adjusted_rand_index, dba, euclidean_barycenter, kmedoids_precomputed, silhouette_score,
-    BarycenterOpts,
+    BarycenterOpts, adjusted_rand_index, dba, euclidean_barycenter, kmedoids_precomputed,
+    silhouette_score,
 };
-use gannet::stats::{pairwise_distances, Metric};
-use gannet::{kmeans, kmedoids, kshape, KMeansOpts, KMedoidsOpts, KShapeOpts};
+use gannet::stats::{Metric, pairwise_distances};
+use gannet::{KMeansOpts, KMedoidsOpts, KShapeOpts, kmeans, kmedoids, kshape};
 
 /// xorshift64, mapped to [0, 1).
 struct Rng(u64);
@@ -186,7 +186,7 @@ fn main() {
     let bumps: Vec<&Vec<f64>> = series
         .iter()
         .zip(&classes)
-        .filter(|(_, &c)| c == 0)
+        .filter(|&(_, &c)| c == 0)
         .map(|(s, _)| s)
         .collect();
     let mean = euclidean_barycenter(&bumps).unwrap();

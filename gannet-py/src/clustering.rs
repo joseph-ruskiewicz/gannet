@@ -14,7 +14,7 @@ use numpy::{
 use pyo3::prelude::*;
 
 use crate::core::{self, ClusterFit, ClusterSpec};
-use crate::{value_error, Array};
+use crate::{Array, value_error};
 
 /// Series handed over from Python.
 enum Collection<'py> {

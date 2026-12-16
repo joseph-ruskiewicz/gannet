@@ -29,6 +29,31 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  msrv:
+    name: Minimum Rust ${{ matrix.rust }} (${{ matrix.build }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rust: "1.88.0"
+            build: library and Arrow
+            args: --features arrow,datasets
+          - rust: "1.91.0"
+            build: all features
+            args: --all-features
+          - rust: "1.95.0"
+            build: Python bindings
+            args: --manifest-path gannet-py/Cargo.toml
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        if: matrix.build == 'Python bindings'
+        with:
+          python-version: "3.12"
+      - run: rustup toolchain install ${{ matrix.rust }} --profile minimal
+      - run: cargo +${{ matrix.rust }} check --lib ${{ matrix.args }}
+
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

@@ -25,7 +25,7 @@ use crate::transforms::impute::try_linear_interpolate;
 use crate::transforms::smoothing::loess::{
     local_poly_fit_at_xf64_weighted, loess_compute_with_jump, loess_compute_with_jump_weighted,
 };
-use crate::validation::{check_finite, check_positive, has_non_finite, InputIssue};
+use crate::validation::{InputIssue, check_finite, check_positive, has_non_finite};
 
 /// Cleveland 1990 STL.
 ///
@@ -226,11 +226,7 @@ pub fn stl(y: &[f64], opts: StlOpts) -> Result<Decomposition, StlError> {
 /// Smallest odd integer >= x.
 fn next_odd_ceil(x: f64) -> usize {
     let n = x.ceil() as usize;
-    if n % 2 == 0 {
-        (n + 1).max(1)
-    } else {
-        n.max(1)
-    }
+    if n % 2 == 0 { (n + 1).max(1) } else { n.max(1) }
 }
 
 /// Valid (non-padded) moving average. Input length n, output length

@@ -29,8 +29,8 @@
 use approx::assert_relative_eq;
 use gannet::error::HoltWintersError;
 use gannet::models::{
-    auto_holt_winters, holt_winters, AutoHoltWintersOpts, DecomposeMode, HoltWintersFit,
-    HoltWintersOpts,
+    AutoHoltWintersOpts, DecomposeMode, HoltWintersFit, HoltWintersOpts, auto_holt_winters,
+    holt_winters,
 };
 
 // ============================================================================

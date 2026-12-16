@@ -20,27 +20,27 @@ pub use crate::transforms::decomposition::DecomposeMode;
 #[allow(deprecated)]
 pub use arima::arima_with_exog;
 pub use arima::{
-    arima, arima_with_predictors, auto_arima, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts,
+    ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts, arima, arima_with_predictors, auto_arima,
 };
 pub use backtest::{
-    backtest, backtest_with_intervals, backtest_with_predictors, Backtest, BacktestError,
-    BacktestFold,
+    Backtest, BacktestError, BacktestFold, backtest, backtest_with_intervals,
+    backtest_with_predictors,
 };
-pub use baselines::{drift, historic_average, naive, seasonal_naive, Baseline, BaselineFit};
+pub use baselines::{Baseline, BaselineFit, drift, historic_average, naive, seasonal_naive};
 pub use clustering::{
-    kmeans, kmedoids, kshape, KMeansFit, KMeansOpts, KMedoidsFit, KMedoidsInit, KMedoidsOpts,
-    KShapeFit, KShapeOpts,
+    KMeansFit, KMeansOpts, KMedoidsFit, KMedoidsInit, KMedoidsOpts, KShapeFit, KShapeOpts, kmeans,
+    kmedoids, kshape,
 };
-pub use composite::{stl_forecast, StlForecast};
-pub use croston::{croston, CrostonFit, CrostonOpts, CrostonVariant};
+pub use composite::{StlForecast, stl_forecast};
+pub use croston::{CrostonFit, CrostonOpts, CrostonVariant, croston};
 pub use forecaster::{ForecastInputError, ForecastResult, Forecaster};
 pub use holt_winters::{
-    auto_holt_winters, holt_winters, AutoHoltWintersOpts, HoltWintersFit, HoltWintersOpts,
+    AutoHoltWintersOpts, HoltWintersFit, HoltWintersOpts, auto_holt_winters, holt_winters,
 };
 #[allow(deprecated)]
 pub use regressors::lag_regression_with_exog;
 pub use regressors::{
-    lag_regression, lag_regression_with_predictors, lasso, linear_regression, ridge,
-    LagRegressionFit, LagRegressionOpts, Penalty, RegressionFit, RegressionOpts,
+    LagRegressionFit, LagRegressionOpts, Penalty, RegressionFit, RegressionOpts, lag_regression,
+    lag_regression_with_predictors, lasso, linear_regression, ridge,
 };
-pub use theta::{dynamic_theta, theta, ThetaFit, ThetaOpts};
+pub use theta::{ThetaFit, ThetaOpts, dynamic_theta, theta};

@@ -6,7 +6,7 @@ use super::barycenters::{shape_centroid, znorm};
 use super::rng::Rng;
 use super::{check_k, fill_empty, members_of, plus_plus};
 use crate::error::{ClusteringError, DistanceError};
-use crate::stats::{check_collection, Metric, Prepared, Xcorr};
+use crate::stats::{Metric, Prepared, Xcorr, check_collection};
 
 /// Options for [`kshape`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

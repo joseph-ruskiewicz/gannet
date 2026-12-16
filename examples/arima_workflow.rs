@@ -10,7 +10,7 @@
 //!
 //!   cargo run --release --example arima_workflow
 
-use gannet::{arima, auto_arima, ArimaMethod, ArimaOpts, AutoArimaOpts};
+use gannet::{ArimaMethod, ArimaOpts, AutoArimaOpts, arima, auto_arima};
 
 fn main() {
     // ── Simulate ARIMA(1, 1, 1): random walk with AR/MA noise on the

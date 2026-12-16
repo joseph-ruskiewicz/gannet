@@ -47,11 +47,18 @@ the shared SIMD kernel instead of the scalar rayon fallback.
 
 ## Toolchain
 
-`gannet` builds on stable Rust (MSRV is whatever the latest
-`thiserror` and `rayon` require — currently 1.74). No nightly
-features, no BLAS, no C deps. The SIMD kernels in `transforms` and
-`loess_batch` use hand-rolled `core::arch` intrinsics (`unsafe`
-inside the dispatch boundary, runtime-gated on CPUID).
+The development version uses Rust 2024. The minimum supported Rust
+version (MSRV) depends on the features you build.
+
+| Build | Minimum Rust |
+| --- | --- |
+| Core, default features, `datasets` and `arrow` | 1.88 |
+| `polars` or `polars-lazy` | 1.91 |
+| Python bindings from source | 1.95 |
+
+The default build uses `slice::as_chunks` in catch22. Polars 0.54.4
+uses `strict_abs`, and the Python build depends on `sysinfo` 0.39.6.
+Prebuilt Python wheels don't require a Rust toolchain.
 
 ## Verifying the install
 

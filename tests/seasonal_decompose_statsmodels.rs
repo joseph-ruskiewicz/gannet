@@ -9,7 +9,7 @@
 //! pandas indices, or custom filters are not portable to our API.
 
 use gannet::error::SeasonalDecomposeError;
-use gannet::transforms::{seasonal_decompose, DecomposeMode, SeasonalDecomposeOpts};
+use gannet::transforms::{DecomposeMode, SeasonalDecomposeOpts, seasonal_decompose};
 
 const DATA: [f64; 32] = [
     -50.0, 175.0, 149.0, 214.0, 247.0, 237.0, 225.0, 329.0, 729.0, 809.0, 530.0, 489.0, 540.0,

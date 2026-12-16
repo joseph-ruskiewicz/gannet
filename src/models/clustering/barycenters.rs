@@ -23,8 +23,8 @@ use rayon::prelude::*;
 use crate::error::{ClusteringError, DistanceError};
 use crate::models::arima::lbfgs;
 use crate::stats::{
-    check_collection, check_values, dtw_sq_bounded, soft_dtw_grad, soft_dtw_unchecked, Aligner,
-    Metric, Prepared, Xcorr,
+    Aligner, Metric, Prepared, Xcorr, check_collection, check_values, dtw_sq_bounded,
+    soft_dtw_grad, soft_dtw_unchecked,
 };
 
 /// Series handled per parallel task. Fixed, so results do not depend on

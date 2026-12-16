@@ -15,7 +15,7 @@
 //! building block: it turns a series into lag columns and an aligned
 //! target, for use with [`linear_regression`] or any other model.
 
-use super::linear::{lasso, linear_regression, ridge, RegressionFit, RegressionOpts};
+use super::linear::{RegressionFit, RegressionOpts, lasso, linear_regression, ridge};
 use crate::error::RegressionError;
 use crate::models::forecaster::ForecastResult;
 use crate::stats::distributions::{interval_z, valid_alpha};
