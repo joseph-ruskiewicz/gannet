@@ -1,7 +1,7 @@
 //! Generated checks of public API contracts. Run with cargo test --test properties.
 use gannet::metrics::{coverage, mae, rmse, smape};
 use gannet::splitters::{ExpandingWindowSplit, SlidingWindowSplit};
-use gannet::{MinMaxScaler, SeasonalDifferencer, StandardScaler};
+use gannet::{stl, DecomposeMode, MinMaxScaler, SeasonalDifferencer, StandardScaler, StlOpts};
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
 
@@ -65,6 +65,47 @@ proptest! {
         let (history, future) = z.split_at(z.len() - horizon);
         prop_assert_eq!(diff.inverse_transform(history), &y[..cutoff]);
         prop_assert_eq!(diff.inverse_forecast(future), &y[cutoff..]);
+    }
+
+    #[test]
+    fn stl_components_reconstruct_each_observation(
+        (period, samples) in (2u32..=24).prop_flat_map(|period| {
+            (Just(period), series(2 * period as usize..145))
+        }),
+    ) {
+        for mode in [DecomposeMode::Additive, DecomposeMode::Multiplicative] {
+            let y = match mode {
+                DecomposeMode::Additive => samples.clone(),
+                // Multiplicative STL works on the log scale and needs positive data.
+                DecomposeMode::Multiplicative => samples.iter().map(|x| (x / 500.0).exp()).collect(),
+            };
+            let d = stl(&y, StlOpts::new(period).with_mode(mode)).unwrap();
+            prop_assert_eq!(d.trend.len(), y.len());
+            prop_assert_eq!(d.seasonal.len(), y.len());
+            prop_assert_eq!(d.residual.len(), y.len());
+            for (i, &sample) in y.iter().enumerate() {
+                let restored = match mode {
+                    DecomposeMode::Additive => d.trend[i] + d.seasonal[i] + d.residual[i],
+                    DecomposeMode::Multiplicative => d.trend[i] * d.seasonal[i] * d.residual[i],
+                };
+                prop_assert!((restored - sample).abs() <= 1e-10 * sample.abs().max(1.0),
+                    "{:?}, period {}, index {}: {} vs {}", mode, period, i, restored, sample);
+            }
+        }
+    }
+
+    #[cfg(feature = "spectral")]
+    #[test]
+    fn real_fft_round_trip_preserves_length_and_samples(y in series(1..514)) {
+        use gannet::stats::{irfft, rfft};
+        let bins = rfft(&y);
+        prop_assert_eq!(bins.len(), y.len() / 2 + 1);
+        let restored = irfft(&bins, y.len());
+        prop_assert_eq!(restored.len(), y.len());
+        for (i, (&actual, &expected)) in restored.iter().zip(&y).enumerate() {
+            prop_assert!((actual - expected).abs() < 1e-9,
+                "length {}, index {}: {} vs {}", y.len(), i, actual, expected);
+        }
     }
 
     #[test]

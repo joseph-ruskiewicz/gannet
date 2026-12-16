@@ -417,11 +417,16 @@ independent of statsmodels.
 ## Property tests
 
 Run `cargo test --test properties` to check metric bounds, reversible
-transforms, window splits and forecasts on generated inputs. With the
-`models` feature disabled, the forecast checks are skipped.
+transforms, additive and multiplicative STL reconstruction, and window
+splits on generated inputs. The `models` feature adds forecast checks,
+and `spectral` adds real FFT round trips.
+
+Run `cargo test --lib simd_scaling_matches_scalar` to compare centering,
+standardization and min-max scaling against scalar reference code.
+This exercises the CPU path selected on the current machine.
 
 For a longer run, use `PROPTEST_CASES=4096 cargo test --test properties`.
-If a property fails, proptest saves the seed in `tests/properties.regressions`.
+If an integration property fails, proptest saves the seed in `tests/properties.regressions`.
 Commit that file with the fix so future runs replay the failing case.
 
 ## Benchmarks

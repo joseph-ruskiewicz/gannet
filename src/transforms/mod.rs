@@ -717,6 +717,7 @@ pub(crate) mod simd_impl {
 mod tests {
     use super::*;
     use approx::assert_relative_eq;
+    use proptest::prelude::*;
 
     #[test]
     fn center_subtracts_mean() {
@@ -782,6 +783,20 @@ mod tests {
                     (a - b).abs()
                 );
             }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn simd_scaling_matches_scalar(
+            y in prop::collection::vec(
+                prop_oneof![9 => -100.0f64..100.0, 1 => Just(f64::NAN)],
+                0..=129,
+            )
+        ) {
+            parity_check(&super::scalar::center(&y), &center(&y), "center");
+            parity_check(&super::scalar::standardize(&y), &standardize(&y), "standardize");
+            parity_check(&super::scalar::min_max_scale(&y), &min_max_scale(&y), "min_max");
         }
     }
 
