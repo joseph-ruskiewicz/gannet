@@ -414,6 +414,16 @@ LOESS internals, so component-wise drift is on the order of a few units on
 AirPassengers. The reconstruction identity is checked tightly and is
 independent of statsmodels.
 
+## Property tests
+
+Run `cargo test --test properties` to check metric bounds, reversible
+transforms, window splits and forecasts on generated inputs. With the
+`models` feature disabled, the forecast checks are skipped.
+
+For a longer run, use `PROPTEST_CASES=4096 cargo test --test properties`.
+If a property fails, proptest saves the seed in `tests/properties.regressions`.
+Commit that file with the fix so future runs replay the failing case.
+
 ## Benchmarks
 
 Wall-clock per call, median of warmed runs, on **Apple M2 Pro / macOS**
