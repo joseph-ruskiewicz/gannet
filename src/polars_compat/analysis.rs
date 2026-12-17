@@ -225,7 +225,7 @@ pub fn catch24(input: Expr) -> Expr {
 
 macro_rules! forecasts {
     ($($name:ident($($arg:ident:$ty:ty),*)),* $(,)?) => {$(
-        #[doc=concat!("Forecast means per group using [`crate::",stringify!($name),"`].")]
+        #[doc=concat!("Forecast means per group using [`fn@crate::",stringify!($name),"`].")]
         pub fn $name(input:Expr,$($arg:$ty,)* steps:usize)->Expr{
             map(input,move |y|Ok(crate::$name(y,$($arg.clone()),*)?.forecast(steps)))
         }
