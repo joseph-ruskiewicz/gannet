@@ -126,6 +126,10 @@ name = "polars_gaps"
 required-features = ["polars"]
 
 [[example]]
+name = "polars_decomposition"
+required-features = ["polars-lazy"]
+
+[[example]]
 name = "polars_forecast"
 required-features = ["polars-lazy"]
 

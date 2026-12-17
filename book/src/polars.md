@@ -20,6 +20,46 @@ with 20 keeps all four hours in the series before exponential smoothing.
 {{#include ../../examples/polars_gaps.rs}}
 ```
 
+## Lazy decomposition
+
+Enable `polars-lazy` for the `GannetExpr` methods. Each expression
+accepts the same options as the corresponding slice function.
+
+```toml
+[dependencies]
+gannet = { version = "0.1", default-features = false, features = ["polars-lazy"] }
+polars = { version = "0.54", default-features = false, features = ["lazy", "dtype-struct"] }
+```
+
+Sort each series by time first. Periods count observations, so fill in
+missing timestamps before fitting. For hourly data, each site needs at
+least 336 observations to fit a weekly period of 168.
+
+```rust
+{{#include ../../examples/polars_decomposition.rs}}
+```
+
+Use `select` for one series. Use `over` to keep rows aligned when groups
+are interleaved. For a list of structs per site, use a grouped aggregation
+instead of a window.
+
+```rust,no_run
+let grouped = history.lazy().group_by([col("site")]).agg([
+    col("demand").stl(StlOpts::new(24)).alias("daily"),
+    col("demand").mstl(MstlOpts::new(&[24, 168])).alias("multi"),
+]).collect()?;
+```
+
+STL and `seasonal_decompose` return `trend`, `seasonal` and `residual`.
+MSTL returns `trend`, one `seasonal_<period>` field per distinct period
+in ascending order, then `residual`. For the additive model, sum the
+components to reconstruct demand. For multiplicative mode, multiply them.
+
+The lazy expressions cast numeric inputs to Float64. Nulls and non-finite
+values fail by default. Set `.with_missing(Missing::Interpolate)` on the
+options to fill gaps within each group. The residual stays NaN at each
+imputed position. A group that is too short fails the query.
+
 ## Lazy ARIMA forecasts
 
 Enable Gannet's `polars-lazy` feature and import `GannetExpr`. Sort the

@@ -45,7 +45,7 @@ Everything ships in one crate, and Cargo features choose the parts:
 | `spectral` | yes | `gannet::stats` | Periodogram, Welch PSD, and FFT helpers. Pulls in `realfft`. |
 | `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `models`. |
 | `polars` | no | `gannet::polars_compat` | Polars adapters. Turns on `models`. |
-| `polars-lazy` | no | `gannet::polars_compat::GannetExpr` | Lazy ARIMA forecasts in Polars queries. Enables `polars` and `models`. |
+| `polars-lazy` | no | `gannet::polars_compat::GannetExpr` | Lazy STL, MSTL, classical decomposition and ARIMA forecasts. Enables `polars` and `models`. |
 | `datasets` | no | `gannet::datasets` | Small classic series (AirPassengers, CO2, sunspots, lynx, Nile) and a labeled generator, compiled into the crate. |
 
 `gannet::transforms` (scalers, power transforms, differencing, LOESS,
@@ -158,6 +158,7 @@ cargo run --no-default-features --features spectral --example spectral_cycle
 cargo run --no-default-features --features datasets --example decomposition
 cargo run --no-default-features --features arrow --example arrow_loess
 cargo run --no-default-features --features polars --example polars_gaps
+cargo run --no-default-features --features polars-lazy --example polars_decomposition
 cargo run --no-default-features --features polars-lazy --example polars_forecast
 ```
 
@@ -172,6 +173,7 @@ cargo run --no-default-features --features polars-lazy --example polars_forecast
 | `models,datasets` | `holt_winters`, `box_cox_workflow` | Forecast AirPassengers and back-transform prediction intervals |
 | `arrow` | [`arrow_loess`](examples/arrow_loess.rs) | Smooth two sensor columns while preserving the record batch schema |
 | `polars` | [`polars_gaps`](examples/polars_gaps.rs) | Interpolate a missing reading before exponential smoothing |
+| `polars-lazy` | [`polars_decomposition`](examples/polars_decomposition.rs) | Separate daily and weekly demand at each site |
 | `polars-lazy` | [`polars_forecast`](examples/polars_forecast.rs) | Forecast three days of demand and read the mean from a struct column |
 
 With default features enabled, `cargo run --features datasets --example holt_winters`
@@ -413,7 +415,27 @@ When both `polars` and `arrow` features are on, `loess_batch` routes
 through the shared SIMD batched-LOESS kernel; with just `polars`, it
 falls back to rayon-over-columns scalar LOESS.
 
-### Lazy ARIMA forecasts
+### Lazy decomposition and forecasting
+
+With `polars-lazy`, use `.stl(...)` for one period, `.mstl(...)` for
+multiple periods, or `.seasonal_decompose(...)` for classical decomposition.
+For hourly observations ordered by time within each site, this window
+keeps the original row order and fits each site separately.
+
+```rust
+use gannet::{MstlOpts, polars_compat::GannetExpr};
+use polars::prelude::*;
+
+let parts = col("demand")
+    .mstl(MstlOpts::new(&[24, 168]))
+    .over([col("site")])?
+    .alias("parts");
+let out = history.lazy().with_column(parts).collect()?;
+```
+
+The `parts` struct contains `trend`, `seasonal_24`, `seasonal_168` and
+`residual`. For one list per site, put the decomposition directly inside
+`.group_by([col("site")]).agg(...)` and omit `.over(...)`.
 
 For a lazy query, enable `polars-lazy` and import `gannet::polars_compat::GannetExpr`.
 Keep rows in time order within each series. The [forecast example](examples/polars_forecast.rs)

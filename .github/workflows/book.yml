@@ -6,6 +6,7 @@ on:
     paths:
       - 'book/**'
       - 'examples/arrow_loess.rs'
+      - 'examples/polars_decomposition.rs'
       - 'examples/polars_forecast.rs'
       - 'examples/polars_gaps.rs'
       - 'examples/spectral_cycle.rs'

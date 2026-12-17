@@ -2,23 +2,6 @@ use crate::{ArimaOpts, arima_with_predictors};
 use polars::prelude::*;
 use std::collections::HashMap;
 
-/// Gannet methods on Polars expressions. Sort history before fitting.
-pub trait GannetExpr {
-    /// Configure a model fitted separately to each group.
-    fn arima(self, opts: ArimaOpts) -> ArimaExpr;
-}
-
-impl GannetExpr for Expr {
-    fn arima(self, opts: ArimaOpts) -> ArimaExpr {
-        ArimaExpr {
-            inputs: vec![self],
-            opts,
-            future: DataFrame::default(),
-            group: None,
-        }
-    }
-}
-
 /// A lazy ARIMA forecast. The default prediction interval is 95%.
 #[must_use]
 pub struct ArimaExpr {
@@ -83,6 +66,15 @@ impl Schedules {
 }
 
 impl ArimaExpr {
+    pub(super) fn new(input: Expr, opts: ArimaOpts) -> Self {
+        Self {
+            inputs: vec![input],
+            opts,
+            future: DataFrame::default(),
+            group: None,
+        }
+    }
+
     /// Match the grouping column in history to the same column in the
     /// future frame. Use the same key type and one row per forecast step.
     pub fn group_by(mut self, key: impl Into<PlSmallStr>) -> Self {
