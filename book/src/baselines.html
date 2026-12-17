@@ -1,0 +1,86 @@
+<h1 id="baselines-naive-seasonal-naive-drift-mean"><a class="header" href="#baselines-naive-seasonal-naive-drift-mean">Baseline forecasts</a></h1>
+<p class="intro">Compare simple forecasts before fitting a more complex model.</p>
+<p>Four forecasts that take no tuning and almost no time. Fit one before
+anything else. If a bigger model can't beat it on held-out data, the
+bigger model isn't worth running.</p>
+<p>They live in <code>gannet::models::baselines</code> and need the <code>models</code> feature,
+which is on by default.</p>
+<div class="table-wrapper"><table><thead><tr><th>Function</th><th>Forecast for step <code>h</code></th><th>Use it when</th></tr></thead><tbody>
+<tr><td><code>naive(y)</code></td><td>the last value</td><td>the series wanders with no clear trend or season</td></tr>
+<tr><td><code>seasonal_naive(y, period)</code></td><td>the value one season earlier</td><td>the series has a seasonal pattern</td></tr>
+<tr><td><code>drift(y)</code></td><td>the last value plus <code>h</code> × the average change</td><td>the series trends</td></tr>
+<tr><td><code>historic_average(y)</code></td><td>the mean of the series</td><td>the series is stationary</td></tr>
+</tbody></table>
+</div>
+<h2 id="forecasting"><a class="header" href="#forecasting">Forecasting</a></h2>
+<div data-example="forecasting">
+<pre><code class="language-rust">use gannet::seasonal_naive;
+
+let y = [10.0, 20.0, 30.0, 11.0, 21.0, 31.0];
+let fit = seasonal_naive(&amp;y, 3).unwrap();
+assert_eq!(fit.forecast(4), [11.0, 21.0, 31.0, 11.0]);</code></pre>
+</div>
+<p>Each function returns a <code>BaselineFit</code>:</p>
+<ul>
+<li><code>fitted</code> holds the in-sample one-step forecasts, the same length as
+the input. It's <code>NaN</code> where the method has nothing to go on yet: the
+first point for <code>naive</code> and <code>drift</code>, the first season for
+<code>seasonal_naive</code>.</li>
+<li><code>residuals</code> is <code>y − fitted</code>.</li>
+<li><code>sigma</code> is the residual standard deviation.</li>
+<li><code>slope</code> is the average change per step. It's zero unless you called
+<code>drift</code>.</li>
+<li><code>method</code> says which baseline it is.</li>
+</ul>
+<h2 id="prediction-intervals"><a class="header" href="#prediction-intervals">Prediction intervals</a></h2>
+<div data-example="prediction-intervals">
+<pre><code class="language-rust">use gannet::drift;
+
+let fit = drift(&amp;y).unwrap();
+let f = fit.forecast_with_intervals(12, 0.05); // 95% intervals
+for h in 0..12 {
+    println!("{:.1}  [{:.1}, {:.1}]", f.mean[h], f.lower[h], f.upper[h]);
+}</code></pre>
+</div>
+<p><code>forecast_with_intervals(steps, alpha)</code> returns the same
+<code>ForecastResult</code> that ARIMA does: <code>mean</code>, <code>variance</code>, <code>lower</code>, and
+<code>upper</code>. The standard error at step <code>h</code> is <code>sigma</code> times:</p>
+<div class="table-wrapper"><table><thead><tr><th>Method</th><th>Multiplier</th></tr></thead><tbody>
+<tr><td>naive</td><td><code>√h</code></td></tr>
+<tr><td>seasonal naive</td><td><code>√(⌊(h − 1) / period⌋ + 1)</code></td></tr>
+<tr><td>drift</td><td><code>√(h · (1 + h / (n − 1)))</code></td></tr>
+<tr><td>historic average</td><td><code>√(1 + 1/n)</code></td></tr>
+</tbody></table>
+</div>
+<p>The intervals assume uncorrelated, normal residuals with constant
+variance. Check that with the <a href="./residual_tests.html">residual tests</a>
+before leaning on them.</p>
+<h2 id="scoring-a-model-against-a-baseline"><a class="header" href="#scoring-a-model-against-a-baseline">Scoring a model against a baseline</a></h2>
+<p><code>mase</code> in <a href="./metrics.html"><code>gannet::metrics</code></a> does this in one
+number: it divides a forecast's error by the in-sample error of the
+naive (or seasonal naive) forecast. Below 1 beats the baseline.</p>
+<p>To compare on held-out data directly:</p>
+<div data-example="scoring-a-model-against-a-baseline">
+<pre><code class="language-rust">use gannet::metrics::mae;
+use gannet::splitters::expanding_window_split;
+use gannet::{auto_arima, seasonal_naive, AutoArimaOpts};
+
+let (mut base, mut model) = (0.0, 0.0);
+let folds = expanding_window_split(y.len(), 120, 12);
+for fold in &amp;folds {
+    let (train, test) = fold.slices(&amp;y);
+    base += mae(test, &amp;seasonal_naive(train, 12).unwrap().forecast(test.len()));
+    let opts = AutoArimaOpts::seasonal(12);
+    model += mae(test, &amp;auto_arima(train, opts).unwrap().forecast(test.len()));
+}
+println!("seasonal naive {:.3}, auto_arima {:.3}", base / folds.len() as f64, model / folds.len() as f64);</code></pre>
+</div>
+<h2 id="errors"><a class="header" href="#errors">Errors</a></h2>
+<p>Every function returns <code>Err(BaselineError)</code> for a series that's too
+short (fewer than 2 points, or no more than <code>period</code> points for
+<code>seasonal_naive</code>), a <code>period</code> of zero, or a non-finite value.</p>
+<h2 id="reference"><a class="header" href="#reference">Reference</a></h2>
+<p>The formulas are from Hyndman &amp; Athanasopoulos, <em>Forecasting:
+Principles and Practice</em>, section 5.2. Forecasts, <code>sigma</code>, and
+intervals match statsforecast's <code>Naive</code>, <code>SeasonalNaive</code>,
+<code>RandomWalkWithDrift</code>, and <code>HistoricAverage</code>.</p>

@@ -678,3 +678,7 @@ pub use time::TimeExpr;
 #[cfg(feature = "polars-lazy")]
 #[cfg_attr(docsrs, doc(cfg(feature = "polars-lazy")))]
 pub use transforms::Transform;
+
+#[cfg(feature = "polars-lazy")]
+#[cfg_attr(docsrs, doc(cfg(feature = "polars-lazy")))]
+pub mod analysis;

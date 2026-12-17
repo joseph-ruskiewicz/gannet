@@ -22,6 +22,7 @@
 //! first period from that level (additive: `y - mean`; multiplicative:
 //! `y / mean`). Multiplicative mode requires strictly positive `y`.
 
+pub mod ets;
 use crate::error::HoltWintersError;
 use crate::models::arima::nelder_mead;
 use crate::models::forecaster::ForecastResult;

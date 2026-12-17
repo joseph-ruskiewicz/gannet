@@ -1,0 +1,212 @@
+<h1 id="time-series-cross-validation"><a class="header" href="#time-series-cross-validation">Time-series cross-validation</a></h1>
+<p class="intro">Move the training window forward and test on unseen observations.</p>
+<p>Ordinary k-fold cross-validation shuffles rows, so a model can train
+on the future and test on the past. The splitters in
+<code>gannet::splitters</code> keep time order: each fold trains on one stretch
+of the series and tests on the stretch right after it. They're always
+built, with no Cargo features needed.</p>
+<h2 id="expanding-window"><a class="header" href="#expanding-window">Expanding window</a></h2>
+<p>The training set starts at the first observation and grows at each
+fold. This is rolling-origin evaluation, and it mirrors how you'd use
+a forecaster: refit on everything so far, then forecast ahead.</p>
+<pre><code class="language-text">initial_train = 4, horizon = 2, n = 10
+
+fold 0   T T T T x x . . . .
+fold 1   T T T T T T x x . .
+fold 2   T T T T T T T T x x        T = train, x = test
+</code></pre>
+<div data-example="expanding-window">
+<strong>Rust</strong>
+<pre><code class="language-rust">use gannet::metrics::mase;
+use gannet::splitters::ExpandingWindowSplit;
+use gannet::{arima, ArimaOpts};
+
+let cv = ExpandingWindowSplit::new(48, 12);   // 48 to start, forecast 12
+
+let mut scores = Vec::new();
+for fold in cv.split(y.len()) {
+    let (train, test) = fold.slices(&amp;y);
+    let fit = arima(train, ArimaOpts::new(1, 1, 1)).unwrap();
+    scores.push(mase(test, &amp;fit.forecast(test.len()), train, 12));
+}
+let cv_mase = scores.iter().sum::&lt;f64&gt;() / scores.len() as f64;</code></pre>
+<strong>Python</strong>
+<pre><code class="language-python">import numpy as np
+import gannet_ts as gt
+
+scores = []
+for train, test in gt.expanding_window_split(y, 48, 12):   # 48 to start, forecast 12
+    fc = gt.arima_forecast(y[train], 12, order=(1, 1, 1))
+    scores.append(gt.mase(y[test], fc.mean, y[train], period=12))
+cv_mase = np.mean(scores)
+</code></pre>
+</div>
+<h2 id="sliding-window"><a class="header" href="#sliding-window">Sliding window</a></h2>
+<p>The training set keeps a fixed length and slides forward, dropping the
+oldest points. Use it when old data stops being relevant, or to keep
+the fitting cost the same at every fold.</p>
+<pre><code class="language-text">train_size = 4, horizon = 2, n = 10
+
+fold 0   T T T T x x . . . .
+fold 1   . . T T T T x x . .
+fold 2   . . . . T T T T x x
+</code></pre>
+<div data-example="sliding-window">
+<strong>Rust</strong>
+<pre><code class="language-rust">use gannet::splitters::SlidingWindowSplit;
+
+let cv = SlidingWindowSplit::new(48, 12);</code></pre>
+<strong>Python</strong>
+<pre><code class="language-python">folds = gt.sliding_window_split(y, 48, 12)
+</code></pre>
+</div>
+<h2 id="one-call-shorthand"><a class="header" href="#one-call-shorthand">One-call shorthand</a></h2>
+<p>If the defaults suit you (step equal to the horizon, no gap), skip the
+struct:</p>
+<div data-example="one-call-shorthand">
+<pre><code class="language-rust">use gannet::splitters::{expanding_window_split, sliding_window_split};
+
+for fold in expanding_window_split(y.len(), 48, 12) {
+    let (train, test) = fold.slices(&amp;y);
+}
+
+let folds = sliding_window_split(y.len(), 48, 12);</code></pre>
+</div>
+<p>The arguments are the series length, the training size, and the
+horizon. These return the same folds as
+<code>ExpandingWindowSplit::new(48, 12).split(y.len())</code> and its sliding
+twin.</p>
+<h2 id="step-and-gap"><a class="header" href="#step-and-gap">Step and gap</a></h2>
+<p>Both splitters take the same two extra settings:</p>
+<div data-example="step-and-gap">
+<strong>Rust</strong>
+<pre><code class="language-rust">let cv = ExpandingWindowSplit::new(48, 12)
+    .with_step(1)    // move one point per fold: many overlapping folds
+    .with_gap(2);    // skip 2 points between train and test</code></pre>
+<strong>Python</strong>
+<pre><code class="language-python">folds = gt.expanding_window_split(
+    y, 48, 12,
+    step=1,   # move one point per fold: many overlapping folds
+    gap=2,    # skip 2 points between train and test
+)
+</code></pre>
+</div>
+<p><code>step</code> is how far the split point moves between folds. It defaults to
+the horizon, so the test windows sit end to end. A smaller step gives
+more folds, and their test windows overlap, so the fold scores are
+correlated.</p>
+<p><code>gap</code> skips points between the end of training and the start of
+testing. Set it when the newest observations aren't in hand at
+forecast time, such as data that arrives two periods late.</p>
+<h2 id="backtesting-a-model"><a class="header" href="#backtesting-a-model">Backtesting a model</a></h2>
+<p><code>backtest</code> runs the whole loop: it refits a model on each fold's
+training range, forecasts the test range, and keeps the forecasts next
+to what happened. It needs the <code>models</code> feature.</p>
+<div data-example="backtesting-a-model">
+<strong>Rust</strong>
+<pre><code class="language-rust">use gannet::metrics::{mae, rmse};
+use gannet::splitters::ExpandingWindowSplit;
+use gannet::{backtest, backtest_with_intervals, theta, ThetaOpts};
+
+let cv = ExpandingWindowSplit::new(48, 12);
+
+let bt = backtest(&amp;y, cv.split_iter(y.len()), |train| theta(train, ThetaOpts::new()))?;
+let per_fold = bt.scores(mae);              // one score per fold
+let overall = bt.mean_score(rmse);
+let by_lead = bt.scores_by_lead(mae);       // (steps from training cutoff, score)
+
+let bt = backtest_with_intervals(&amp;y, cv.split_iter(y.len()), 0.05, |train| {
+    theta(train, ThetaOpts::new())
+})?;
+let hit_rate = bt.coverage();               // want about 0.95
+let interval_score = bt.winkler_score();
+</code></pre>
+<strong>Python</strong>
+<pre><code class="language-python">import gannet_ts as gt
+
+bt = gt.backtest(y, "theta", horizon=12, initial_train=48)
+per_fold = bt.scores("mae")               # one score per fold
+overall = bt.mean_score("rmse")
+by_step = bt.scores_by_horizon("mae")     # entry h: position h + 1 in the test window
+
+bt = gt.backtest(y, "theta", horizon=12, initial_train=48, level=95)
+hit_rate = bt.coverage()                  # want about 0.95
+interval_score = bt.winkler_score()
+</code></pre>
+<p>The model is a name, with its settings as keyword arguments. A fit
+error raises <code>ValueError</code>.</p>
+<strong>Python + Polars</strong>
+<pre><code class="language-python">import polars as pl
+import gannet_ts.polars as gp
+
+bt = (
+    df.group_by("store")
+    .agg(bt=gp.backtest("sales", "theta", horizon=12, initial_train=48, level=95))
+    .explode("bt")
+    .unnest("bt")
+)
+# store | fold | step | lead | actual | forecast | lower | upper
+
+per_fold = bt.group_by("store", "fold").agg(mae=gp.mae("actual", "forecast"))
+overall = bt.group_by("store").agg(rmse=gp.rmse("actual", "forecast"))
+by_lead = bt.group_by("lead").agg(mae=gp.mae("actual", "forecast"))
+hit_rate = bt.group_by("store").agg(coverage=gp.coverage("actual", "lower", "upper"))
+</code></pre>
+<p>One backtest runs per group, and Polars works on the groups in
+parallel. Pass <code>by</code> and <code>every</code> to label each row with its timestamp.</p>
+</div>
+<p>The closure takes the training slice and returns any fitted model that
+implements <code>Forecaster</code>: ARIMA, Holt-Winters, Theta, a baseline, or an
+<code>stl_forecast</code>. A plain function such as <code>drift</code> works too. The first
+fit error ends the run as <code>BacktestError::Fit</code>. Invalid predictors return
+<code>BacktestError::Predictors</code>.</p>
+<p><code>scores</code> and <code>mean_score</code> take any metric of <code>(actual, forecast)</code>. For
+one with more arguments, pass a closure:
+<code>bt.scores(|a, f| mase(a, f, &amp;train, 12))</code>. Each fold's <code>actual</code>,
+<code>forecast</code>, and <code>split</code> are in <code>bt.folds</code> if you want to score them
+another way.</p>
+<p>For custom Rust splits, both ranges must be nonempty and satisfy
+<code>train.start &lt; train.end &lt;= test.start &lt; test.end &lt;= y.len()</code>.
+<code>BacktestError::InvalidSplit</code> identifies the zero-based fold, its ranges
+and the series length. Earlier folds may already have run.</p>
+<p>A custom forecaster must return exactly <code>test.end - train.end</code> values
+for each output, including the mean, variance and both interval bounds
+when requested. <code>BacktestError::ForecastLength</code> identifies the fold,
+output, expected length and actual length.</p>
+<p>With a gap, the model still forecasts from the end of its training
+data. The forecasts that land in the gap are dropped, so each kept
+forecast is the right number of steps ahead.</p>
+<p>For ARIMAX, pass predictors aligned to the full series. The fitting closure
+receives each fold’s training rows. Forecasting uses future columns from the
+training cutoff through the test end, including any gap.</p>
+<div data-example="backtesting-a-model-2">
+<pre><code class="language-rust">use gannet::{arima_with_predictors, backtest_with_predictors, ArimaOpts};
+let cv = ExpandingWindowSplit::new(48, 12).with_gap(2);
+let bt = backtest_with_predictors(&amp;y, &amp;[&amp;x], cv.split_iter(y.len()), Some(0.05),
+    |train, columns| arima_with_predictors(train, columns, ArimaOpts::new(1, 0, 0)))?;
+</code></pre>
+</div>
+<p><code>scores_by_horizon</code> groups by test-window position. Use <code>scores_by_lead</code>
+to pool by distance from training when folds have gaps.</p>
+<h2 id="what-split-returns"><a class="header" href="#what-split-returns">What <code>split</code> returns</a></h2>
+<p><code>split(n)</code> takes the series length and returns a <code>Vec&lt;Split&gt;</code>,
+earliest fold first. A <code>Split</code> holds two index ranges, <code>train</code> and
+<code>test</code>, and <code>fold.slices(&amp;y)</code> turns them into slices. The ranges work
+on anything indexed like the series, so you can slice predictor
+columns with the same fold:</p>
+<div data-example="what-split-returns">
+<strong>Rust</strong>
+<pre><code class="language-rust">for fold in ExpandingWindowSplit::new(48, 12).split(y.len()) {
+    let (y_train, y_test) = fold.slices(&amp;y);
+    let (x_train, x_test) = fold.slices(&amp;x);
+}</code></pre>
+<strong>Python</strong>
+<pre><code class="language-python">for train, test in gt.expanding_window_split(y, 48, 12):
+    y_train, y_test = y[train], y[test]   # train and test are slices
+    x_train, x_test = x[train], x[test]
+</code></pre>
+</div>
+<p>Only folds with a full horizon of test points come back, so a few
+observations at the end can go unused. A series too short for one fold
+gives an empty list. <code>split</code> panics if the training size, horizon, or
+step is zero.</p>

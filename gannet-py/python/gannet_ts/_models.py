@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Union
 
@@ -11,8 +11,9 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from gannet_ts import _internal, _metrics, _spec
-from gannet_ts._common import Array, Forecast, _series
+from gannet_ts._common import Array, Forecast, _flat, _matrix, _series
 from gannet_ts._spec import Model, ModelLike
+from gannet_ts._stats import LjungBoxResult
 
 Metric = Union[str, Callable[[np.ndarray, np.ndarray], float]]
 
@@ -21,20 +22,41 @@ def _forecast(y: ArrayLike, spec: _spec.Spec, steps: int, level: float) -> Forec
     return Forecast(*_internal.forecast(_series(y), json.dumps(spec), steps, level))
 
 
+def _design(data: ArrayLike | None, rows: int, name: str) -> tuple[Array, int]:
+    if data is None:
+        return np.empty(0, dtype=np.float64), 0
+    x = _matrix(data)
+    if x.shape[0] != rows:
+        raise ValueError(f"{name} needs {rows} rows, got {x.shape[0]}")
+    if not x.shape[1]:
+        raise ValueError(f"{name} needs at least one column")
+    if not np.isfinite(x).all():
+        raise ValueError(f"{name} contains a non-finite value")
+    return _flat(x), x.shape[1]
+
+
 def forecast(
-    y: ArrayLike, steps: int, model: ModelLike, /, *, level: float = 95.0, **params: Any
+    y: ArrayLike, steps: int, model: ModelLike, /, *, level: float = 95.0,
+    predictors: ArrayLike | None = None, future_predictors: ArrayLike | None = None,
+    **params: Any,
 ) -> Forecast:
     """Fit ``model`` and forecast ``steps`` ahead.
 
     ``model`` is a name with its settings as keyword arguments, or a
     :class:`Model`: ``forecast(y, 12, "theta", period=12)``. The named
     functions (:func:`arima_forecast`, :func:`theta_forecast`, ...) do
-    the same with the settings spelled out.
+    the same with the settings spelled out. For ARIMAX, pass
+    ``predictors`` and ``future_predictors`` as in :func:`arima_forecast`.
 
     ``level`` is the coverage of the prediction interval, in percent.
     Croston has no interval, so its ``lower`` and ``upper`` are NaN.
     """
-    return _forecast(y, _spec.model_spec(model, params), steps, level)
+    if predictors is not None or future_predictors is not None:
+        if predictors is None or future_predictors is None:
+            raise ValueError("predictors and future_predictors go together")
+        fitted = fit(y, model, predictors=predictors, **params)
+        return fitted.forecast(steps, level=level, future_predictors=future_predictors)
+    return _forecast(y, _spec.forecast_spec(model, params, steps), steps, level)
 
 
 class Fit:
@@ -49,7 +71,8 @@ class Fit:
       ``ar``, ``ma``, ``seasonal_ar``, ``seasonal_ma``, and
       ``intercept``, each with standard errors under ``*_se``, then
       ``sigma2``, ``log_likelihood``, ``aic``, ``aicc``, ``bic``, and
-      ``n_obs``.
+      ``n_obs``. With predictors, ``beta`` and ``beta_se`` hold the
+      regression coefficients and standard errors in input column order.
     - ``holt_winters``: the weights ``alpha``, ``beta``, ``gamma``, and
       ``phi``, the final ``level``, ``trend``, and ``seasonal`` states,
       and ``sse``.
@@ -78,16 +101,26 @@ class Fit:
         #: The observations minus ``fitted``.
         self.residuals: np.ndarray = inner.residuals()
 
-    def forecast(self, steps: int, *, level: float = 95.0) -> Forecast:
-        """Forecast ``steps`` ahead without refitting. Croston has no
-        interval, so its ``lower`` and ``upper`` are NaN."""
-        return Forecast(*self._inner.forecast(int(steps), float(level)))
+    def forecast(
+        self, steps: int, *, level: float = 95.0, future_predictors: ArrayLike | None = None
+    ) -> Forecast:
+        """Forecast without refitting. An ARIMAX fit needs one row of
+        future predictors per step, in training column order. Croston
+        returns NaN for both interval bounds."""
+        future, count = _design(future_predictors, steps, "future_predictors")
+        return Forecast(*self._inner.forecast(int(steps), float(level), future, count))
+
+    def ljung_box(self, lags: int) -> LjungBoxResult:
+        """Test ARIMA residuals after warmup, adjusting for fitted coefficients."""
+        return LjungBoxResult(*self._inner.ljung_box(lags))
 
     def __repr__(self) -> str:
         return f"Fit(model={self.model!r}, n={len(self.fitted)})"
 
 
-def fit(y: ArrayLike, model: ModelLike, /, **params: Any) -> Fit:
+def fit(
+    y: ArrayLike, model: ModelLike, /, *, predictors: ArrayLike | None = None, **params: Any
+) -> Fit:
     """Fit ``model`` and keep the result.
 
     Use this in place of :func:`forecast` to see what a model
@@ -100,10 +133,13 @@ def fit(y: ArrayLike, model: ModelLike, /, **params: Any) -> Fit:
         f.forecast(12)
 
     ``model`` is a name with its settings as keyword arguments, or a
-    :class:`Model`. See :class:`Fit` for what each model reports.
+    :class:`Model`. For fixed-order ARIMA, pass historical ``predictors``
+    with one row per observation. See :class:`Fit` for the fitted parameters.
     """
     spec = _spec.model_spec(model, params)
-    return Fit(spec["model"], _internal.fit_model(_series(y), json.dumps(spec)))
+    values = _series(y)
+    history, count = _design(predictors, len(values), "predictors")
+    return Fit(spec["model"], _internal.fit_model(values, json.dumps(spec), history, count))
 
 
 def arima_forecast(
@@ -111,6 +147,8 @@ def arima_forecast(
     steps: int,
     *,
     order: tuple[int, int, int],
+    predictors: ArrayLike | None = None,
+    future_predictors: ArrayLike | None = None,
     seasonal_order: tuple[int, int, int, int] | None = None,
     include_constant: bool = True,
     method: str = "css",
@@ -123,12 +161,17 @@ def arima_forecast(
     sum of squares, the default), ``"mle"`` (exact likelihood), or
     ``"css-mle"``. To have the order chosen for you, use
     :func:`auto_arima_forecast`.
+
+    For ARIMAX, pass ``predictors`` with shape (len(y), k) and
+    ``future_predictors`` with shape (steps, k), in the same column order.
+    A vector represents one predictor. The model jointly estimates the
+    regression coefficients and ARIMA errors. Omit the intercept column.
     """
-    spec = _spec.model_spec(
-        "arima",
-        dict(order=order, seasonal_order=seasonal_order, include_constant=include_constant, method=method),
+    return forecast(
+        y, steps, "arima", order=order, seasonal_order=seasonal_order,
+        include_constant=include_constant, method=method, level=level,
+        predictors=predictors, future_predictors=future_predictors,
     )
-    return _forecast(y, spec, steps, level)
 
 
 def holt_winters_forecast(
@@ -475,7 +518,7 @@ def backtest(
     ...)``.
     """
     y = _series(y)
-    spec = json.dumps(_spec.model_spec(model, params))
+    spec = json.dumps(_spec.forecast_spec(model, params, horizon + gap))
     ranges, forecast, lower, upper = _internal.backtest(
         y, spec, initial_train, horizon, step, gap, window, level
     )

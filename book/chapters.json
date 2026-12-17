@@ -1,0 +1,130 @@
+{
+  "introduction": {
+    "group": "Getting started",
+    "label": "Introduction"
+  },
+  "installation": {
+    "group": "Getting started",
+    "label": "Installation"
+  },
+  "smoothing": {
+    "group": "Smoothing",
+    "label": "LOESS"
+  },
+  "stl": {
+    "group": "Decomposition",
+    "label": "STL"
+  },
+  "seasonal_decompose": {
+    "group": "Decomposition",
+    "label": "Classical decomposition"
+  },
+  "arima": {
+    "group": "Forecasting",
+    "label": "ARIMA / SARIMA / ARIMAX"
+  },
+  "auto_arima": {
+    "group": "Forecasting",
+    "label": "auto_arima"
+  },
+  "holt_winters": {
+    "group": "Forecasting",
+    "label": "Holt-Winters"
+  },
+  "theta": {
+    "group": "Forecasting",
+    "label": "Theta and Dynamic Theta"
+  },
+  "croston": {
+    "group": "Forecasting",
+    "label": "Croston: intermittent demand"
+  },
+  "stl_forecast": {
+    "group": "Forecasting",
+    "label": "STL forecasting"
+  },
+  "baselines": {
+    "group": "Forecasting",
+    "label": "Baseline forecasts"
+  },
+  "regression": {
+    "group": "Forecasting",
+    "label": "Regression"
+  },
+  "clustering": {
+    "group": "Clustering",
+    "label": "k-means, k-Shape, and k-medoids"
+  },
+  "catch22": {
+    "group": "Features",
+    "label": "catch22 / catch24"
+  },
+  "transforms": {
+    "group": "Transforms",
+    "label": "Transforms"
+  },
+  "descriptive": {
+    "group": "Statistics",
+    "label": "Moments, quantiles, rolling windows"
+  },
+  "stats": {
+    "group": "Statistics",
+    "label": "ACF, PACF, and cross-correlation"
+  },
+  "spectral": {
+    "group": "Statistics",
+    "label": "Periodogram and Welch PSD"
+  },
+  "distances": {
+    "group": "Statistics",
+    "label": "Distances: DTW, soft-DTW, shape-based"
+  },
+  "metrics": {
+    "group": "Evaluation",
+    "label": "Forecast accuracy metrics"
+  },
+  "cross_validation": {
+    "group": "Evaluation",
+    "label": "Time-series cross-validation"
+  },
+  "diagnostics": {
+    "group": "Diagnostics",
+    "label": "Ljung-Box, stationarity tests, ndiffs / nsdiffs"
+  },
+  "seasonality_tests": {
+    "group": "Diagnostics",
+    "label": "Seasonality tests"
+  },
+  "residual_tests": {
+    "group": "Diagnostics",
+    "label": "Residual tests: normality and variance"
+  },
+  "causality": {
+    "group": "Diagnostics",
+    "label": "Granger causality and cointegration"
+  },
+  "arrow": {
+    "group": "Adapters",
+    "label": "Apache Arrow"
+  },
+  "polars": {
+    "group": "Adapters",
+    "label": "Polars"
+  },
+  "datasets": {
+    "group": "Data",
+    "label": "Bundled datasets"
+  },
+  "parity": {
+    "group": "Reference",
+    "label": "statsmodels parity"
+  },
+  "benchmarks": {
+    "group": "Reference",
+    "label": "Benchmarks"
+  },
+  "changelog": {
+    "group": "Reference",
+    "label": "Changelog"
+  }
+}

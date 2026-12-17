@@ -1,0 +1,199 @@
+<h1 id="linear-regression-ols-ridge-lasso-and-lags"><a class="header" href="#linear-regression-ols-ridge-lasso-and-lags">Regression</a></h1>
+<p class="intro">Fit a time trend or use lagged observations to predict future values.</p>
+<p><code>gannet::models::regressors</code> fits a straight-line model of one series
+on others: <code>y ≈ intercept + x · coefficients</code>. It needs the <code>models</code>
+feature, which is on by default. The functions are also re-exported at
+the crate root.</p>
+<p>Regressors go in as columns, one slice per variable, the same way
+<a href="./arima.html"><code>arima_with_predictors</code></a> takes them.</p>
+<h2 id="ordinary-least-squares"><a class="header" href="#ordinary-least-squares">Ordinary least squares</a></h2>
+<div data-example="ordinary-least-squares">
+<pre><code class="language-rust">use gannet::{linear_regression, RegressionOpts};
+
+// Sales explained by price and advertising.
+let fit = linear_regression(&amp;sales, &amp;[&amp;price, &amp;ads], RegressionOpts::new())?;
+
+println!("intercept {:.3}", fit.intercept);
+for (j, b) in fit.coefficients.iter().enumerate() {
+    println!("x{j}: {b:.3} ± {:.3}, p = {:.4}", fit.std_errors[j], fit.p_values()[j]);
+}
+println!("R² = {:.3}", fit.r_squared);
+
+// Predict from new values of the same columns.
+let predicted = fit.predict(&amp;[&amp;next_price, &amp;next_ads])?;
+</code></pre>
+</div>
+<p><code>linear_regression</code> solves by Householder QR, which stays accurate
+when the regressors are correlated. Standard errors assume independent
+errors with constant variance. Check that with the
+<a href="./residual_tests.html">residual tests</a>: <code>breusch_pagan</code> and <code>white</code>
+take the same columns.</p>
+<p><code>RegressionOpts::new().with_fit_intercept(false)</code> forces the fit
+through the origin.</p>
+<h2 id="ridge"><a class="header" href="#ridge">Ridge</a></h2>
+<div data-example="ridge">
+<pre><code class="language-rust">use gannet::{ridge, RegressionOpts};
+
+let fit = ridge(&amp;y, &amp;[&amp;a, &amp;b, &amp;c], 1.0, RegressionOpts::new())?;
+</code></pre>
+</div>
+<p>Ridge adds a penalty of <code>lambda</code> times the sum of squared
+coefficients. That shrinks them toward zero, trading a little bias
+for a steadier fit. Use it when regressors are many, or so correlated
+that least squares can't tell them apart: collinear columns are an
+error in <code>linear_regression</code> and fine in <code>ridge</code>.</p>
+<p><code>lambda = 0</code> is least squares. There's no rule for the right value.
+Pick it by scoring forecasts on held-out data, for example with the
+<a href="./cross_validation.html">cross-validation splitters</a>.</p>
+<p>Two things to know:</p>
+<ul>
+<li>The penalty depends on the units of each column, so put the
+regressors on a common scale first, for example with
+<a href="./transforms.html"><code>StandardScaler</code></a>. The intercept is never
+penalised.</li>
+<li>Ridge estimates are biased on purpose, so <code>std_errors</code>,
+<code>t_statistics()</code>, and <code>p_values()</code> are <code>NaN</code> for a ridge fit.</li>
+</ul>
+<h2 id="lasso"><a class="header" href="#lasso">Lasso</a></h2>
+<div data-example="lasso">
+<pre><code class="language-rust">use gannet::{lasso, RegressionOpts};
+
+let fit = lasso(&amp;y, &amp;[&amp;a, &amp;b, &amp;c], 0.1, RegressionOpts::new())?;
+let kept: Vec&lt;usize&gt; = (0..3).filter(|&amp;j| fit.coefficients[j] != 0.0).collect();
+</code></pre>
+</div>
+<p>The lasso penalises the sum of the absolute coefficients. Ridge
+shrinks every coefficient a little. The lasso sets the weakest to
+exactly zero, so it also picks which regressors to keep. Raise
+<code>lambda</code> and more drop out.</p>
+<p><code>lambda</code> is scikit-learn's <code>alpha</code>: the squared error is divided by
+<code>2n</code> before the penalty is added. That puts it on a different scale
+from ridge's <code>lambda</code>, so don't carry a value from one to the other.
+The two notes under ridge apply here too: scale the columns first, and
+there are no standard errors.</p>
+<p>The fit runs coordinate descent to a tight tolerance. If it can't
+settle it returns <code>NotConverged</code>, which in practice means the columns
+are on wildly different scales.</p>
+<h2 id="whats-in-regressionfit"><a class="header" href="#whats-in-regressionfit">What's in <code>RegressionFit</code></a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>intercept</code></td><td>The intercept, <code>0</code> when fitted without one.</td></tr>
+<tr><td><code>coefficients</code></td><td>One per regressor column, in the order given.</td></tr>
+<tr><td><code>std_errors</code>, <code>intercept_std_error</code></td><td>Standard errors. <code>NaN</code> for ridge.</td></tr>
+<tr><td><code>fitted</code>, <code>residuals</code></td><td>In-sample predictions and <code>y − fitted</code>.</td></tr>
+<tr><td><code>sse</code>, <code>sigma2</code></td><td>Sum of squared residuals, and <code>sse / df_residual</code>.</td></tr>
+<tr><td><code>r_squared</code>, <code>adj_r_squared</code></td><td>Share of variance explained. Without an intercept, R² is measured against <code>Σy²</code>, as statsmodels does.</td></tr>
+<tr><td><code>n</code>, <code>df_residual</code></td><td>Observations, and observations minus fitted terms.</td></tr>
+<tr><td><code>lambda</code></td><td>The ridge or lasso penalty, <code>0</code> for least squares.</td></tr>
+</tbody></table>
+</div>
+<p>Methods: <code>predict(x)</code>, <code>t_statistics()</code>, and <code>p_values()</code> (two-sided,
+from the t distribution).</p>
+<h2 id="parity"><a class="header" href="#parity">Parity</a></h2>
+<p>Coefficients, standard errors, p-values, and R² match statsmodels'
+<code>OLS</code>, with and without an intercept. Ridge coefficients match
+scikit-learn's <code>Ridge(alpha = lambda)</code>, and lasso coefficients its
+<code>Lasso(alpha = lambda)</code>, zeros included. Lag regressions match
+statsmodels' <code>AutoReg</code>, with trend, seasonal dummies, Fourier terms,
+and outside predictors.</p>
+<h2 id="errors"><a class="header" href="#errors">Errors</a></h2>
+<p><code>RegressionError</code> covers <code>LengthMismatch</code> (a column's length differs),
+<code>ColumnCount</code> (<code>predict</code> given the wrong number of columns),
+<code>TooFewObservations</code>, <code>NoRegressors</code> (no columns and no intercept),
+<code>NonFinite</code>, <code>Singular</code> (collinear regressors, or a constant column
+alongside the intercept), <code>InvalidLambda</code>, and <code>NotConverged</code> (lasso).
+Lag regressions add <code>InvalidLags</code> (an empty lag list, a zero, or a
+repeat), <code>InvalidWindow</code> (a rolling window under 2, or a repeat), and
+<code>InvalidPeriod</code> (a seasonal period under 2, or Fourier terms with more
+than <code>period / 2</code> pairs).</p>
+<h2 id="forecasting-from-lags"><a class="header" href="#forecasting-from-lags">Forecasting from lags</a></h2>
+<p><code>lag_regression</code> regresses a series on its own past values and
+forecasts by feeding each prediction back in as the next step's lag.</p>
+<div data-example="forecasting-from-lags">
+<pre><code class="language-rust">use gannet::{lag_regression, LagRegressionOpts};
+
+// Monthly data: the last two months and the same month last year.
+let fit = lag_regression(&amp;y, LagRegressionOpts::new(&amp;[1, 2, 12]))?;
+
+let forecast = fit.forecast(12)?;
+let f = fit.forecast_with_intervals(12, 0.05)?;   // 95% intervals
+</code></pre>
+</div>
+<p><code>LagRegressionOpts::ar(p)</code> uses every lag from 1 to <code>p</code>, which is an
+AR(p) model fitted by conditional least squares. That's the estimator
+statsmodels' <code>AutoReg</code> uses, and the coefficients, forecasts, and
+interval widths match it. It is not the same fit as
+<a href="./arima.html"><code>arima</code></a> with that order, which maximises the full
+likelihood and can difference the series.</p>
+<p>The fit keeps the underlying regression in <code>fit.regression</code>, so the
+coefficients, standard errors, and R² described above are all there.
+The coefficients come in this order: lags as given, rolling means,
+trend, seasonal dummies, Fourier terms, then outside predictors.</p>
+<h3 id="more-features"><a class="header" href="#more-features">More features</a></h3>
+<p>The options add terms beyond plain lags. The forecast carries each of
+them forward on its own.</p>
+<div data-example="more-features">
+<pre><code class="language-rust">use gannet::{lag_regression, LagRegressionOpts};
+
+// Daily data with a weekly pattern and a drift.
+let opts = LagRegressionOpts::new(&amp;[1, 2, 7])
+    .with_rolling_means(&amp;[7, 28])
+    .with_trend(true)
+    .with_seasonal_dummies(7);
+let fit = lag_regression(&amp;y, opts)?;
+</code></pre>
+</div>
+<div class="table-wrapper"><table><thead><tr><th>Option</th><th>Adds</th></tr></thead><tbody>
+<tr><td><code>with_rolling_means(&amp;[7, 28])</code></td><td>The mean of the 7 and of the 28 values before the one being predicted: a smoothed recent level.</td></tr>
+<tr><td><code>with_trend(true)</code></td><td>A straight-line time trend.</td></tr>
+<tr><td><code>with_seasonal_dummies(7)</code></td><td>A level for each season of that period. Best for short periods.</td></tr>
+<tr><td><code>with_fourier(365.25, 3)</code></td><td>Three sine and cosine pairs of that period: a smooth seasonal pattern in six columns. Best for long or fractional periods.</td></tr>
+<tr><td><code>with_ridge(1.0)</code></td><td>A ridge fit, for many lags on a short series.</td></tr>
+<tr><td><code>with_lasso(0.01)</code></td><td>A lasso fit. Give it <code>LagRegressionOpts::ar(24)</code> and it keeps the lags that matter.</td></tr>
+<tr><td><code>with_fit_intercept(false)</code></td><td>No intercept, for a series already centred on zero.</td></tr>
+</tbody></table>
+</div>
+<p>The series is used as given. For a trending series, add the trend
+term or difference first.</p>
+<p>Seasons count from the first observation, which is season 0. Dummies
+and a full set of Fourier terms (<code>k = period / 2</code>) describe the same
+pattern, so using both for one period is <code>Singular</code>.</p>
+<p>The same columns are available on their own in <code>gannet::transforms::features</code>,
+for <code>linear_regression</code> or as <code>predictors</code> for ARIMA:
+<code>linear_trend(n, start)</code>, <code>seasonal_dummies(n, period, start)</code>, and
+<code>fourier_terms(n, period, k, start)</code>. Build the fitting columns with
+<code>start = 0</code> and the forecast columns with <code>start = n</code>.</p>
+<h3 id="with-outside-predictors"><a class="header" href="#with-outside-predictors">With outside predictors</a></h3>
+<div data-example="with-outside-predictors">
+<pre><code class="language-rust">use gannet::{lag_regression_with_predictors, LagRegressionOpts};
+
+let fit = lag_regression_with_predictors(&amp;sales, &amp;[&amp;promo, &amp;price], LagRegressionOpts::ar(2))?;
+
+// Forecasting needs the regressors for the forecast period.
+let forecast = fit.forecast_with_predictors(&amp;[&amp;next_promo, &amp;next_price])?;
+</code></pre>
+</div>
+<p>Row <code>t</code> of each predictor goes with <code>sales[t]</code>, so the predictors
+have to be known in advance: calendar terms, planned prices,
+scheduled promotions. <code>forecast_intervals_with_predictors</code> adds intervals, which
+take the future predictor values as known.</p>
+<h3 id="prediction-intervals"><a class="header" href="#prediction-intervals">Prediction intervals</a></h3>
+<p>The variance at step <code>h</code> is <code>σ² · (1 + ψ₁² + … + ψ²ₕ₋₁)</code>, with the
+<code>ψ</code> weights built from the lag and rolling-mean coefficients and <code>σ²</code>
+the regression's
+residual variance. It treats the coefficients as known, so the
+intervals are a little narrow on short series.</p>
+<h3 id="building-lag-columns-yourself"><a class="header" href="#building-lag-columns-yourself">Building lag columns yourself</a></h3>
+<p><code>lag_matrix</code> is the piece underneath. It returns the lag columns and
+the target they line up with, for a regression with your own extra
+columns or for another model altogether.</p>
+<div data-example="building-lag-columns-yourself">
+<pre><code class="language-rust">use gannet::{lag_matrix, linear_regression, RegressionOpts};
+
+let m = lag_matrix(&amp;y, &amp;[1, 7])?;
+// m.columns[0] is lag 1, m.columns[1] is lag 7, m.target is y[7..].
+let columns: Vec&lt;&amp;[f64]&gt; = m.columns.iter().map(|c| c.as_slice()).collect();
+let fit = linear_regression(&amp;m.target, &amp;columns, RegressionOpts::new())?;
+</code></pre>
+</div>
+<p>The first <code>max(lags)</code> observations have no complete history and are
+dropped. <code>m.start</code> is the index of the first row kept.</p>

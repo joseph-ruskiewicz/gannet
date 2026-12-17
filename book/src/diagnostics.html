@@ -1,0 +1,140 @@
+<h1 id="diagnostics"><a class="header" href="#diagnostics">Diagnostics</a></h1>
+<p class="intro">Check for serial correlation, unit roots and the need for differencing.</p>
+<p>Tools for checking model residuals and deciding how to difference a
+series. Most of these are used internally by <a href="./auto_arima.html"><code>auto_arima</code></a>;
+they're also <code>pub</code> so you can run them yourself. They all live in
+<code>gannet::diagnostics</code>.</p>
+<h2 id="ljung-box-test"><a class="header" href="#ljung-box-test">Ljung-Box test</a></h2>
+<p>Tests the null hypothesis that the first <code>lags</code> autocorrelations of a
+series are jointly zero. The standard residual diagnostic for ARIMA:
+small <code>p_value</code> → residuals still carry structure → the model is too
+small.</p>
+<div data-example="ljung-box-test">
+<pre><code class="language-rust">use gannet::diagnostics::ljung_box;
+
+let lb = ljung_box(&amp;residuals, 10, 0);
+println!("Q = {:.4}, p = {:.4}, df = {}", lb.q, lb.p_value, lb.df);</code></pre>
+</div>
+<p>The third argument is the number of fitted ARMA parameters; the χ²
+degrees of freedom are <code>lags − fitted_params</code>. For a raw white-noise
+check pass <code>0</code>.</p>
+<p>If you already have an <code>ArimaFit</code>, the convenience method handles the
+bookkeeping for you:</p>
+<div data-example="ljung-box-test-2">
+<pre><code class="language-rust">let lb = fit.ljung_box(10);   // df reduced by p + q + P + Q automatically</code></pre>
+</div>
+<p>Rule of thumb on <code>lags</code>: <code>min(10, n / 5)</code> for non-seasonal series,
+<code>2m</code> for seasonal.</p>
+<h2 id="kpss-test"><a class="header" href="#kpss-test">KPSS test</a></h2>
+<p>Tests the null hypothesis of (level- or trend-) stationarity. Small
+<code>p_value</code> → reject stationarity → the series needs differencing.</p>
+<div data-example="kpss-test">
+<pre><code class="language-rust">use gannet::diagnostics::{kpss, KpssRegression};
+
+let result = kpss(&amp;y, KpssRegression::Constant);   // level-stationary
+let trend  = kpss(&amp;y, KpssRegression::ConstantTrend);   // trend-stationary</code></pre>
+</div>
+<p>The lag truncation is <code>floor(12·(n/100)^0.25)</code>. The result includes
+<code>statistic</code>, <code>p_value</code>, and the lag used.</p>
+<h2 id="unit-root-tests-adf-phillips-perron-zivot-andrews"><a class="header" href="#unit-root-tests-adf-phillips-perron-zivot-andrews">Unit-root tests: ADF, Phillips-Perron, Zivot-Andrews</a></h2>
+<p>These three turn the KPSS question around. Their null hypothesis is
+that the series has a unit root, so it is <em>not</em> stationary. A
+statistic below the critical value, or a small <code>p_value</code>, rejects that
+and says the series is stationary.</p>
+<div data-example="unit-root-tests-adf-phillips-perron-zivot-andrews">
+<pre><code class="language-rust">use gannet::diagnostics::{
+    adf, phillips_perron, zivot_andrews, AdfOpts, PhillipsPerronOpts, ZivotAndrewsOpts,
+};
+
+let r = adf(&amp;y, AdfOpts::default());
+println!("ADF {:.3}, p = {:.4}, lags = {}", r.statistic, r.p_value, r.lags_used);
+if r.reject_unit_root {
+    println!("stationary at the 5% level");
+}
+
+let pp = phillips_perron(&amp;y, PhillipsPerronOpts::default());
+let za = zivot_andrews(&amp;y, ZivotAndrewsOpts::default());
+println!("most likely break after index {}", za.break_index);</code></pre>
+</div>
+<div class="table-wrapper"><table><thead><tr><th>Test</th><th>Deals with serial correlation by</th><th>Use it when</th></tr></thead><tbody>
+<tr><td><code>adf</code></td><td>adding lagged differences to the regression</td><td>you want the standard test</td></tr>
+<tr><td><code>phillips_perron</code></td><td>correcting the statistic with a long-run variance</td><td>the errors may have changing variance</td></tr>
+<tr><td><code>zivot_andrews</code></td><td>lagged differences, plus one break at an unknown date</td><td>a level shift or change of slope may be fooling ADF</td></tr>
+</tbody></table>
+</div>
+<p>All three results carry <code>statistic</code>, <code>p_value</code>, <code>lags_used</code>, the 1%,
+5%, and 10% critical values, and <code>reject_unit_root</code> (the 5% decision).</p>
+<p><strong>Deterministic terms.</strong> <code>AdfOpts</code> and <code>PhillipsPerronOpts</code> take a
+<code>regression</code>: <code>UnitRootRegression::None</code>, <code>Constant</code> (the default), or
+<code>ConstantTrend</code>. Use <code>ConstantTrend</code> for a series that trends, so the
+alternative is "stationary around a trend line". <code>ZivotAndrewsOpts</code>
+takes a <code>BreakRegression</code> saying what may break: <code>Constant</code> (the
+level), <code>Trend</code> (the slope), or <code>ConstantTrend</code> (both).</p>
+<p><strong>Lags.</strong> <code>adf</code> and <code>zivot_andrews</code> choose the number of lagged
+differences by AIC up to Schwert's maximum,
+<code>ceil(12·(n/100)^0.25)</code>. Set <code>lag_selection</code> to <code>LagSelection::Bic</code>,
+or to <code>LagSelection::Fixed</code> with <code>max_lag: Some(k)</code> to pin it.</p>
+<div data-example="unit-root-tests-adf-phillips-perron-zivot-andrews-2">
+<pre><code class="language-rust">use gannet::diagnostics::{adf, AdfOpts, LagSelection, UnitRootRegression};
+
+let r = adf(
+    &amp;y,
+    AdfOpts::default()
+        .with_regression(UnitRootRegression::ConstantTrend)
+        .with_max_lag(Some(4))
+        .with_lag_selection(LagSelection::Fixed),
+);</code></pre>
+</div>
+<p><strong>Reading two tests together.</strong> KPSS and ADF have opposite nulls, so
+running both sorts a series into four cases:</p>
+<div class="table-wrapper"><table><thead><tr><th>KPSS</th><th>ADF</th><th>Reading</th></tr></thead><tbody>
+<tr><td>doesn't reject</td><td>rejects</td><td>stationary</td></tr>
+<tr><td>rejects</td><td>doesn't reject</td><td>unit root: difference it</td></tr>
+<tr><td>rejects</td><td>rejects</td><td>stationary around a trend or a break: detrend, or try <code>zivot_andrews</code></td></tr>
+<tr><td>doesn't reject</td><td>doesn't reject</td><td>not enough data to tell</td></tr>
+</tbody></table>
+</div>
+<p><strong>Parity.</strong> <code>adf</code> and <code>zivot_andrews</code> match statsmodels' <code>adfuller</code>
+and <code>zivot_andrews</code>. <code>phillips_perron</code> returns the <code>Z_τ</code> statistic and
+matches <code>arch.unitroot.PhillipsPerron</code>. Its p-value comes from the
+same MacKinnon table as ADF's, which differs from <code>arch</code>'s own fit by
+up to about 0.005.</p>
+<p>When a test can't run (too short, constant, or non-finite input), the
+numbers come back as <code>NaN</code> and <code>reject_unit_root</code> is false.</p>
+<h2 id="ndiffs--nsdiffs"><a class="header" href="#ndiffs--nsdiffs">ndiffs / nsdiffs</a></h2>
+<p>Automatic differencing-order selection — what <a href="./auto_arima.html"><code>auto_arima</code></a>
+calls internally.</p>
+<div data-example="ndiffs--nsdiffs">
+<pre><code class="language-rust">use gannet::diagnostics::{ndiffs, nsdiffs};
+
+let d = ndiffs(&amp;y, 2);          // KPSS-iterated, cap at d = 2
+let big_d = nsdiffs(&amp;y, 12, 1); // seasonal differencing for period 12</code></pre>
+</div>
+<p><code>ndiffs</code> iteratively differences and re-runs KPSS until it stops
+rejecting stationarity (or hits <code>max_d</code>). <code>nsdiffs</code> uses the
+strength-of-seasonality heuristic (Hyndman 2008):
+seasonally-difference until the strength drops below the threshold.</p>
+<p><code>nsdiffs_with</code> runs the same loop with a test of your choice:</p>
+<div data-example="ndiffs--nsdiffs-2">
+<pre><code class="language-rust">use gannet::diagnostics::{nsdiffs_with, SeasonalDiffTest};
+
+let big_d = nsdiffs_with(&amp;y, 12, 1, SeasonalDiffTest::Ocsb);</code></pre>
+</div>
+<p><code>SeasonalDiffTest::Strength</code> is what <code>nsdiffs</code> does. <code>Ocsb</code> and
+<code>CanovaHansen</code> use the <a href="./seasonality_tests.html">seasonal unit-root tests</a>,
+as R's <code>nsdiffs(test = "ocsb")</code> and <code>nsdiffs(test = "ch")</code> do. The
+three can disagree, most often on short series with long periods.
+<code>auto_arima</code> uses the strength rule.</p>
+<h2 id="seasonal_strength"><a class="header" href="#seasonal_strength">seasonal_strength</a></h2>
+<p>Hyndman &amp; Khandakar's normalised strength measure: <code>1 − Var(R) / Var(R + S)</code>
+on an STL decomposition with the given period. <code>0</code> means no
+seasonality, <code>1</code> means the residual is much smaller than the
+detrended-and-deseasonalised signal.</p>
+<div data-example="seasonal_strength">
+<pre><code class="language-rust">use gannet::diagnostics::seasonal_strength;
+
+let strength = seasonal_strength(&amp;y, 12);
+println!("seasonal strength = {strength:.3}");</code></pre>
+</div>
+<p>Use it to decide whether to model seasonality at all — below ~0.64
+(Hyndman's <code>nsdiffs</code> cutoff) is "weak", above is "strong".</p>

@@ -1,0 +1,132 @@
+<h1 id="seasonality-tests"><a class="header" href="#seasonality-tests">Seasonality tests</a></h1>
+<p class="intro">Test for a recurring annual pattern or estimate the length of the cycle.</p>
+<p><code>gannet::diagnostics</code> has two kinds of seasonality test. Three ask
+whether a series is seasonal at all. Two ask whether a seasonal
+pattern is stable or drifts. They're always built, with no Cargo
+features needed. If you don't know the period yet, start with
+<a href="#finding-the-period">period detection</a>.</p>
+<h2 id="is-the-series-seasonal"><a class="header" href="#is-the-series-seasonal">Is the series seasonal?</a></h2>
+<div data-example="is-the-series-seasonal">
+<pre><code class="language-rust">use gannet::diagnostics::{friedman_test, kruskal_wallis_test, qs_test};
+
+// Monthly data, trend removed by differencing.
+let d: Vec&lt;f64&gt; = y.windows(2).map(|w| w[1] - w[0]).collect();
+
+let qs = qs_test(&amp;d, 12);
+let fr = friedman_test(&amp;d, 12);
+let kw = kruskal_wallis_test(&amp;d, 12);
+
+println!("QS {:.2}, p = {:.4}", qs.statistic, qs.p_value);
+if qs.seasonal &amp;&amp; fr.seasonal {
+    println!("seasonal at the 5% level");
+}</code></pre>
+</div>
+<p>The null hypothesis of all three is <strong>no seasonality</strong>. A small
+<code>p_value</code> means a seasonal pattern was found, and <code>seasonal</code> is the 5%
+decision. Each returns <code>statistic</code>, <code>p_value</code>, <code>df</code>, and <code>seasonal</code>.</p>
+<div class="table-wrapper"><table><thead><tr><th>Test</th><th>What it looks at</th><th>Reference distribution</th></tr></thead><tbody>
+<tr><td><code>qs_test</code></td><td>positive autocorrelation at lags <code>m</code> and <code>2m</code></td><td>χ²(2)</td></tr>
+<tr><td><code>friedman_test</code></td><td>ranks of the seasons within each full cycle</td><td>χ²(m − 1)</td></tr>
+<tr><td><code>kruskal_wallis_test</code></td><td>ranks of the seasons over the whole series</td><td>χ²(m − 1)</td></tr>
+</tbody></table>
+</div>
+<p>They pick up different things, so they can disagree. QS needs the
+pattern to carry over from one cycle to the next. The two rank tests
+need some seasons to sit consistently above others. A common rule,
+used by R's <code>seastests::isSeasonal</code>, is to call a series seasonal when
+two of them agree.</p>
+<p><strong>Remove the trend first.</strong> None of these tests knows about trends. A
+trend inside a cycle looks like a seasonal pattern to the Friedman
+test, and a trend across cycles swamps the ranks in Kruskal-Wallis.
+Difference the series, as above. This differs from R's <code>seastests</code>,
+which differences for you by default.</p>
+<p><code>friedman_test</code> drops any points left after the last full cycle.
+<code>kruskal_wallis_test</code> uses them all. <code>friedman_test</code> and
+<code>kruskal_wallis_test</code> match <code>scipy.stats.friedmanchisquare</code> and
+<code>scipy.stats.kruskal</code> with one argument per season, tie corrections
+included.</p>
+<h2 id="is-the-seasonal-pattern-stable"><a class="header" href="#is-the-seasonal-pattern-stable">Is the seasonal pattern stable?</a></h2>
+<div data-example="is-the-seasonal-pattern-stable">
+<pre><code class="language-rust">use gannet::diagnostics::canova_hansen;
+
+let ch = canova_hansen(&amp;y, 4);
+if ch.reject_stable_seasonality {
+    println!("the pattern drifts: take a seasonal difference");
+}</code></pre>
+</div>
+<p><code>canova_hansen</code> is the seasonal counterpart of KPSS. Its null is a
+fixed seasonal pattern, the same every cycle. Rejecting it points to a
+seasonal unit root, and the usual remedy is a seasonal difference
+(<code>D = 1</code> in a SARIMA).</p>
+<p>The result has <code>statistic</code>, <code>critical_5pct</code>, and
+<code>reject_stable_seasonality</code>. There's no p-value, because only the 5%
+critical values were tabulated for this form of the test. The
+statistic and critical values follow R's <code>forecast::nsdiffs(test = "ch")</code> and pmdarima's <code>CHTest</code>.</p>
+<p>The test is weak for long periods on short series. With monthly data
+it can take several hundred observations to reject a pattern that
+does drift, so don't read much into a non-rejection there.
+<code>seasonal_strength</code> and <code>nsdiffs</code> (see <a href="./diagnostics.html">Diagnostics</a>)
+are the tools <code>auto_arima</code> uses for the same decision.</p>
+<h2 id="is-there-a-seasonal-unit-root"><a class="header" href="#is-there-a-seasonal-unit-root">Is there a seasonal unit root?</a></h2>
+<div data-example="is-there-a-seasonal-unit-root">
+<pre><code class="language-rust">use gannet::diagnostics::{ocsb, OcsbOpts};
+
+let r = ocsb(&amp;y, 12, OcsbOpts::new());
+if r.seasonal_unit_root {
+    println!("take a seasonal difference");
+}</code></pre>
+</div>
+<p><code>ocsb</code> (Osborn, Chui, Smith, and Birchenhall 1988) asks the same
+question as Canova-Hansen from the other side. Its null is a seasonal
+unit root, so here a statistic <strong>above</strong> the critical value means the
+series needs a seasonal difference. <code>seasonal_unit_root</code> is that
+decision.</p>
+<p>The result has <code>statistic</code>, <code>critical_5pct</code>, <code>lags_used</code>, and
+<code>seasonal_unit_root</code>. Only the 5% level is available. The default
+options use up to 3 lagged differences chosen by AIC, which is how
+R's <code>nsdiffs(test = "ocsb")</code> runs it. <code>with_max_lag</code> and
+<code>with_lag_selection</code> change that.</p>
+<p>The method follows the source of R's <code>forecast::ocsb.test</code>. The tests
+check it against a NumPy and statsmodels reading of that source
+(<code>tests/golden/ocsb_reference.py</code>), not against R itself.</p>
+<p>To turn either test into a differencing order, use <code>nsdiffs_with</code>
+(see <a href="./diagnostics.html">Diagnostics</a>).</p>
+<h2 id="finding-the-period"><a class="header" href="#finding-the-period">Finding the period</a></h2>
+<div data-example="finding-the-period">
+<pre><code class="language-rust">use gannet::diagnostics::{detect_period, find_periods};
+
+if let Some(m) = detect_period(&amp;y, None) {
+    println!("the series repeats every {m} observations");
+}
+
+// Every period found, strongest first.
+for c in find_periods(&amp;y, Some(400)) {
+    println!("period {} (autocorrelation {:.2})", c.period, c.acf);
+}</code></pre>
+</div>
+<p><code>find_periods</code> removes a straight-line trend, computes the
+autocorrelation, and keeps the lags where it peaks above the noise
+band. A 12-month cycle also peaks at 24 and 36, so multiples of a
+shorter period are dropped unless they stand clear of their
+neighbours, which marks a longer cycle of its own. Hourly data with
+daily and weekly patterns gives both 24 and 168. <code>detect_period</code>
+returns the strongest.</p>
+<p>The second argument caps the search. <code>None</code> searches up to half the
+series length, the longest period that still shows two full cycles.</p>
+<p>This is a heuristic, not a test, so confirm the period with one of
+the tests above. Its limits:</p>
+<ul>
+<li>A trend that isn't close to a straight line leaves slow swings that
+can look like a long period. Difference the series first.</li>
+<li>Two cycles that don't line up, such as weekly and yearly patterns in
+daily data, shift each other's peaks by a lag or two. Search for the
+short one with a cap, remove it, and search again.</li>
+<li>White noise reports a period in about 5% of series.</li>
+</ul>
+<h2 id="undefined-results"><a class="header" href="#undefined-results">Undefined results</a></h2>
+<p>When a test can't run, the numbers are <code>NaN</code> and the decision is
+false. That covers a period below 2, too few observations (<code>2m + 1</code>
+for QS, two full cycles for Friedman, <code>m + 1</code> for Kruskal-Wallis,
+<code>2m + 5</code> for Canova-Hansen, more than <code>m + max_lag + 5</code> for OCSB), a
+<code>NaN</code> in the data, and a constant series. <code>find_periods</code> returns an
+empty list and <code>detect_period</code> returns <code>None</code>.</p>

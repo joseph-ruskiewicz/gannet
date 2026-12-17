@@ -1,0 +1,77 @@
+<h1 id="auto_arima"><a class="header" href="#auto_arima">Automatic ARIMA</a></h1>
+<p class="intro">Let the model search for orders with or without an annual seasonal pattern.</p>
+<p><a href="https://docs.rs/gannet/latest/gannet/models/arima/fn.auto_arima.html"><code>auto_arima</code></a> runs the Hyndman &amp; Khandakar (2008) stepwise model
+selection. You hand it a series; it picks <code>(p, d, q)</code> (and <code>(P, D, Q)[m]</code>
+if you've asked for seasonal) by minimising AICc.</p>
+<div data-example="auto_arima">
+<pre><code class="language-rust">use gannet::{auto_arima, AutoArimaOpts};
+
+let fit = auto_arima(&amp;y, AutoArimaOpts::new())?;
+println!("chose ARIMA({}, {}, {})", fit.opts.p(), fit.opts.d(), fit.opts.q());
+let forecast = fit.forecast(12);
+</code></pre>
+</div>
+<p>For monthly seasonal data:</p>
+<div data-example="auto_arima-2">
+<pre><code class="language-rust">use gannet::{auto_arima, AutoArimaOpts};
+
+let fit = auto_arima(&amp;y, AutoArimaOpts::seasonal(12))?;
+// fit.opts now has whatever (p, d, q)(P, D, Q)[12] minimised AICc.
+</code></pre>
+</div>
+<h2 id="how-it-works"><a class="header" href="#how-it-works">How it works</a></h2>
+<ol>
+<li><strong>Seasonal <code>D</code></strong> comes from
+<a href="./diagnostics.html"><code>nsdiffs</code></a> — the strength-of-seasonality
+heuristic.</li>
+<li><strong>Non-seasonal <code>d</code></strong> comes from
+<a href="./diagnostics.html"><code>ndiffs</code></a> — iterated KPSS.</li>
+<li>A small <em>starting slate</em> of orders is fitted with the chosen
+<code>(d, D)</code> and the lowest-AICc model wins.</li>
+<li><strong>Stepwise walk</strong> — change one of <code>p</code>, <code>q</code>, <code>P</code>, <code>Q</code>, or
+<code>include_constant</code> at a time, keep any neighbour that lowers AICc,
+stop when no neighbour improves.</li>
+</ol>
+<p>The returned <code>ArimaFit</code> is the lowest-AICc model found. Inspect
+<code>fit.opts</code> to see what was chosen.</p>
+<h2 id="options"><a class="header" href="#options">Options</a></h2>
+<div data-example="options">
+<pre><code class="language-rust">use gannet::{auto_arima, AutoArimaOpts, ArimaMethod};
+
+let opts = AutoArimaOpts::seasonal(12)
+    .with_method(ArimaMethod::Css) // estimation method per candidate
+    .with_max_p(5)
+    .with_max_q(5)
+    .with_max_seasonal_p(2)
+    .with_max_seasonal_q(2)
+    .with_include_constant(None) // None = let the search decide
+    .with_max_iter(50); // cap on stepwise iterations
+let fit = auto_arima(&amp;y, opts)?;
+</code></pre>
+</div>
+<p>The Hyndman default <code>max_p = max_q = 5</code> and <code>max_seasonal_p = max_seasonal_q = 2</code> matches the <code>forecast</code> R package.</p>
+<h2 id="estimation-method"><a class="header" href="#estimation-method">Estimation method</a></h2>
+<p><code>auto_arima</code> runs <code>arima(...)</code> on every candidate, so picking an
+<code>ArimaMethod</code> affects both the per-candidate fit cost and the AICc
+value used for selection.</p>
+<ul>
+<li><strong><code>Css</code></strong> (default) — fastest. Each candidate fit is ~10–100× cheaper
+than MLE; the search converges to the same orders in practice. End-to-end,
+<code>auto_arima</code> is 6–525× faster than <code>pmdarima.auto_arima</code> with this method.</li>
+<li><strong><code>Mle</code></strong> — exact Gaussian likelihood. Use when you want the AICc
+values to match <code>statsmodels.SARIMAX</code> exactly. Much slower
+(each SARIMA candidate fits in seconds rather than milliseconds).</li>
+<li><strong><code>CssMle</code></strong> — CSS seed then MLE refinement. R's <code>arima</code> default.</li>
+</ul>
+<p>For day-to-day use, leave it on <code>Css</code>. The model orders chosen are the
+same; you save minutes per fit on seasonal series.</p>
+<h2 id="when-auto_arima-wont-help"><a class="header" href="#when-auto_arima-wont-help">When <code>auto_arima</code> won't help</a></h2>
+<ul>
+<li>Series with multiple seasonalities (e.g. daily + weekly + yearly).
+Use <a href="./holt_winters.html">Holt-Winters</a> for the simple case, or fit
+pieces separately, or wait for the TBATS roadmap item.</li>
+<li>Very short series. <code>auto_arima</code> needs at least <code>2m + d + D·m</code>
+observations; below that it can't even start.</li>
+<li>Heteroscedastic series. Pre-transform with
+<a href="./transforms.html"><code>box_cox</code></a> first.</li>
+</ul>

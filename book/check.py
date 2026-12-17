@@ -1,0 +1,175 @@
+"""Check the generated guide without requiring Rust or Python bindings."""
+
+import json
+import re
+from html import unescape
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from build import STYLES, script_paths, chart_data
+
+book = Path(__file__).resolve().parent
+output = book / "book"
+source = (output / "theme/examples.js").read_text()
+data = json.loads(source.split("const guideExamples = ", 1)[1].rstrip(";\n"))
+alternatives = json.loads((book / "variants.json").read_text())
+chapters = json.loads((book / "chapters.json").read_text())
+assert set(chapters) == {p.stem for p in (book / "src").glob("*.html")}
+assert "changelog" in chapters
+assert set(chapters) - {"changelog"} == set(data["pages"])
+assert (output / "index.html").read_bytes() == (
+    output / "introduction.html"
+).read_bytes()
+pages = {
+    key: (output / f"{key}.html").read_text() for key in [*chapters, "index", "print"]
+}
+index = json.loads(
+    (output / "theme/search.js")
+    .read_text()
+    .split("const guideIndex = ", 1)[1]
+    .rstrip(";\n")
+)
+targets = [row[0] for row in index]
+assert targets == [
+    f"{key}.html#{anchor}"
+    for key in chapters
+    for anchor in re.findall(r'<h[1-4] id="([^"]+)"', pages[key])
+]
+for key, html in pages.items():
+    ids = re.findall(r' id="([^"]+)"', html)
+    assert len(ids) == len(set(ids)), (key, "duplicate id")
+    for link in re.findall(r'href="([^"]+)"', html):
+        url = urlsplit(link)
+        if url.scheme:
+            continue
+        path = url.path or f"{key}.html"
+        assert (output / path).is_file(), (key, link)
+        if url.fragment:
+            assert f'id="{unquote(url.fragment)}"' in pages[Path(path).stem], (
+                key,
+                link,
+            )
+
+
+def check_graphs(html, items, series):
+    templates = dict(
+        re.findall(r'<template id="graph-(\d+)">(.*?)</template>', html, re.S)
+    )
+    references = re.findall(r'data-graphs="([0-9 ]+)"', html)
+    assert len(references) == len(items)
+    for refs, item in zip(references, items):
+        markup = "".join(templates[key] for key in refs.split())
+        paired = item.get("axis") in ("compare", "holdout")
+        counts = [12 if paired else len(series[item["data"]])]
+        if "out" in item:
+            counts.append(len(item["out"]))
+        assert [int(n) for n in re.findall(r'aria-valuemax="(\d+)"', markup)] == counts
+        assert markup.count("<svg ") == len(counts)
+        assert "NaN" not in markup and "Infinity" not in markup
+        if paired:
+            axes = re.findall(r'<div data-chart="value-axis".*?</div>', markup)
+            assert len(axes) == 2 and axes[0] == axes[1]
+        if item.get("axis") in ("year", "feature", "fold"):
+            assert markup.count('data-chart="bar"') == sum(bool(v) for v in item["out"])
+        else:
+            assert markup.count('data-chart="line"') == len(counts)
+
+
+for chapter in chapters:
+    html = pages[chapter]
+    scripts = re.findall(r'<script defer src="([^"]+)"></script>', html)
+    assert scripts == script_paths(chapter)
+    for path in [f"theme/{name}.css" for name in STYLES] + scripts:
+        assert html.count(path) == 1 and (output / path).is_file(), (chapter, path)
+    catalog = json.loads(
+        (output / f"data/{chapter}.js").read_text().split(" = ", 1)[1].rstrip(";\n")
+    )
+    assert "theme/examples.js" not in html
+    assert f'href="{chapter}.html" aria-current="page"' in html
+    assert "data-include" not in html
+    if chapter == "changelog":
+        assert 'id="unreleased"' in html
+        continue
+    items = data["pages"][chapter]
+    assert items and len({item["label"] for item in items}) == len(items), chapter
+    assert html.count('<select data-slot="select"') == 2
+    assert html.count("<option ") == len(items)
+    check_graphs(html, items, data["series"])
+    entries = data["inline"].get(chapter, {})
+    assert re.findall(r'data-recipe="([^"]+)"', html) == ["chart", *entries], chapter
+    assert html.count('role="tabpanel"') == 4 * (1 + len(entries))
+
+    def programs(fragment):
+        return [
+            unescape(re.sub(r"</?span[^>]*>", "", code))
+            for code in re.findall(r"<pre><code[^>]*>(.*?)</code>", fragment, re.S)
+        ]
+
+    choices = {r["label"]: [] for r in items}
+    for name, other in alternatives["pages"][chapter].items():
+        path = f"data/{chapter}-{name}.js"
+        assert path not in html
+        payload = json.loads(
+            (output / path).read_text().split(" = ", 1)[1].rstrip(";\n")
+        )
+        assert payload["recipes"] == [chart_data(r) for r in other]
+        assert payload["values"] == alternatives["series"][name]
+        check_graphs(payload["markup"], other, alternatives["series"])
+        assert programs(payload["markup"]) == [
+            code for r in other for code in r["code"]
+        ]
+        for r in other:
+            choices[r["label"]].append(name)
+            for snippet in r["code"][2:]:
+                compile(snippet, chapter, "exec")
+    assert catalog["recipes"] == [
+        chart_data(r) | {"choices": choices[r["label"]]} for r in items
+    ]
+    assert catalog["series"] == {r["data"]: data["series"][r["data"]] for r in items}
+    if chapter != "datasets":
+        assert all(choices.values()), chapter
+    panels = re.findall(r'<article role="tabpanel"[^>]*>(.*?)</article>', html, re.S)
+    rendered = [programs(panel)[0] for panel in panels]
+    assert rendered == [
+        program for group in [items[0]["code"], *entries.values()] for program in group
+    ], chapter
+    variants = re.findall(r'<template id="programs-(\d+)">(.*?)</template>', html, re.S)
+    assert len(variants) == len(items) - 1
+    for i, fragment in variants:
+        assert programs(fragment) == items[int(i)]["code"], (chapter, i)
+    assert html.count('data-slot="code-block"') == html.count('data-slot="copy-button"')
+    assert 'class="tk-keyword"' in html
+    for item in items:
+        assert data["series"][item["data"]]
+        assert item.get("out") or "score" in item, (chapter, item["label"])
+        if item.get("axis") == "feature":
+            assert len(item["out"]) == len(item["names"])
+    for code in [item["code"] for item in items] + list(entries.values()):
+        rust, rust_polars, python, python_polars = code
+        assert all("fn main()" in variant for variant in (rust, rust_polars))
+        assert "polars::" in rust_polars and "polars::" not in rust
+        assert "import polars" not in python and "gannet_ts.polars" not in python
+        assert "import polars" in python_polars
+        # The CBF label loader has no computation. Every other Polars
+        # program must use the native adapter, including multi-step recipes.
+        assert "polars_compat" in rust_polars
+        if "gd.cbf(30, seed=0).y" not in python_polars:
+            assert "gp." in python_polars, chapter
+        assert "let y: Vec<f64> = df.column(" not in rust_polars
+        assert not re.search(
+            r"df\[.y.\]\.to_numpy|map_batches\(|map_elements\(", python_polars
+        )
+        for snippet in (python, python_polars):
+            for fallback in (
+                "np.fft.",
+                "np.polyfit",
+                "sliding_window_view",
+                "np.quantile",
+                "np.mean(",
+                "np.std(",
+                "resid[2:]",
+                "row.to_numpy()",
+            ):
+                assert fallback not in snippet, (chapter, fallback)
+            compile(snippet, chapter, "exec")
+print(f"Checked {len(chapters)} chapters and all four variants of each example.")

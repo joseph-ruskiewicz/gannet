@@ -1,0 +1,102 @@
+<h1 id="installation"><a class="header" href="#installation">Installation</a></h1>
+<p class="intro">Check your setup by running a small example with a bundled dataset.</p>
+<h2 id="running-the-interactive-examples"><a class="header" href="#running-the-interactive-examples">Running the interactive examples</a></h2>
+<p>Choose a tab above and copy the complete program. Rust examples go in
+<code>src/main.rs</code> in a Cargo project. Enable the bundled datasets in
+<code>Cargo.toml</code>. For Rust with Polars, include both dependencies below.</p>
+<pre><code class="language-toml">[dependencies]
+gannet = { version = "0.1", features = ["datasets", "polars-lazy"] }
+polars = { version = "0.54", default-features = false, features = ["lazy"] }
+</code></pre>
+<p>For Rust alone, remove the <code>polars</code> dependency and keep only
+<code>features = ["datasets"]</code> on Gannet. Run the example with <code>cargo run</code>.</p>
+<p>For Python 3.10 or later, install one of these packages in your virtual
+environment and run the copied code in a script or notebook.</p>
+<pre><code class="language-sh">python -m pip install gannet-ts
+python -m pip install 'gannet-ts[polars]'  # Includes Polars
+</code></pre>
+<p>The <a href="./arrow.html">Arrow examples</a> also use <code>pyarrow</code> in Python or the
+<code>arrow</code> feature and Arrow 59 in Rust.</p>
+<h2 id="minimal-rust-dependency"><a class="header" href="#minimal-rust-dependency">Minimal Rust dependency</a></h2>
+<p>For projects that supply their own data, add Gannet to <code>Cargo.toml</code></p>
+<pre><code class="language-toml">[dependencies]
+gannet = "0.1"
+</code></pre>
+<p>Everything ships in one crate, and Cargo features choose the parts.
+The transforms in <code>gannet::transforms</code> (scalers, power transforms,
+differencing, LOESS and moving-average smoothing, and the STL, MSTL,
+and classical decompositions), the descriptive statistics and correlation
+functions in <code>gannet::stats</code>, the forecast metrics in
+<code>gannet::metrics</code>, the cross-validation splitters in
+<code>gannet::splitters</code>, and the tests in <code>gannet::diagnostics</code>
+(Ljung-Box, KPSS, <code>ndiffs</code>) are always available.</p>
+<h2 id="features"><a class="header" href="#features">Features</a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Feature</th><th>Default</th><th>Pulls in</th><th>Enables</th></tr></thead><tbody>
+<tr><td><code>models</code></td><td>yes</td><td>nothing</td><td><code>gannet::models</code>: ARIMA, Holt-Winters, Theta, STL forecasting, baselines, and regression.</td></tr>
+<tr><td><code>catch22</code></td><td>yes</td><td><code>realfft</code></td><td><code>gannet::transforms::features::catch22</code>: the <a href="./catch22.html">catch22 / catch24</a> feature set.</td></tr>
+<tr><td><code>spectral</code></td><td>yes</td><td><code>realfft</code></td><td>The <a href="./spectral.html">periodogram, Welch PSD, and FFT helpers</a> in <code>gannet::stats</code>.</td></tr>
+<tr><td><code>arrow</code></td><td>no</td><td><code>arrow ^59</code></td><td>The <a href="./arrow.html"><code>arrow_compat</code></a> adapters (<code>Float64Array</code> / <code>RecordBatch</code> in, same out) and the SIMD batched-LOESS kernel used by <code>loess_batch</code>. Turns on <code>models</code>.</td></tr>
+<tr><td><code>polars-lazy</code></td><td>no</td><td><code>polars ^0.54</code></td><td><a href="./polars.html#time-ordering-and-frequency">Time ordering</a>, <a href="./polars.html#lazy-transforms-and-smoothing">lazy transforms and smoothing</a>, <a href="./polars.html#lazy-decomposition">grouped decomposition</a>, <a href="./polars.html#lazy-arima-forecasts">ARIMA forecasts</a> and <a href="./polars.html#forecast-metrics">forecast metrics</a>. Enables <code>polars</code>.</td></tr>
+<tr><td><code>polars</code></td><td>no</td><td><code>polars ^0.54</code></td><td>The <a href="./polars.html"><code>polars_compat</code></a> adapters (<code>Series</code> / <code>DataFrame</code> in, same out). Turns on <code>models</code>.</td></tr>
+<tr><td><code>datasets</code></td><td>no</td><td>nothing</td><td><a href="./datasets.html"><code>gannet::datasets</code></a>: small classic series and a labeled generator, compiled into the crate.</td></tr>
+</tbody></table>
+</div>
+<p>To build only one part, switch the defaults off:</p>
+<pre><code class="language-toml">[dependencies]
+gannet = { version = "0.1", default-features = false, features = ["catch22"] }
+</code></pre>
+<p>Enable one or both adapters:</p>
+<pre><code class="language-toml">[dependencies]
+gannet = { version = "0.1", features = ["arrow", "polars"] }
+</code></pre>
+<p>When <strong>both</strong> are enabled, <code>polars_compat::loess_batch</code> routes through
+the shared SIMD kernel instead of the scalar rayon fallback.</p>
+<h2 id="run-one-example-per-feature"><a class="header" href="#run-one-example-per-feature">Run one example per feature</a></h2>
+<p>From a checkout of the <a href="https://github.com/joseph-ruskiewicz/gannet">Gannet repository</a>,
+run an example with only its required features. For example, <code>spectral_cycle</code>
+finds a daily cycle in hourly observations, and <code>polars_forecast</code> returns
+three rows of forecast values.</p>
+<pre><code class="language-sh">cargo run --no-default-features --example stationarity
+cargo run --no-default-features --features models --example arima_workflow
+cargo run --no-default-features --features catch22 --example catch22_features
+cargo run --no-default-features --features spectral --example spectral_cycle
+cargo run --no-default-features --features datasets --example decomposition
+cargo run --no-default-features --features arrow --example arrow_loess
+cargo run --no-default-features --features polars --example polars_gaps
+cargo run --no-default-features --features polars-lazy --example polars_decomposition
+cargo run --no-default-features --features polars-lazy --example polars_forecast
+cargo run --no-default-features --features polars-lazy --example polars_metrics
+cargo run --no-default-features --features polars-lazy --example polars_transforms
+cargo run --no-default-features --features polars-lazy --example polars_time
+</code></pre>
+<p>For the <a href="https://github.com/joseph-ruskiewicz/gannet/blob/main/examples/holt_winters.rs">Holt-Winters example</a>,
+enable both <code>models</code> and <code>datasets</code> with
+<code>cargo run --no-default-features --features models,datasets --example holt_winters</code>.</p>
+<h2 id="toolchain"><a class="header" href="#toolchain">Toolchain</a></h2>
+<p>The development version uses Rust 2024. The minimum supported Rust
+version (MSRV) depends on the features you build.</p>
+<div class="table-wrapper"><table><thead><tr><th>Build</th><th>Minimum Rust</th></tr></thead><tbody>
+<tr><td>Core, default features, <code>datasets</code> and <code>arrow</code></td><td>1.88</td></tr>
+<tr><td><code>polars</code> or <code>polars-lazy</code></td><td>1.91</td></tr>
+<tr><td>Python bindings from source</td><td>1.95</td></tr>
+</tbody></table>
+</div>
+<p>The default build uses <code>slice::as_chunks</code> in catch22. Polars 0.54.4
+uses <code>strict_abs</code>, and the Python build depends on <code>sysinfo</code> 0.39.6.
+Prebuilt Python wheels don't require a Rust toolchain.</p>
+<h2 id="verifying-the-install"><a class="header" href="#verifying-the-install">Verifying the install</a></h2>
+<div data-example="verifying-the-install">
+<pre><code class="language-rust">use gannet::stl;
+use gannet::StlOpts;
+
+fn main() {
+    let y: Vec&lt;f64&gt; = (0..144).map(|i| (i as f64 * 0.5).sin()).collect();
+    let d = stl(&amp;y, StlOpts::new(12)).unwrap();
+    assert_eq!(d.trend.len(), 144);
+    assert_eq!(d.seasonal.len(), 144);
+    assert_eq!(d.residual.len(), 144);
+    println!("ok — y[0] = {}, trend[0] = {:.4}", y[0], d.trend[0]);
+}</code></pre>
+</div>
+<p>If <code>cargo run</code> prints a line like <code>ok — y[0] = 0, trend[0] = 0.0312</code>,
+you're set.</p>

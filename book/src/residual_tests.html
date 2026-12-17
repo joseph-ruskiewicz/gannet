@@ -1,0 +1,89 @@
+<h1 id="residual-tests-normality-and-variance"><a class="header" href="#residual-tests-normality-and-variance">Residual tests</a></h1>
+<p class="intro">Check the distribution and variance of the errors left by a fitted model.</p>
+<p>A fitted model's prediction intervals assume the errors are normal
+with constant variance. <code>gannet::diagnostics</code> has tests for both,
+alongside <a href="./diagnostics.html">Ljung-Box</a> for leftover autocorrelation.
+They're always built, with no Cargo features needed.</p>
+<div data-example="residual-tests-normality-and-variance">
+<pre><code class="language-rust">use gannet::diagnostics::{arch_lm, shapiro_wilk};
+use gannet::{arima, ArimaOpts};
+
+let fit = arima(&amp;y, ArimaOpts::new(1, 1, 1)).unwrap();
+let resid = &amp;fit.residuals;
+
+let sw = shapiro_wilk(resid);
+let arch = arch_lm(resid, None);
+println!("Shapiro-Wilk W = {:.4}, p = {:.4}", sw.statistic, sw.p_value);
+println!("ARCH-LM = {:.2}, p = {:.4}", arch.statistic, arch.p_value);</code></pre>
+</div>
+<p>In every test here the null hypothesis is the well-behaved case, so a
+small p-value is the bad news.</p>
+<h2 id="normality"><a class="header" href="#normality">Normality</a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Function</th><th>Looks at</th><th>Best for</th></tr></thead><tbody>
+<tr><td><code>jarque_bera(x)</code></td><td>skewness and kurtosis</td><td>large samples</td></tr>
+<tr><td><code>shapiro_wilk(x)</code></td><td>how well the sorted data track normal scores</td><td>small and medium samples, up to 5000</td></tr>
+<tr><td><code>lilliefors(x)</code></td><td>the largest gap between the empirical and fitted normal CDF</td><td>a KS-style test on residuals</td></tr>
+<tr><td><code>kolmogorov_smirnov(x, mean, std_dev)</code></td><td>the same gap, against a normal you specify</td><td>parameters known in advance</td></tr>
+</tbody></table>
+</div>
+<p>Each returns a <code>NormalityTest</code> with <code>statistic</code>, <code>p_value</code>, and
+<code>reject_normality</code> (the 5% decision).</p>
+<p><code>shapiro_wilk</code> is the one to reach for first. Its statistic <code>W</code> runs
+from 0 to 1, and it's <em>small</em> values that reject. It matches R's
+<code>shapiro.test</code> and <code>scipy.stats.shapiro</code>.</p>
+<p><code>jarque_bera</code> matches <code>scipy.stats.jarque_bera</code>. Its chi-squared
+p-value is only reliable with a few hundred points or more.</p>
+<p><strong>KS on residuals.</strong> The plain Kolmogorov-Smirnov test assumes you
+know the mean and standard deviation without looking at the data. If
+you estimate them from the residuals and pass them to
+<code>kolmogorov_smirnov</code>, the p-value comes out far too large and the test
+almost never rejects. <code>lilliefors</code> is the corrected version: it
+estimates both for you and uses the right distribution. Its p-value
+formula (Dallal and Wilkinson) is accurate below about 0.1 and rough
+above it, which doesn't affect a decision at 5%.</p>
+<p><code>kolmogorov_smirnov</code> matches <code>scipy.stats.kstest(x, "norm", args=(mean, std_dev))</code>. Its p-value is exact up to 1000 observations
+and uses the large-sample limit beyond.</p>
+<p>With thousands of points, every one of these rejects for departures
+too small to matter. Read the statistic, and plot the residuals.</p>
+<h2 id="constant-variance"><a class="header" href="#constant-variance">Constant variance</a></h2>
+<div data-example="constant-variance">
+<pre><code class="language-rust">use gannet::diagnostics::{arch_lm, breusch_pagan, white, BreuschPaganForm};
+
+// Does volatility cluster in time?
+let arch = arch_lm(&amp;resid, Some(5));
+
+// Does the variance grow over the sample, or move with a regressor?
+let time: Vec&lt;f64&gt; = (0..resid.len()).map(|t| t as f64).collect();
+let bp = breusch_pagan(&amp;resid, &amp;[&amp;time, &amp;x], BreuschPaganForm::Koenker);
+let wh = white(&amp;resid, &amp;[&amp;time, &amp;x]);</code></pre>
+</div>
+<div class="table-wrapper"><table><thead><tr><th>Function</th><th>Regresses squared residuals on</th><th>Catches</th></tr></thead><tbody>
+<tr><td><code>arch_lm(resid, lags)</code></td><td>their own lags</td><td>volatility clustering</td></tr>
+<tr><td><code>breusch_pagan(resid, predictors, form)</code></td><td>the variables in <code>predictors</code></td><td>variance that rises or falls with them</td></tr>
+<tr><td><code>white(resid, predictors)</code></td><td>those variables, their squares, and cross-products</td><td>variance that depends on them in any smooth way</td></tr>
+</tbody></table>
+</div>
+<p>Each returns a <code>HeteroskedasticityTest</code> with <code>statistic</code>, <code>p_value</code>,
+<code>df</code>, and <code>reject_homoskedasticity</code>.</p>
+<p><code>arch_lm</code> needs only the residuals, so it's the natural check after an
+ARIMA or Holt-Winters fit. <code>lags</code> of <code>None</code> uses <code>min(10, n / 5)</code>. A
+rejection says fixed-width prediction intervals will be too narrow in
+noisy spells and too wide in calm ones.</p>
+<p><code>breusch_pagan</code> and <code>white</code> take <code>predictors</code> as a list of columns, each as
+long as the residuals. Leave out the constant; it's added for you.
+Useful columns are the regressors of an ARIMAX model, the fitted
+values, or a time index. Columns that are constant or exact
+combinations of others are dropped and don't count toward <code>df</code>.</p>
+<p><code>BreuschPaganForm::Koenker</code> is the studentized statistic that R's
+<code>bptest</code> and statsmodels use by default, and it holds up when the
+errors aren't normal. <code>BreuschPaganForm::Original</code> is Breusch and
+Pagan's own, valid only for normal errors.</p>
+<p><code>white</code> needs no guess about the shape of the dependence, but with <code>k</code>
+variables it estimates <code>k(k + 3) / 2</code> terms. Keep <code>k</code> small.</p>
+<p>All three match statsmodels: <code>het_arch</code>, <code>het_breuschpagan</code>, and
+<code>het_white</code>.</p>
+<h2 id="undefined-results"><a class="header" href="#undefined-results">Undefined results</a></h2>
+<p>When a test can't run (too few points, a constant series, a non-finite
+value), the numbers are <code>NaN</code> and the decision is false.
+<code>breusch_pagan</code> and <code>white</code> panic if a column of <code>predictors</code> isn't the same
+length as the residuals.</p>

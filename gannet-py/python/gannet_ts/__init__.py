@@ -12,13 +12,41 @@ see :mod:`gannet_ts.polars`.
 
 from __future__ import annotations
 
+import json
+
 from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import ArrayLike
 
-from gannet_ts import _internal
+from gannet_ts import _internal, _spec
+from gannet_ts._numeric import (
+    mean,
+    median,
+    variance,
+    std_dev,
+    skewness,
+    kurtosis,
+    quantile,
+    quantiles,
+    loess_at,
+    catch_feature,
+    dn_histogram_mode,
+    welch_centroid,
+    rolling_sum,
+    rolling_mean,
+    rolling_min,
+    rolling_max,
+    rolling_median,
+    rolling_std,
+    rolling_var,
+    rolling_quantile,
+    rfft,
+    irfft,
+    rfftfreq,
+)
+from gannet_ts._internal import CatchWorkspace
 from gannet_ts._common import Decomposition, Forecast, _flat, _matrix, _predictors, _series
 from gannet_ts._features import LagMatrix, fourier_terms, lag_matrix, linear_trend, seasonal_dummies
 from gannet_ts._metrics import (
@@ -138,10 +166,61 @@ from gannet_ts._transforms import (
     standardize,
     yeo_johnson,
 )
+from gannet_ts._workflows import (
+    ComparisonResult,
+    Conformal,
+    Ensemble,
+    GridSearch,
+    ModelSearch,
+    Pipeline,
+    compare_models,
+    grid_search,
+)
 
 __version__: str = _internal.__version__
 
 __all__ = [
+    "CatchWorkspace",
+    "mean",
+    "median",
+    "variance",
+    "std_dev",
+    "skewness",
+    "kurtosis",
+    "quantile",
+    "quantiles",
+    "loess_at",
+    "catch_feature",
+    "dn_histogram_mode",
+    "welch_centroid",
+    "rolling_sum",
+    "rolling_mean",
+    "rolling_min",
+    "rolling_max",
+    "rolling_median",
+    "rolling_std",
+    "rolling_var",
+    "rolling_quantile",
+    "rfft",
+    "irfft",
+    "rfftfreq",
+
+    "DtwKnn",
+    "anomaly_scores",
+    "detect_anomalies",
+    "change_points",
+    "dtw_knn",
+    "auto_ets_forecast",
+    "direct_forecast",
+    "multi_output_forecast",
+    "ComparisonResult",
+    "Conformal",
+    "Ensemble",
+    "GridSearch",
+    "ModelSearch",
+    "Pipeline",
+    "compare_models",
+    "grid_search",
     "CATCH22_NAMES",
     "CATCH24_NAMES",
     "AdfResult",
@@ -553,7 +632,20 @@ def lag_regression_forecast(
 
 
 def auto_arima_forecast(
-    y: ArrayLike, steps: int, *, period: int = 0, level: float = 95.0
+    y: ArrayLike,
+    steps: int,
+    *,
+    period: int = 0,
+    level: float = 95.0,
+    max_p: int | None = None,
+    max_d: int | None = None,
+    max_q: int | None = None,
+    max_seasonal_p: int | None = None,
+    max_seasonal_d: int | None = None,
+    max_seasonal_q: int | None = None,
+    method: str = "css",
+    include_constant: bool | None = None,
+    max_iter: int | None = None,
 ) -> Forecast:
     """Pick an ARIMA model by stepwise search and forecast ``steps`` ahead.
 
@@ -561,24 +653,83 @@ def auto_arima_forecast(
     with a yearly pattern). Leave it at 0 for a non-seasonal model.
     ``level`` is the coverage of the prediction interval, in percent.
     """
-    return Forecast(*_internal.auto_arima_forecast(_series(y), period, steps, level))
+    return forecast(
+        y,
+        steps,
+        "auto_arima",
+        period=period,
+        level=level,
+        max_p=max_p,
+        max_d=max_d,
+        max_q=max_q,
+        max_seasonal_p=max_seasonal_p,
+        max_seasonal_d=max_seasonal_d,
+        max_seasonal_q=max_seasonal_q,
+        method=method,
+        include_constant=include_constant,
+        max_iter=max_iter,
+    )
 
 
 def seasonal_naive_forecast(
     y: ArrayLike, steps: int, *, period: int, level: float = 95.0
 ) -> Forecast:
     """Forecast by repeating the last season. The baseline to beat."""
-    return Forecast(*_internal.seasonal_naive_forecast(_series(y), period, steps, level))
+    return Forecast(
+        *_internal.seasonal_naive_forecast(_series(y), period, steps, level)
+    )
 
 
-def stl(y: ArrayLike, period: int) -> Decomposition:
+def stl(
+    y: ArrayLike,
+    period: int,
+    *,
+    seasonal_window: int | str | None = None,
+    trend_window: int | None = None,
+    inner_iters: int | None = None,
+    outer_iters: int | None = None,
+    mode: str = "additive",
+    seasonal_jump: int | None = None,
+    trend_jump: int | None = None,
+    low_pass_jump: int | None = None,
+    missing: str = "error",
+) -> Decomposition:
     """STL decomposition into trend, seasonal, and residual."""
-    return Decomposition(*_internal.stl(_series(y), period))
+    return Decomposition(
+        *_internal.stl(
+            _series(y),
+            period,
+            json.dumps(
+                _spec.stl_settings(
+                    seasonal_window=seasonal_window,
+                    trend_window=trend_window,
+                    inner_iters=inner_iters,
+                    outer_iters=outer_iters,
+                    mode=mode,
+                    seasonal_jump=seasonal_jump,
+                    trend_jump=trend_jump,
+                    low_pass_jump=low_pass_jump,
+                    missing=missing,
+                )
+            ),
+        )
+    )
 
 
-def adf(y: ArrayLike) -> AdfResult:
+def adf(
+    y: ArrayLike,
+    *,
+    regression: str = "c",
+    max_lag: int | None = None,
+    lag_selection: str = "aic",
+) -> AdfResult:
     """Augmented Dickey-Fuller test. The null hypothesis is a unit root."""
-    statistic, p_value, lags_used, n_obs, critical, reject = _internal.adf(_series(y))
+    statistic, p_value, lags_used, n_obs, critical, reject = _internal.adf(
+        _series(y),
+        json.dumps(
+            dict(regression=regression, max_lag=max_lag, lag_selection=lag_selection)
+        ),
+    )
     return AdfResult(
         statistic=statistic,
         p_value=p_value,
@@ -1009,3 +1160,71 @@ def adjusted_rand_index(a, b) -> float:
     chance. 1 means they agree up to renaming the clusters, and random
     labels score near 0. Labels can be any values that sort."""
     return _internal.adjusted_rand_index(_labels(a), _labels(b))
+
+
+def anomaly_scores(
+    y: ArrayLike, *, method: str = "hampel", window: int = 7, period: int = 0
+) -> np.ndarray:
+    """Offline absolute deviations for hampel, zscore, mad, or robust stl residuals."""
+    from gannet_ts._transforms import _apply
+
+    return _apply(y, _spec.anomaly(method, window, period))
+
+
+def detect_anomalies(
+    y: ArrayLike, *, method: str = "hampel", window: int = 7, period: int = 0,
+    threshold: float = 3.0,
+) -> np.ndarray:
+    """Boolean mask of scores strictly above the threshold."""
+    return anomaly_scores(y, method=method, window=window, period=period) > _spec.anomaly_threshold(threshold)
+
+
+def change_points(
+    y: ArrayLike, *, penalty: float, min_size: int = 2, method: str = "pelt"
+) -> np.ndarray:
+    """Indices of mean shifts by PELT or binary segmentation, excluding the endpoint."""
+    return np.asarray(_internal.change_points(_series(y), method, penalty, min_size), dtype=np.int64)
+
+
+class DtwKnn:
+    """A fitted DTW classifier. Probability columns follow sorted classes."""
+
+    def __init__(self, series, labels, *, k: int = 1, window: int | None = None, weights: str = "uniform"):
+        if weights not in ("uniform", "distance"):
+            raise ValueError("weights must be uniform or distance")
+        values = np.asarray(labels)
+        if values.ndim != 1:
+            raise ValueError("expected a one-dimensional label array")
+        self.classes, codes = np.unique(values, return_inverse=True)
+        data = _collection(series)
+        self._options = dict(labels=codes.reshape(-1).tolist(), k=k, window=window, weighted=weights=="distance")
+        self._fit = _internal.DtwClassifier(data, **self._options)
+        self._train = [row.copy() for row in data]
+
+    def predict_proba(self, series) -> np.ndarray:
+        """Normalized class votes for each query series."""
+        return self._fit.probabilities(_collection(series))
+
+    def predict(self, series) -> np.ndarray:
+        """Class labels with ties resolved in sorted class order."""
+        return self.classes[self.predict_proba(series).argmax(axis=1)]
+
+
+def dtw_knn(series, labels, *, k: int = 1, window: int | None = None, weights: str = "uniform") -> DtwKnn:
+    """Fit DTW nearest neighbors on a matrix or a collection of unequal-length series."""
+    return DtwKnn(series, labels, k=k, window=window, weights=weights)
+
+
+def auto_ets_forecast(y: ArrayLike, steps: int, *, period: int = 0, level: float = 95.) -> Forecast:
+    """Select an exponential smoothing model by AICc and forecast."""
+    return forecast(y, steps, "auto_ets", period=period, level=level)
+
+
+def direct_forecast(y: ArrayLike, steps: int, *, lags: Iterable[int], ridge: float = 0., level: float = 95.) -> Forecast:
+    """Fit separate lag regressions using all available origins for each lead."""
+    return forecast(y, steps, "direct", horizon=steps, lags=lags, ridge=ridge, level=level)
+
+
+def multi_output_forecast(y: ArrayLike, steps: int, *, lags: Iterable[int], ridge: float = 0., level: float = 95.) -> Forecast:
+    """Fit a matrix of future targets on a shared set of observed lag rows."""
+    return forecast(y, steps, "multi_output", horizon=steps, lags=lags, ridge=ridge, level=level)

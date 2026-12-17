@@ -644,25 +644,17 @@ def test_both_surfaces_cover_the_same_functions():
         "StandardScaler", "MinMaxScaler", "RobustScaler", "QuantileTransformer", "BoxCox",
         "YeoJohnson", "Differencer", "SeasonalDifferencer", "Detrender", "Deseasonalizer",
         # Index arithmetic, and the backtest's result types.
-        "expanding_window_split", "sliding_window_split", "Backtest", "BacktestFold",
-        # A whole matrix at once: in Polars use `catch22` in `group_by`.
-        "catch22_batch", "CATCH22_NAMES", "CATCH24_NAMES",
+        "Backtest", "BacktestFold",
+        # The batch plugin manages workspaces internally.
+        "CatchWorkspace", "CATCH22_NAMES", "CATCH24_NAMES",
         # Result types.
         "Forecast", "Decomposition", "MstlDecomposition", "Regression", "LagRegression",
         "Fit", "Spectrum", "LagMatrix",
-        # Drops rows, and a lag is `pl.col(...).shift(k)` already.
-        "lag_matrix",
-        # Clustering works on whole collections: matrices, barycenters,
-        # scores, and fit objects. The row-wise distances and the three
-        # models are on both surfaces.
-        "KMeans", "KMedoids", "KMedoidsAssignment", "KShape", "adjusted_rand_index",
-        "cross_distances", "dba", "dtw_path", "euclidean", "euclidean_barycenter",
-        "kmedoids_precomputed", "lb_keogh", "pairwise_distances", "sbd_with_shift",
-        "shape_extraction", "silhouette_samples", "silhouette_score", "soft_dtw_barycenter",
-        "soft_dtw_divergence",
+        # Fitted objects stay in Python, expressions return labels and scores.
+        "KMeans", "KMedoids", "KMedoidsAssignment", "KShape",
     }
     # The fitted values are an attribute of `Fit` on the NumPy side.
-    polars_only = {"box_cox_lambda", "yeo_johnson_lambda", "fitted", "inverse_transform"}
+    polars_only = {"regression_fitted", "regression_residuals", "arima_ljung_box", "lag_backtest_mae", "kmeans_predict", "box_cox_lambda", "yeo_johnson_lambda", "fitted", "residuals", "inverse_transform"}
     results = {name for name in gt.__all__ if name.endswith("Result")} | {"PeriodCandidate"}
     assert set(gt.__all__) - set(gp.__all__) - results == numpy_only
     assert set(gp.__all__) - set(gt.__all__) == polars_only

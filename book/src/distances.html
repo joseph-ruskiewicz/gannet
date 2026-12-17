@@ -1,0 +1,248 @@
+<h1 id="distances-between-series"><a class="header" href="#distances-between-series">Distances between series</a></h1>
+<p class="intro">Compare two years of monthly observations using different distance measures.</p>
+<p><code>gannet::stats</code> measures how far apart two series are. Euclidean
+distance compares them point by point, so two copies of one shape a
+few steps apart look far from each other. The elastic distances
+forgive that. They're always built, with no Cargo features needed, and
+they're what the <a href="./clustering.html">clustering models</a> run on.</p>
+<div class="table-wrapper"><table><thead><tr><th>Function</th><th>Measures</th><th>Lengths</th><th>Cost</th></tr></thead><tbody>
+<tr><td><code>euclidean</code></td><td>point-by-point difference</td><td>must agree</td><td><code>O(n)</code></td></tr>
+<tr><td><code>dtw</code>, <code>dtw_with_window</code>, <code>dtw_path</code></td><td>difference after the best stretching of the time axis</td><td>may differ</td><td><code>O(n·m)</code>, or <code>O(n·w)</code> with a window</td></tr>
+<tr><td><code>soft_dtw</code>, <code>soft_dtw_divergence</code></td><td>a smooth DTW that has a gradient</td><td>may differ</td><td><code>O(n·m)</code></td></tr>
+<tr><td><code>sbd</code>, <code>sbd_with_shift</code></td><td>one minus the best normalised cross-correlation over all shifts</td><td>may differ</td><td><code>O(n log n)</code> by FFT</td></tr>
+<tr><td><code>lb_keogh</code></td><td>a lower bound on windowed DTW</td><td>must agree</td><td><code>O(n)</code></td></tr>
+</tbody></table>
+</div>
+<p>Here <code>n</code> and <code>m</code> are the two lengths and <code>w</code> the window radius.</p>
+<div data-example="distances-between-series">
+<pre><code class="language-rust">use gannet::stats::{dtw, euclidean, sbd};
+
+// The same bump, six steps apart.
+let bump = |at: usize| -&gt; Vec&lt;f64&gt; {
+    (0..60)
+        .map(|t| {
+            let u = t as f64 - at as f64;
+            if (0.0..12.0).contains(&amp;u) { (std::f64::consts::PI * u / 12.0).sin() } else { 0.0 }
+        })
+        .collect()
+};
+let (x, y) = (bump(20), bump(26));
+
+println!("{:.3}", euclidean(&amp;x, &amp;y)?); // 2.875
+println!("{:.3}", dtw(&amp;x, &amp;y)?);       // 0.000
+println!("{:.3}", sbd(&amp;x, &amp;y)?);       // 0.000
+</code></pre>
+</div>
+<p><code>cargo run --example distances</code> walks through every function here on
+one shifted, stretched, and rescaled shape.</p>
+<h2 id="euclidean"><a class="header" href="#euclidean">Euclidean</a></h2>
+<p><code>euclidean(x, y)</code> is the square root of the summed squared differences.
+Both series must be the same length, or it returns <code>LengthMismatch</code>.
+Use it when the series are already aligned in time: the same calendar
+days, the same phase of a cycle, events lined up at index 0.</p>
+<h2 id="dynamic-time-warping"><a class="header" href="#dynamic-time-warping">Dynamic time warping</a></h2>
+<p>DTW lines the two series up before measuring. Each point of one series
+may match several consecutive points of the other, and DTW finds the
+alignment with the smallest summed squared difference. Use it when the
+series share a shape but run at different speeds or start at different
+times.</p>
+<div data-example="dynamic-time-warping">
+<pre><code class="language-rust">use gannet::stats::{dtw, dtw_with_window};
+
+let x = [0.0, 0.0, 1.0, 2.0, 1.0, 0.0];
+let y = [0.0, 1.0, 2.0, 1.0, 0.0, 0.0];
+
+let d = dtw(&amp;x, &amp;y)?;                         // 0.0: one step late costs nothing
+let banded = dtw_with_window(&amp;x, &amp;y, Some(1))?;
+</code></pre>
+</div>
+<p>The value is the square root of the summed squared differences along
+the best alignment. That is the convention of <code>tslearn</code> and
+<code>dtaidistance</code>, and it puts DTW in the same units as <code>euclidean</code>.
+Square it to get the cost that DTW k-means adds up in its inertia.</p>
+<p><code>dtw</code> costs <code>O(n·m)</code> time and <code>O(m)</code> memory. The two series may have
+different lengths.</p>
+<h3 id="the-window"><a class="header" href="#the-window">The window</a></h3>
+<p><code>dtw_with_window(x, y, Some(w))</code> limits the warping to a Sakoe-Chiba
+band. <code>w</code> is a radius: point <code>i</code> of <code>x</code> may only match points
+<code>i − w ..= i + w</code> of <code>y</code>. <code>None</code> is unconstrained DTW, and <code>Some(0)</code> on
+equal lengths is the Euclidean distance.</p>
+<p>A window does two jobs. It stops the alignment from pairing times that
+are far apart, which often gives better clusters, and it cuts the cost
+to <code>O(n·w)</code>. Set it to the largest shift you expect between two series
+of the same kind. Ten percent of the length is a common start.</p>
+<p>When the lengths differ, the band is slanted so it runs from corner to
+corner of the cost table. For <code>x</code> longer than <code>y</code> by <code>d</code>, point <code>i</code> of
+<code>x</code> may match points <code>i − d − w ..= i + w</code> of <code>y</code>: the band reaches
+<code>d</code> further on the side of the longer series. <code>tslearn</code> and
+<code>dtaidistance</code> use the same band, so a given radius gives the same
+distance in all three.</p>
+<p><code>dtw</code> fills the cost table two rows at a time, the second row one
+column behind the first, so the two chains of dependent cells overlap
+in the processor. The arithmetic and its order are those of the plain
+row-by-row loop, and the result is the same to the bit.</p>
+<h3 id="the-alignment"><a class="header" href="#the-alignment">The alignment</a></h3>
+<p><code>dtw_path</code> returns the distance and the alignment as <code>(i, j)</code> pairs,
+meaning <code>x[i]</code> is matched with <code>y[j]</code>.</p>
+<div data-example="the-alignment">
+<pre><code class="language-rust">use gannet::stats::dtw_path;
+
+let x = [0.0, 1.0, 3.0, 1.0, 0.0];
+let y = [0.0, 0.0, 1.0, 3.0, 3.0, 1.0, 0.0];
+
+let (d, path) = dtw_path(&amp;x, &amp;y, None)?;
+// d = 0.0
+// path = [(0, 0), (0, 1), (1, 2), (2, 3), (2, 4), (3, 5), (4, 6)]
+</code></pre>
+</div>
+<p>The path starts at <code>(0, 0)</code>, ends at <code>(n − 1, m − 1)</code>, and each step
+advances <code>i</code>, <code>j</code>, or both by one. A run of pairs with the same <code>i</code> is
+one point of <code>x</code> stretched over several points of <code>y</code>. When several
+alignments tie, the diagonal step wins. The path needs one byte per
+cell inside the band, not a full matrix of floats.</p>
+<h2 id="soft-dtw"><a class="header" href="#soft-dtw">Soft-DTW</a></h2>
+<p>Soft-DTW (Cuturi and Blondel, 2017) replaces the hard minimum inside
+DTW with a smooth one. The result is differentiable in both series,
+which is what lets the <a href="./clustering.html#averaging-on-its-own">soft-DTW barycenter</a>
+average a cluster by gradient descent.</p>
+<div data-example="soft-dtw">
+<pre><code class="language-rust">use gannet::stats::{dtw, soft_dtw, soft_dtw_divergence};
+
+let x = [1.0, 2.0, 4.0, 3.0];
+let y = [1.0, 3.0, 4.0, 2.0];
+
+let hard = dtw(&amp;x, &amp;y)?.powi(2);
+let soft = soft_dtw(&amp;x, &amp;y, 1e-3)?;          // within 1e-2 of `hard`
+let div = soft_dtw_divergence(&amp;x, &amp;y, 1.0)?; // &gt;= 0, and 0 when x == y
+</code></pre>
+</div>
+<p><code>gamma &gt; 0</code> sets the smoothing. As it shrinks, soft-DTW approaches the
+squared DTW distance from below. Larger values blend in more of the
+near-best alignments and give a smoother surface.</p>
+<p>Read the value with care:</p>
+<ul>
+<li>It is left unrooted, in squared units, as in the paper. Compare it
+with <code>dtw(x, y).powi(2)</code>, not with <code>dtw(x, y)</code>.</li>
+<li>It can be negative, and a series is not at zero from itself. On
+series with long flat stretches, many alignments tie, and at
+<code>gamma = 1</code> the value can sit far below zero.</li>
+<li><code>soft_dtw_divergence</code> subtracts the self-similarity terms:
+<code>soft_dtw(x, y) − (soft_dtw(x, x) + soft_dtw(y, y)) / 2</code>. It is zero
+when the series are equal and non-negative otherwise (Blondel,
+Mensch and Vert, 2021). Use it when you need a true dissimilarity.</li>
+</ul>
+<p>Soft-DTW has no window. It costs <code>O(n·m)</code> time and <code>O(m)</code> memory, and
+the lengths may differ. A <code>gamma</code> that is zero, negative, or not
+finite returns <code>InvalidGamma</code>.</p>
+<h2 id="shape-based-distance"><a class="header" href="#shape-based-distance">Shape-based distance</a></h2>
+<p>The shape-based distance (Paparrizos and Gravano, 2015) slides <code>y</code>
+along <code>x</code>, computes the cross-correlation at every shift, divides by
+the two norms, and returns one minus the largest value. It is what
+<a href="./clustering.html#k-shape">k-Shape</a> clusters by.</p>
+<div data-example="shape-based-distance">
+<pre><code class="language-rust">use gannet::stats::sbd_with_shift;
+
+let x = [0.0, 0.0, 0.0, 1.0, 2.0, 1.0];
+let y = [1.0, 2.0, 1.0, 0.0, 0.0, 0.0];
+
+let (d, shift) = sbd_with_shift(&amp;x, &amp;y)?;
+// d ≈ 0, shift = 3: move y three steps right to line it up with x.
+</code></pre>
+</div>
+<p>The result lies in <code>[0, 2]</code>. It is <code>0</code> for the same shape at any shift
+and any positive scale, and grows the less the two can be made to
+overlap. A negated shape is a different shape: a single bump and its
+negation score <code>1</code>. A long sine wave and its negation score low,
+since a half-period shift lines most of them up. If either series is all zeros
+there is no shape to compare, and the distance is <code>1</code>.</p>
+<p>SBD ignores scale but not level. Adding a constant to one series
+changes the distance, because the cross-correlation is taken on the raw
+values. Standardise both first unless the level is part of what you
+want compared:</p>
+<div data-example="shape-based-distance-2">
+<pre><code class="language-rust">use gannet::standardize;
+use gannet::stats::sbd;
+
+let d = sbd(&amp;standardize(&amp;x), &amp;standardize(&amp;y))?;
+</code></pre>
+</div>
+<p><code>kshape</code> does this for you.</p>
+<p>With the <code>spectral</code> feature (on by default) the cross-correlation runs
+through an FFT, at <code>O((n + m) log(n + m))</code>. For short pairs, where
+<code>n · m</code> is at most 2 304, and without the feature, it is a direct
+<code>O(n·m)</code> sum. Unlike DTW, SBD doesn't stretch: two copies of a shape
+at different speeds are still apart.</p>
+<h2 id="lower-bound-lb_keogh"><a class="header" href="#lower-bound-lb_keogh">Lower bound: LB_Keogh</a></h2>
+<p><code>lb_keogh(x, y, w)</code> builds the band that <code>y</code> can reach within <code>±w</code>
+steps and measures how far <code>x</code> falls outside it. That is never more
+than <code>dtw_with_window(x, y, Some(w))</code>, and it costs <code>O(n)</code>. Both series
+must be the same length.</p>
+<p>The use is skipping work in a nearest-neighbour search. A candidate
+whose bound already exceeds the best distance found can't win, so DTW
+never runs on it:</p>
+<div data-example="lower-bound-lb_keogh">
+<pre><code class="language-rust">use gannet::stats::{dtw_with_window, lb_keogh};
+
+let w = 2;
+let mut best = (usize::MAX, f64::INFINITY);
+for (i, c) in candidates.iter().enumerate() {
+    if lb_keogh(&amp;query, c, w)? &gt;= best.1 {
+        continue; // can't beat the best so far
+    }
+    let d = dtw_with_window(&amp;query, c, Some(w))?;
+    if d &lt; best.1 {
+        best = (i, d);
+    }
+}
+</code></pre>
+</div>
+<p>DTW k-means runs this pruning inside its assignment step, along with
+an early exit from DTW once a running cost passes the best found. See
+<a href="./clustering.html#how-this-implementation-differs">How this implementation differs</a>.</p>
+<h2 id="many-series-at-once"><a class="header" href="#many-series-at-once">Many series at once</a></h2>
+<p><code>Metric</code> names one distance, so a matrix function or a clustering
+model can be told which to use:</p>
+<div class="table-wrapper"><table><thead><tr><th>Value</th><th>Distance</th></tr></thead><tbody>
+<tr><td><code>Metric::Euclidean</code></td><td><code>euclidean</code></td></tr>
+<tr><td><code>Metric::dtw()</code> or <code>Metric::Dtw { window: None }</code></td><td><code>dtw</code></td></tr>
+<tr><td><code>Metric::Dtw { window: Some(w) }</code></td><td><code>dtw_with_window(.., Some(w))</code></td></tr>
+<tr><td><code>Metric::SoftDtw { gamma }</code></td><td><code>soft_dtw</code></td></tr>
+<tr><td><code>Metric::Sbd</code></td><td><code>sbd</code></td></tr>
+</tbody></table>
+</div>
+<p><code>metric.distance(x, y)</code> measures one pair.</p>
+<p><code>pairwise_distances(&amp;series, metric)</code> returns the full <code>n × n</code> matrix:
+symmetric, with a zero diagonal, each pair computed once, in parallel.
+<code>cross_distances(&amp;a, &amp;b, metric)</code> returns the <code>a.len() × b.len()</code>
+matrix from every series in <code>a</code> to every series in <code>b</code>.</p>
+<div data-example="many-series-at-once">
+<pre><code class="language-rust">use gannet::stats::{cross_distances, pairwise_distances, Metric};
+
+let series = vec![
+    vec![0.0, 1.0, 2.0],
+    vec![0.0, 0.0, 1.0, 2.0],
+    vec![5.0, 5.0, 5.0],
+];
+let d = pairwise_distances(&amp;series, Metric::dtw())?;
+// d[0][1] == 0.0, d[0][2] == d[2][0]
+
+let new = vec![vec![0.0, 1.0, 1.0, 2.0]];
+let to_each = cross_distances(&amp;new, &amp;series, Metric::Dtw { window: Some(1) })?;
+</code></pre>
+</div>
+<p>The collection can hold anything that implements <code>AsRef&lt;[f64]&gt;</code>:
+<code>Vec&lt;f64&gt;</code>, <code>&amp;[f64]</code>, or fixed-size arrays. Under SBD each series is transformed by FFT once
+for the whole matrix, not once per pair. Under soft-DTW the diagonal
+holds <code>soft_dtw(x, x)</code>, which isn't zero.</p>
+<p>The pairwise matrix feeds
+<a href="./clustering.html#k-medoids"><code>kmedoids_precomputed</code></a> and
+<a href="./clustering.html#choosing-k"><code>silhouette_score</code></a>, so you compute it once
+and reuse it for every <code>k</code>. Both reject negative entries, so a soft-DTW
+matrix with any negative value won't go in. Use DTW for those, or build
+the matrix from <code>soft_dtw_divergence</code> yourself.</p>
+<h2 id="errors"><a class="header" href="#errors">Errors</a></h2>
+<p><code>DistanceError</code> covers <code>Empty</code> (a series with no values), <code>NonFinite</code>
+(a NaN or infinity), <code>TooLarge</code> (a value past 1e140 in magnitude, whose
+square could overflow), <code>LengthMismatch</code> (<code>euclidean</code>, <code>lb_keogh</code>, and
+<code>Metric::Euclidean</code> matrices on series of different lengths), and
+<code>InvalidGamma</code>.</p>

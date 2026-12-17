@@ -1,0 +1,90 @@
+<h1 id="forecast-accuracy-metrics"><a class="header" href="#forecast-accuracy-metrics">Forecast accuracy</a></h1>
+<p class="intro">Measure how well a seasonal naive forecast predicts the last year of data.</p>
+<p><code>gannet::metrics</code> scores forecasts against what happened. It's
+always built, with no Cargo features needed.</p>
+<p>Every metric takes the observed values first and the forecasts second,
+and returns one number. Lower is better, except for <code>r2_score</code> (higher
+is better) and <code>coverage</code> (closer to the nominal level is better).</p>
+<div data-example="forecast-accuracy-metrics">
+<pre><code class="language-rust">use gannet::metrics::{mae, mape, mase, rmse};
+use gannet::{arima, ArimaOpts};
+
+// Hold out the last 12 points.
+let (train, test) = y.split_at(y.len() - 12);
+let fit = arima(train, ArimaOpts::new(1, 1, 1)).unwrap();
+let forecast = fit.forecast(12);
+
+println!("MAE  {:.3}", mae(test, &amp;forecast));
+println!("RMSE {:.3}", rmse(test, &amp;forecast));
+println!("MAPE {:.1}%", mape(test, &amp;forecast));
+println!("MASE {:.3}", mase(test, &amp;forecast, train, 12));</code></pre>
+</div>
+<h2 id="the-metrics"><a class="header" href="#the-metrics">The metrics</a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Function</th><th>Formula</th><th>Units</th></tr></thead><tbody>
+<tr><td><code>mae(actual, forecast)</code></td><td>mean of <code>|a − f|</code></td><td>the series'</td></tr>
+<tr><td><code>mse(actual, forecast)</code></td><td>mean of <code>(a − f)²</code></td><td>the series', squared</td></tr>
+<tr><td><code>rmse(actual, forecast)</code></td><td><code>√mse</code></td><td>the series'</td></tr>
+<tr><td><code>mape(actual, forecast)</code></td><td><code>100 ·</code> mean of <code>|a − f| / |a|</code></td><td>percent</td></tr>
+<tr><td><code>smape(actual, forecast)</code></td><td><code>100 ·</code> mean of <code>2|a − f| / (|a| + |f|)</code></td><td>percent, 0 to 200</td></tr>
+<tr><td><code>mase(actual, forecast, train, m)</code></td><td><code>mae /</code> mean of <code>|train_t − train_{t−m}|</code></td><td>none</td></tr>
+<tr><td><code>rmsse(actual, forecast, train, m)</code></td><td><code>√(mse /</code> mean of <code>(train_t − train_{t−m})²)</code></td><td>none</td></tr>
+<tr><td><code>pinball_loss(actual, forecast, q)</code></td><td>mean of <code>q(a − f)</code> if <code>a ≥ f</code>, else <code>(1 − q)(f − a)</code></td><td>the series'</td></tr>
+<tr><td><code>coverage(actual, lower, upper)</code></td><td>fraction with <code>lower ≤ a ≤ upper</code></td><td>none, 0 to 1</td></tr>
+<tr><td><code>winkler_score(actual, lower, upper, alpha)</code></td><td>mean of width <code>+ (2 / alpha) ·</code> distance outside</td><td>the series'</td></tr>
+<tr><td><code>r2_score(actual, forecast)</code></td><td><code>1 − Σ(a − f)² / Σ(a − mean(a))²</code></td><td>none, at most 1</td></tr>
+</tbody></table>
+</div>
+<h2 id="choosing-one"><a class="header" href="#choosing-one">Choosing one</a></h2>
+<p><code>mae</code> and <code>rmse</code> are the easiest to read, since they're in the units
+of the series. <code>rmse</code> punishes large misses more. Neither compares
+across series of different size.</p>
+<p><code>mape</code> and <code>smape</code> are percentages. <code>mape</code> returns percent, not a
+fraction: <code>5.0</code> means 5%. It blows up when an observed value is zero
+and is dominated by values near zero. <code>smape</code> is the M3 / M4
+competition form. It's bounded, but still jumpy near zero.</p>
+<p><code>mase</code> and <code>rmsse</code> divide by the in-sample error of the seasonal naive
+forecast on the training data. Below 1 means you beat that naive
+method. They have no units, so they compare across series, and they
+stay defined when the series holds zeros. Pass the seasonal period as
+<code>m</code>, or <code>1</code> for a non-seasonal series. <code>rmsse</code> with <code>m = 1</code> is the M5
+competition metric.</p>
+<p><code>pinball_loss</code> scores a quantile forecast. Use it for the ends of a
+prediction interval: score the lower bound of a 90% interval with
+<code>q = 0.05</code> and the upper with <code>q = 0.95</code>. At <code>q = 0.5</code> it is half the
+MAE.</p>
+<p><code>coverage</code> and <code>winkler_score</code> score a whole prediction interval. Pass
+them the <code>lower</code> and <code>upper</code> fields of a <code>ForecastResult</code>:</p>
+<div data-example="choosing-one">
+<pre><code class="language-rust">use gannet::metrics::{coverage, winkler_score};
+
+let f = fit.forecast_with_intervals(test.len(), 0.05);
+let hit_rate = coverage(&amp;test, &amp;f.lower, &amp;f.upper);          // want about 0.95
+let score = winkler_score(&amp;test, &amp;f.lower, &amp;f.upper, 0.05);</code></pre>
+</div>
+<p><code>coverage</code> is the fraction of observations inside the interval. Compare
+it with the nominal level: well below means the intervals are too
+narrow. It ignores width, so an absurdly wide interval scores 1.
+<code>winkler_score</code> fixes that. It is the interval's width plus a fine of
+<code>2 / alpha</code> per unit of miss, so narrow intervals that still hold the
+data win. Use <code>coverage</code> to check calibration and <code>winkler_score</code> to
+rank models.</p>
+<p><code>r2_score</code> is the share of variance explained, and the one metric here
+where higher is better. 1 is perfect, 0 matches predicting the mean,
+and it goes negative below that. Pair it with the
+<a href="./regression.html">regressors</a> to score predictions on held-out data. On
+the training data of an OLS fit with an intercept it equals
+<code>fit.r_squared</code>. It's a weak guide for forecasts of a trending series,
+where almost any model explains most of the variance.</p>
+<h2 id="edge-cases"><a class="header" href="#edge-cases">Edge cases</a></h2>
+<p>The slices must be the same length, or the function panics. Other
+undefined cases return <code>NaN</code> or infinity instead:</p>
+<ul>
+<li>an empty pair of slices gives <code>NaN</code>;</li>
+<li><code>mape</code> with a zero observed value gives infinity;</li>
+<li><code>smape</code> counts a pair of zeros as zero error;</li>
+<li><code>mase</code> and <code>rmsse</code> give <code>NaN</code> when <code>m</code> is zero or <code>train</code> has <code>m</code>
+points or fewer, and infinity when <code>train</code> is flat at lag <code>m</code>;</li>
+<li><code>pinball_loss</code> gives <code>NaN</code> when <code>q</code> is outside <code>[0, 1]</code>;</li>
+<li><code>winkler_score</code> gives <code>NaN</code> when <code>alpha</code> is outside <code>(0, 1)</code>;</li>
+<li><code>r2_score</code> gives <code>NaN</code> when <code>actual</code> is constant.</li>
+</ul>

@@ -1,0 +1,101 @@
+<h1 id="spectral-estimates"><a class="header" href="#spectral-estimates">Spectral estimates</a></h1>
+<p class="intro">Identify repeating patterns by comparing power across frequencies.</p>
+<p>A power spectral density (PSD) shows how the variance of a series is
+spread across frequencies. A seasonal series has a peak at
+<code>1 / period</code>. These functions live in <code>gannet::stats</code> and need the
+<code>spectral</code> Cargo feature, which is on by default and pulls in
+<code>realfft</code>.</p>
+<p>Conventions follow <code>scipy.signal</code>: one-sided spectra and density
+scaling, so the PSD integrates to the variance of the series.</p>
+<h2 id="periodogram"><a class="header" href="#periodogram">Periodogram</a></h2>
+<p>A week of hourly readings contains seven daily cycles. The strongest
+peak should be at 1/24 cycles per hour. The inverse FFT check uses the
+original number of readings.</p>
+<div data-example="periodogram">
+<pre><code class="language-rust" data-include="spectral_cycle.rs"></code></pre>
+</div>
+<p><code>periodogram(y, fs)</code> removes the mean and runs one FFT. It returns a
+<code>Psd</code> with <code>freqs</code> and <code>power</code>, each <code>n / 2 + 1</code> long. The second
+argument is the sampling rate. With <code>1.0</code>, frequencies are in cycles
+per observation. With monthly data and <code>12.0</code>, they're in cycles per
+year.</p>
+<p><code>Psd::peak</code> returns the frequency and power of the largest bin,
+skipping zero frequency.</p>
+<p>The periodogram has the finest frequency resolution you can get, and
+it's noisy. More data doesn't calm it down.</p>
+<h2 id="welchs-method"><a class="header" href="#welchs-method">Welch's method</a></h2>
+<div data-example="welchs-method">
+<pre><code class="language-rust">use gannet::stats::{welch, Detrend, WelchOpts, Window};
+
+let psd = welch(&amp;y, WelchOpts::new(128));
+
+let psd = welch(
+    &amp;y,
+    WelchOpts::new(120)
+        .with_fs(12.0)
+        .with_noverlap(Some(60))
+        .with_window(Window::Hamming)
+        .with_detrend(Detrend::Linear),
+);</code></pre>
+</div>
+<p><code>welch</code> cuts the series into overlapping segments, tapers each one,
+takes its periodogram, and averages. The result has <code>nperseg / 2 + 1</code>
+bins. Longer segments separate nearby frequencies better. Shorter ones
+leave more segments to average, which gives a steadier curve.</p>
+<div class="table-wrapper"><table><thead><tr><th>Option</th><th>Default</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>fs</code></td><td><code>1.0</code></td><td>Sampling rate.</td></tr>
+<tr><td><code>nperseg</code></td><td><code>256</code></td><td>Points per segment, capped at the series length.</td></tr>
+<tr><td><code>noverlap</code></td><td><code>None</code></td><td>Points shared by neighbours. <code>None</code> is half a segment.</td></tr>
+<tr><td><code>window</code></td><td><code>Hann</code></td><td><code>Boxcar</code>, <code>Hann</code>, <code>Hamming</code>, or <code>Blackman</code>.</td></tr>
+<tr><td><code>detrend</code></td><td><code>Constant</code></td><td><code>None</code>, <code>Constant</code> (subtract the mean), or <code>Linear</code>.</td></tr>
+</tbody></table>
+</div>
+<p>The defaults are <code>scipy.signal.welch</code>'s, and the output matches it.
+For a series with a trend, use <code>Detrend::Linear</code> or difference it
+first. A trend otherwise piles power into the lowest bins and hides
+everything else.</p>
+<p><code>welch</code> panics if <code>nperseg</code> is zero or <code>noverlap</code> isn't smaller than
+<code>nperseg</code>.</p>
+<h2 id="fft-helpers"><a class="header" href="#fft-helpers">FFT helpers</a></h2>
+<div data-example="fft-helpers">
+<pre><code class="language-rust">use gannet::stats::{irfft, rfft, rfftfreq};
+
+let spec = rfft(&amp;y);                  // n / 2 + 1 complex bins
+let freqs = rfftfreq(y.len(), 1.0);   // frequency of each bin
+let back = irfft(&amp;spec, y.len());     // round trip</code></pre>
+</div>
+<p>These mirror NumPy's <code>rfft</code>, <code>rfftfreq</code>, and <code>irfft</code>. <code>rfft</code> returns
+only the non-negative frequencies, since the rest of a real series'
+spectrum is their mirror image. The bins are <code>Complex&lt;f64&gt;</code>, which
+<code>gannet::stats</code> re-exports. <code>irfft</code> needs the original length because
+an even and an odd length share a bin count.</p>
+<p><code>Window::weights(n)</code> returns the taper weights if you want to build
+your own estimate.</p>
+<h3 id="lengths-and-speed"><a class="header" href="#lengths-and-speed">Lengths and speed</a></h3>
+<p><code>rfft</code> takes any length. How long it runs depends on the factors of
+the length:</p>
+<ul>
+<li>An even length whose prime factors are 2, 3, and 5 is fastest. A
+power of two has no edge here: a million points takes as long as
+2²⁰.</li>
+<li>An odd length costs two to three times as much as an even one of
+about the same size, because it can't use the half-length shortcut
+below.</li>
+<li>A length with a large prime factor is slowest. A prime near a
+million takes about eight times as long as a million.</li>
+</ul>
+<p>If you can choose the length, drop or pad a few points to reach an
+even one with small factors.</p>
+<p>A real series of even length <code>n</code> is transformed as <code>n / 2</code> complex
+numbers, which halves the work. The transform is mixed-radix, with
+butterflies for factors of 4, 3, and 5 and a general one for other
+odd primes. When a prime factor is large it switches to Bluestein's
+algorithm, which rewrites the transform as a convolution of a longer
+length with small factors.</p>
+<p>The first call at a length builds its tables of sines and cosines.
+That costs about half as much as the transform itself. The tables for
+the last eight lengths are kept and shared between threads, so repeat
+calls skip that step. Lengths above 2²² points aren't kept. <code>welch</code>
+looks up its tables once and reuses them for every segment.</p>
+<p>On aarch64 the butterflies use NEON. On x86_64 the transforms run on
+<code>realfft</code>, which has AVX kernels. Other targets use plain Rust.</p>

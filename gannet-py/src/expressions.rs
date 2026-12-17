@@ -7,6 +7,7 @@
 //! timestamp is an error, because either one silently shifts every lag
 //! and seasonal position after it.
 
+use crate::core::TransformBinding;
 use polars::prelude::*;
 use polars_time::Duration as Every;
 use pyo3_polars::derive::polars_expr;
@@ -425,9 +426,12 @@ fn forecast(inputs: &[Series], kwargs: ForecastKwargs) -> PolarsResult<Series> {
 #[polars_expr(output_type_func_with_kwargs=forecast_fields)]
 fn auto_arima_forecast(inputs: &[Series], kwargs: ForecastKwargs) -> PolarsResult<Series> {
     let prepared = prepare(inputs, kwargs.every.as_deref())?;
-    let forecast =
-        core::auto_arima_forecast(&prepared.y, kwargs.period, kwargs.steps, kwargs.level)
-            .map_err(compute_error)?;
+    let forecast = kwargs
+        .model
+        .as_ref()
+        .ok_or_else(|| compute_error("missing auto_arima model".into()))?
+        .forecast(&prepared.y, kwargs.steps, kwargs.level)
+        .map_err(compute_error)?;
     forecast_series(&prepared, &kwargs, forecast)
 }
 
@@ -442,19 +446,36 @@ fn seasonal_naive_forecast(inputs: &[Series], kwargs: ForecastKwargs) -> PolarsR
 
 #[polars_expr(output_type_func_with_kwargs=forecast_fields)]
 fn lag_regression_forecast(inputs: &[Series], kwargs: ForecastKwargs) -> PolarsResult<Series> {
-    let prepared = prepare(inputs, kwargs.every.as_deref())?;
+    let width = kwargs.future_predictors.len();
+    polars_ensure!(inputs.len()==1+width+usize::from(kwargs.every.is_some()),ShapeMismatch:"expected one history column per future predictor");
+    let plan = Plan::new(
+        inputs.get(1 + width),
+        kwargs.every.as_deref(),
+        inputs[0].len(),
+    )?;
+    let prepared = Prepared {
+        y: Values::strict(&plan.sorted(&inputs[0])?)?,
+        plan,
+    };
+    let data = inputs[1..1 + width]
+        .iter()
+        .map(|c| Values::strict(&prepared.plan.sorted(c)?))
+        .collect::<PolarsResult<Vec<_>>>()?;
+    let predictors: Vec<&[f64]> = data.iter().map(|v| &**v).collect();
+    let future: Vec<_> = kwargs.future_predictors.iter().map(Vec::as_slice).collect();
     let spec = kwargs
         .lag
         .as_ref()
         .ok_or_else(|| compute_error("missing the lag regression's terms".into()))?;
-    let forecast = core::lag_regression(&prepared.y, &[], spec)
-        .and_then(|fit| core::lag_forecast(&fit, &[], kwargs.steps, kwargs.level))
+    let forecast = core::lag_regression(&prepared.y, &predictors, spec)
+        .and_then(|fit| core::lag_forecast(&fit, &future, kwargs.steps, kwargs.level))
         .map_err(compute_error)?;
     forecast_series(&prepared, &kwargs, forecast)
 }
 
 #[derive(Deserialize)]
 struct StlKwargs {
+    options: core::numeric::StlSettings,
     every: Option<String>,
     period: u32,
 }
@@ -469,8 +490,14 @@ fn stl_fields(_input_fields: &[Field]) -> PolarsResult<Field> {
 /// One row per input row, in the input's own order.
 #[polars_expr(output_type_func=stl_fields)]
 fn stl(inputs: &[Series], kwargs: StlKwargs) -> PolarsResult<Series> {
-    let prepared = prepare(inputs, kwargs.every.as_deref())?;
-    let d = core::stl(&prepared.y, kwargs.period).map_err(compute_error)?;
+    let prepared = if kwargs.options.missing.as_deref() == Some("interpolate") {
+        let plan = Plan::new(inputs.get(1), kwargs.every.as_deref(), inputs[0].len())?;
+        let y = Values::lenient(&plan.sorted(&inputs[0])?)?.0;
+        Prepared { plan, y }
+    } else {
+        prepare(inputs, kwargs.every.as_deref())?
+    };
+    let d = core::stl(&prepared.y, kwargs.period, &kwargs.options).map_err(compute_error)?;
     let plan = &prepared.plan;
     struct_series(
         "stl",
@@ -499,6 +526,7 @@ fn component(name: &str, values: Vec<f64>, plan: &Plan, nan_as_null: bool) -> Se
 
 #[derive(Deserialize)]
 struct DecomposeKwargs {
+    missing: String,
     every: Option<String>,
     period: u32,
     mode: String,
@@ -519,8 +547,14 @@ fn seasonal_decompose_fields(_input_fields: &[Field]) -> PolarsResult<Field> {
 /// full window.
 #[polars_expr(output_type_func=seasonal_decompose_fields)]
 fn seasonal_decompose(inputs: &[Series], kwargs: DecomposeKwargs) -> PolarsResult<Series> {
-    let prepared = prepare(inputs, kwargs.every.as_deref())?;
-    let d = core::seasonal_decompose(&prepared.y, kwargs.period, &kwargs.mode)
+    let prepared = if kwargs.missing == "interpolate" {
+        let plan = Plan::new(inputs.get(1), kwargs.every.as_deref(), inputs[0].len())?;
+        let y = Values::lenient(&plan.sorted(&inputs[0])?)?.0;
+        Prepared { plan, y }
+    } else {
+        prepare(inputs, kwargs.every.as_deref())?
+    };
+    let d = core::seasonal_decompose(&prepared.y, kwargs.period, &kwargs.mode, &kwargs.missing)
         .map_err(compute_error)?;
     let plan = &prepared.plan;
     struct_series(
@@ -890,6 +924,65 @@ struct FitKwargs {
     model: core::ModelSpec,
 }
 
+#[derive(Deserialize)]
+struct LeaderboardKwargs {
+    every: Option<String>,
+    model: core::ModelSpec,
+    labels: Vec<String>,
+    metrics: Vec<String>,
+}
+
+fn leaderboard_fields(_: &[Field], kwargs: LeaderboardKwargs) -> PolarsResult<Field> {
+    let mut fields = vec![
+        Field::new("candidate".into(), DataType::UInt32),
+        Field::new("model".into(), DataType::String),
+    ];
+    fields.extend(
+        kwargs
+            .metrics
+            .into_iter()
+            .map(|key| Field::new(key.into(), DataType::Float64)),
+    );
+    Ok(Field::new("leaderboard".into(), DataType::Struct(fields)))
+}
+
+#[polars_expr(output_type_func_with_kwargs=leaderboard_fields)]
+fn leaderboard(inputs: &[Series], kwargs: LeaderboardKwargs) -> PolarsResult<Series> {
+    let Prepared { y, .. } = prepare(inputs, kwargs.every.as_deref())?;
+    let core::Fit::Workflow(fit) = kwargs.model.fit(&y).map_err(compute_error)? else {
+        polars_bail!(ComputeError:"expected a model search");
+    };
+    let core::workflow::Trained::Search(search) = *fit else {
+        polars_bail!(ComputeError:"expected search scores");
+    };
+    polars_ensure!(kwargs.labels.len()==search.ranking.len() && kwargs.metrics.len()==search.scores[0].len(),ComputeError:"inconsistent leaderboard labels");
+    let mut fields = vec![
+        Series::new(
+            "candidate".into(),
+            search.ranking.iter().map(|&i| i as u32).collect::<Vec<_>>(),
+        ),
+        Series::new(
+            "model".into(),
+            search
+                .ranking
+                .iter()
+                .map(|&i| kwargs.labels[i].as_str())
+                .collect::<Vec<_>>(),
+        ),
+    ];
+    for (j, key) in kwargs.metrics.iter().enumerate() {
+        fields.push(floats_series(
+            key,
+            search
+                .ranking
+                .iter()
+                .map(|&i| search.scores[i][j])
+                .collect(),
+        ));
+    }
+    struct_series("leaderboard", &fields)
+}
+
 fn fit_fields(_input_fields: &[Field], kwargs: FitKwargs) -> PolarsResult<Field> {
     let fields = kwargs
         .model
@@ -921,7 +1014,17 @@ fn model_fit(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
 fn model_fitted(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
     let Prepared { y, plan } = prepare(inputs, kwargs.every.as_deref())?;
     let fit = kwargs.model.fit(&y).map_err(compute_error)?;
-    let fitted = fit.fitted(y.len());
+    fitted_series(inputs, plan, fit.fitted(y.len()))
+}
+
+#[polars_expr(output_type=Float64)]
+fn model_residuals(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
+    let Prepared { y, plan } = prepare(inputs, kwargs.every.as_deref())?;
+    let fit = kwargs.model.fit(&y).map_err(compute_error)?;
+    fitted_series(inputs, plan, fit.residuals(&y))
+}
+
+fn fitted_series(inputs: &[Series], plan: Plan, fitted: Vec<f64>) -> PolarsResult<Series> {
     let name = inputs[0].name().clone();
     if fitted.iter().all(|v| !v.is_nan()) {
         return Ok(Float64Chunked::from_vec(name, plan.restore(fitted)).into_series());
@@ -953,6 +1056,7 @@ fn metric(inputs: &[Series], kwargs: MetricKwargs) -> PolarsResult<Series> {
 
 #[derive(Deserialize)]
 struct AdfKwargs {
+    options: core::TestSpec,
     every: Option<String>,
 }
 
@@ -970,7 +1074,7 @@ fn adf_fields(_input_fields: &[Field]) -> PolarsResult<Field> {
 #[polars_expr(output_type_func=adf_fields)]
 fn adf(inputs: &[Series], kwargs: AdfKwargs) -> PolarsResult<Series> {
     let prepared = prepare(inputs, kwargs.every.as_deref())?;
-    let r = core::adf(&prepared.y);
+    let r = core::adf(&prepared.y, &kwargs.options).map_err(compute_error)?;
     struct_series(
         "adf",
         &[
@@ -1213,8 +1317,12 @@ struct PairDistanceKwargs {
 /// null. A one-row side is compared with every row of the other.
 #[polars_expr(output_type=Float64)]
 fn pair_distance(inputs: &[Series], kwargs: PairDistanceKwargs) -> PolarsResult<Series> {
-    let metric = core::distance_metric(&kwargs.metric, kwargs.window, kwargs.gamma)
-        .map_err(compute_error)?;
+    let extra = matches!(kwargs.metric.as_str(), "lb_keogh" | "soft_dtw_divergence");
+    let metric = if extra {
+        gannet::stats::Metric::Euclidean
+    } else {
+        core::distance_metric(&kwargs.metric, kwargs.window, kwargs.gamma).map_err(compute_error)?
+    };
     let (a_name, b_name) = (inputs[0].name().clone(), inputs[1].name().clone());
     let a: Vec<Option<Series>> = float_lists(&inputs[0])?.series_iter().collect();
     let b: Vec<Option<Series>> = float_lists(&inputs[1])?.series_iter().collect();
@@ -1234,12 +1342,85 @@ fn pair_distance(inputs: &[Series], kwargs: PairDistanceKwargs) -> PolarsResult<
         .map(|i| match (pick(&a, i), pick(&b, i)) {
             (Some(x), Some(y)) => {
                 let (x, y) = (row_values(&x, &a_name)?, row_values(&y, &b_name)?);
-                core::pair_distance(&x, &y, metric)
-                    .map(Some)
-                    .map_err(compute_error)
+                match kwargs.metric.as_str() {
+                    "lb_keogh" => gannet::stats::lb_keogh(&x, &y, kwargs.window.unwrap_or(0))
+                        .map_err(|e| e.to_string()),
+                    "soft_dtw_divergence" => {
+                        gannet::stats::soft_dtw_divergence(&x, &y, kwargs.gamma)
+                            .map_err(|e| e.to_string())
+                    }
+                    _ => core::pair_distance(&x, &y, metric),
+                }
+                .map(Some)
+                .map_err(compute_error)
             }
             _ => Ok(None),
         })
         .collect::<PolarsResult<Vec<Option<f64>>>>()?;
     Ok(Series::new(a_name, out))
 }
+
+#[derive(Deserialize)]
+struct ChangeKwargs {
+    method: String,
+    penalty: f64,
+    min_size: usize,
+    every: Option<String>,
+}
+
+#[polars_expr(output_type=UInt64)]
+fn change_points(inputs: &[Series], kwargs: ChangeKwargs) -> PolarsResult<Series> {
+    let prepared = prepare(inputs, kwargs.every.as_deref())?;
+    let points = core::change_points(&prepared.y, &kwargs.method, kwargs.penalty, kwargs.min_size)
+        .map_err(compute_error)?;
+    Ok(Series::new(
+        "change_points".into(),
+        points.into_iter().map(|i| i as u64).collect::<Vec<_>>(),
+    ))
+}
+
+#[derive(Deserialize)]
+struct KnnKwargs {
+    train: Vec<Vec<f64>>,
+    labels: Vec<usize>,
+    k: usize,
+    window: Option<usize>,
+    weighted: bool,
+}
+
+#[polars_expr(output_type=UInt32)]
+fn dtw_knn(inputs: &[Series], kwargs: KnnKwargs) -> PolarsResult<Series> {
+    let train: Vec<_> = kwargs.train.iter().map(Vec::as_slice).collect();
+    let model = gannet::DtwKnn::fit(
+        &train,
+        &kwargs.labels,
+        kwargs.k,
+        kwargs.window,
+        kwargs.weighted,
+    )
+    .map_err(compute_error)?;
+    let labels = list_rows(&inputs[0])?
+        .iter()
+        .map(|q| model.predict(q).map(|l| l as u32).map_err(compute_error))
+        .collect::<PolarsResult<Vec<_>>>()?;
+    Ok(Series::new(inputs[0].name().clone(), labels))
+}
+
+#[derive(Deserialize)]
+struct NumericKwargs {
+    settings: String,
+}
+
+#[polars_expr(output_type=Float64)]
+fn numeric_series(inputs: &[Series], kwargs: NumericKwargs) -> PolarsResult<Series> {
+    let op: core::numeric::Numeric =
+        serde_json::from_str(&kwargs.settings).map_err(|e| compute_error(e.to_string()))?;
+    let y = Values::strict(&inputs[0])?;
+    Ok(Series::new(
+        inputs[0].name().clone(),
+        op.run(&y).map_err(compute_error)?,
+    ))
+}
+
+#[path = "expressions_panel.rs"]
+mod panel;

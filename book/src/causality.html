@@ -1,0 +1,120 @@
+<h1 id="granger-causality-and-cointegration"><a class="header" href="#granger-causality-and-cointegration">Granger causality and cointegration</a></h1>
+<p class="intro">Explore tests for predictive relationships and long-run dependence.</p>
+<p>These tests in <code>gannet::diagnostics</code> look at how series relate to each
+other. They're always built, with no Cargo features needed.</p>
+<p>Which one to use depends on whether the series are stationary:</p>
+<div class="table-wrapper"><table><thead><tr><th>The series are</th><th>Question</th><th>Test</th></tr></thead><tbody>
+<tr><td>stationary</td><td>does one help predict the other?</td><td><code>granger_causality</code></td></tr>
+<tr><td>non-stationary (unit roots)</td><td>do they move together in the long run?</td><td><code>engle_granger</code>, <code>johansen</code></td></tr>
+</tbody></table>
+</div>
+<p>Run a <a href="./diagnostics.html">unit-root test</a> on each series first.</p>
+<h2 id="granger-causality"><a class="header" href="#granger-causality">Granger causality</a></h2>
+<div data-example="granger-causality">
+<pre><code class="language-rust">use gannet::diagnostics::granger_causality;
+
+// Does ad spend help predict sales, beyond sales' own history?
+let r = granger_causality(&amp;sales, &amp;ad_spend, 4);
+println!("F = {:.3}, p = {:.4}", r.f_statistic, r.f_p_value);
+if r.causes {
+    println!("ad spend Granger-causes sales");
+}</code></pre>
+</div>
+<p><code>granger_causality(y, x, lags)</code> fits two regressions for <code>y</code>. One uses
+<code>lags</code> past values of <code>y</code>. The other adds <code>lags</code> past values of <code>x</code>.
+If the second fits enough better, <code>x</code> Granger-causes <code>y</code>. The null
+hypothesis is that it doesn't.</p>
+<p>The result carries three statistics for the same hypothesis, with
+their p-values: an F test (<code>f_statistic</code>), a Wald chi-squared
+(<code>chi2_statistic</code>), and a likelihood ratio (<code>lr_statistic</code>). <code>causes</code>
+is the F test's 5% decision. They rarely disagree except in small
+samples, where the F test is the one to trust.</p>
+<p>Three things to keep in mind:</p>
+<ul>
+<li>The test is directional. Swap the arguments to test the other way.
+Both directions can hold at once.</li>
+<li>Both series must be stationary. On trending or unit-root series the
+test rejects far too often. Difference them first.</li>
+<li>It's about prediction, not cause. A third series that drives both
+will produce Granger causality between them.</li>
+</ul>
+<p>The answer can change with <code>lags</code>. Try a few, or use the lag order an
+information criterion picks.</p>
+<p>Matches statsmodels' <code>grangercausalitytests</code>.</p>
+<h2 id="engle-granger-cointegration"><a class="header" href="#engle-granger-cointegration">Engle-Granger cointegration</a></h2>
+<p>Two series are cointegrated when each wanders like a random walk but
+some combination of them doesn't: they share a common trend and never
+drift far apart. Prices of the same good in two markets are the
+classic example.</p>
+<div data-example="engle-granger-cointegration">
+<pre><code class="language-rust">use gannet::diagnostics::{engle_granger, EngleGrangerOpts};
+
+let r = engle_granger(&amp;price_a, &amp;[&amp;price_b], EngleGrangerOpts::default());
+println!("t = {:.3}, p = {:.4}", r.statistic, r.p_value);
+if r.cointegrated {
+    println!("the two prices are tied together in the long run");
+}</code></pre>
+</div>
+<p><code>engle_granger(y, x, opts)</code> regresses <code>y</code> on the columns of <code>x</code>, then
+runs an ADF test on the residuals. Stationary residuals mean the
+series are cointegrated. The null hypothesis is <strong>no cointegration</strong>,
+so a small p-value is evidence for it.</p>
+<p>The p-value and critical values aren't the ordinary ADF ones. The
+residuals come from a fitted regression, which makes them look more
+stationary than they are, so MacKinnon's tables for cointegration
+tests are used. They cover up to six series: <code>y</code> and five columns of
+<code>x</code>.</p>
+<p><code>EngleGrangerOpts::default()</code> uses a constant. Change it with
+<code>with_trend</code> (a <code>UnitRootRegression</code>), <code>with_max_lag</code>, and
+<code>with_lag_selection</code>, as in <code>adf</code>.</p>
+<p>The test finds at most one relationship, and the result depends on
+which series you put on the left. For more than two series, use
+Johansen.</p>
+<p>Matches statsmodels' <code>coint</code>.</p>
+<h2 id="johansen-cointegration"><a class="header" href="#johansen-cointegration">Johansen cointegration</a></h2>
+<div data-example="johansen-cointegration">
+<pre><code class="language-rust">use gannet::diagnostics::{johansen, JohansenTrend};
+
+let r = johansen(&amp;[&amp;a, &amp;b, &amp;c], JohansenTrend::Constant, 1).unwrap();
+println!("cointegration rank: {}", r.rank);
+for i in 0..r.rank {
+    println!("vector {i}: {:?}", r.eigenvectors[i]);
+}</code></pre>
+</div>
+<p><code>johansen(series, trend, lags)</code> treats the series as one system and
+tests how many independent stationary combinations exist: the
+cointegration rank.</p>
+<div class="table-wrapper"><table><thead><tr><th>Rank</th><th>Meaning</th></tr></thead><tbody>
+<tr><td>0</td><td>no cointegration</td></tr>
+<tr><td>1 to k − 1</td><td>that many long-run relationships</td></tr>
+<tr><td>k</td><td>the series were stationary all along</td></tr>
+</tbody></table>
+</div>
+<p><code>lags</code> is the number of lagged differences in the model. <code>1</code> is a
+common start. <code>trend</code> is <code>JohansenTrend::None</code>, <code>Constant</code> (the usual
+choice), or <code>Trend</code> for series that drift.</p>
+<p>The result has, for each of the <code>k</code> positions:</p>
+<ul>
+<li><code>eigenvalues</code>, largest first;</li>
+<li><code>trace_statistics</code> and <code>max_eigen_statistics</code>, with
+<code>trace_critical_values</code> and <code>max_eigen_critical_values</code> at the 90%,
+95%, and 99% levels;</li>
+<li><code>eigenvectors</code>, the first <code>rank</code> of which are the cointegrating
+vectors: the weights that make a stationary combination;</li>
+<li><code>rank</code>, chosen by the trace test at 95%.</li>
+</ul>
+<p>To read the statistics yourself, start at index 0, which tests "no
+cointegration". While the statistic exceeds its critical value, reject
+and move to the next index. The index where you stop is the rank.</p>
+<p>Eigenvectors are defined up to scale and sign. They're scaled as
+statsmodels scales them and signed so the first entry isn't negative.
+To read one as "a = 2b", divide through by its first entry.</p>
+<p><code>johansen</code> returns <code>None</code> if it can't run: fewer than 2 or more than
+12 series, too few observations, or series that are exact
+combinations of each other.</p>
+<p>Matches statsmodels' <code>coint_johansen</code>.</p>
+<h2 id="undefined-results"><a class="header" href="#undefined-results">Undefined results</a></h2>
+<p><code>granger_causality</code> and <code>engle_granger</code> return <code>NaN</code> when they can't
+run (too few points, a constant series, a non-finite value), with the
+decision false. All three functions panic if the series passed in
+differ in length.</p>

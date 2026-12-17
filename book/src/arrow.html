@@ -1,0 +1,131 @@
+<h1 id="apache-arrow-adapter"><a class="header" href="#apache-arrow-adapter">Apache Arrow</a></h1>
+<p class="intro">Compare the series operations below, then see how to apply them to Arrow arrays and batches.</p>
+<p>Enable <code>arrow</code> and add the matching crate to use its types directly.</p>
+<pre><code class="language-toml">gannet = { version = "0.1", features = ["arrow"] }
+arrow = { version = "59", default-features = false }
+</code></pre>
+<p>The adapter is a thin wrapper around the core routines: pulls the
+underlying <code>Float64Array</code> buffer, runs the algorithm, packs the result
+back as Arrow. Nothing magic — but it saves the boilerplate of
+extracting and re-packing every time, and on multi-series workloads it
+unlocks the SIMD batched-LOESS kernel.</p>
+<h2 id="single-series"><a class="header" href="#single-series">Single-series</a></h2>
+<div data-example="single-series">
+<pre><code class="language-rust">use gannet::arrow_compat;
+use gannet::StlOpts;
+
+let smoothed = arrow_compat::loess(&amp;series, 0.3, 1)?;
+let decomp   = arrow_compat::stl(&amp;series, StlOpts::new(12))?;
+// decomp is a RecordBatch with `trend | seasonal | residual` columns —
+// drop straight into Polars, DataFusion, or DuckDB.
+</code></pre>
+</div>
+<h2 id="batched-multi-column"><a class="header" href="#batched-multi-column">Batched (multi-column)</a></h2>
+<p>A sensor reading jumps from 11 to 15 and back to 13. Smoothing the
+two columns together brings that reading down to about 13.01 while
+keeping the sensor names and row count.</p>
+<div data-example="batched-multi-column">
+<pre><code class="language-rust" data-include="arrow_loess.rs"></code></pre>
+</div>
+<p><code>loess_batch</code>, <code>stl_batch</code>, and <code>seasonal_decompose_batch</code> apply the
+same operation to every column of a <code>RecordBatch</code> in parallel (rayon
+over columns), preserving the input schema:</p>
+<div data-example="batched-multi-column-2">
+<pre><code class="language-rust">use gannet::arrow_compat;
+use gannet::StlOpts;
+
+// stocks: a RecordBatch with one Float64 column per ticker
+let trends = arrow_compat::stl_batch(&amp;stocks, StlOpts::new(252))?.trend;
+// trends has the SAME schema as stocks — column `AAPL` is AAPL's trend.
+
+let smoothed = arrow_compat::loess_batch(&amp;stocks, 0.3, 1)?;
+</code></pre>
+</div>
+<p><code>stl_batch</code> and <code>seasonal_decompose_batch</code> return a <code>DecompositionBatch</code>
+with three <code>RecordBatch</code>es (<code>trend</code>, <code>seasonal</code>, <code>residual</code>), each
+sharing the input schema.</p>
+<h2 id="clustering"><a class="header" href="#clustering">Clustering</a></h2>
+<p><code>kmeans</code>, <code>kshape</code>, <code>kmedoids</code>, and <code>pairwise_distances</code> each come in
+two forms. The <code>*_batch</code> functions read a <code>RecordBatch</code> with one
+<code>Float64</code> column per series. The <code>*_list</code> functions read a <code>ListArray</code>
+(or <code>LargeListArray</code>) of <code>Float64</code> with one series per row, borrowing
+each row without a copy. Rows may differ in length, which DTW k-means
+and k-medoids accept. Euclidean k-means and k-Shape need equal lengths.</p>
+<p>The fits are the core <code>KMeansFit</code>, <code>KShapeFit</code>, and <code>KMedoidsFit</code>, with
+labels in column order (batch) or row order (list). <code>labels_array</code>
+turns labels into a <code>UInt32Array</code>.</p>
+<div data-example="clustering">
+<pre><code class="language-rust">use gannet::arrow_compat;
+use gannet::models::clustering::{KMeansOpts, KShapeOpts};
+use gannet::stats::Metric;
+
+// stocks: a RecordBatch with one Float64 column per ticker
+let fit = arrow_compat::kshape_batch(&amp;stocks, KShapeOpts::new(3).with_seed(7))?;
+let labels = arrow_compat::labels_array(&amp;fit.labels);
+// labels.value(j) is the cluster of column j
+
+// curves: a ListArray of Float64, one series per row, uneven lengths
+let opts = KMeansOpts::new(4).with_metric(Metric::Dtw { window: Some(10) });
+let fit = arrow_compat::kmeans_list(&amp;curves, opts)?;
+
+// Square distance matrix with the input schema
+let dist = arrow_compat::pairwise_distances_batch(&amp;stocks, Metric::dtw())?;
+</code></pre>
+</div>
+<p>A null row or a null inside a row returns <code>ArrowError::HasNulls</code>, and a
+list whose values are not <code>Float64</code> returns <code>ArrowError::WrongType</code>.</p>
+<h2 id="simd-kernel"><a class="header" href="#simd-kernel">SIMD kernel</a></h2>
+<p>When the <code>arrow</code> feature is enabled, <code>loess_batch</code> (degree 0/1) routes
+through a hand-rolled <code>core::arch</code> cross-column SIMD kernel — AVX2 +
+FMA on x86_64 (gated on runtime CPUID detection), NEON on aarch64,
+with a per-column scalar fallback elsewhere. Runtime ISA dispatch on
+stable Rust.</p>
+<p>Same SIMD kernel powers <code>polars_compat::loess_batch</code> when both
+<code>polars</code> and <code>arrow</code> are enabled.</p>
+<h2 id="transforms"><a class="header" href="#transforms">Transforms</a></h2>
+<p>The same-length transforms take a <code>Float64Array</code> and return one of the
+same length:</p>
+<div class="table-wrapper"><table><thead><tr><th>Kind</th><th>Functions</th></tr></thead><tbody>
+<tr><td>Scaling</td><td><code>center</code>, <code>standardize</code>, <code>min_max_scale</code>, <code>robust_scale</code>, <code>quantile_transform</code></td></tr>
+<tr><td>Power</td><td><code>box_cox</code>, <code>inv_box_cox</code>, <code>yeo_johnson</code>, <code>inv_yeo_johnson</code></td></tr>
+<tr><td>Smoothing</td><td><code>sma</code>, <code>ewma</code></td></tr>
+<tr><td>Trend and season</td><td><code>detrend</code>, <code>deseasonalize</code></td></tr>
+<tr><td>Gap filling</td><td><code>forward_fill</code>, <code>backward_fill</code>, <code>linear_interpolate</code></td></tr>
+</tbody></table>
+</div>
+<div data-example="transforms">
+<pre><code class="language-rust">use gannet::arrow_compat;
+use gannet::{DecomposeMode, Lambda};
+
+let z = arrow_compat::standardize(&amp;series)?;
+let smooth = arrow_compat::ewma(&amp;series, 0.3)?;
+let adjusted = arrow_compat::deseasonalize(&amp;series, 12, DecomposeMode::Additive)?;
+
+// Power transforms return the values and the lambda they used.
+let bc = arrow_compat::box_cox(&amp;series, Lambda::Mle)?;
+let back = arrow_compat::inv_box_cox(&amp;bc.transformed, bc.lambda)?;
+
+// The fills take nulls, so they can't fail.
+let filled = arrow_compat::linear_interpolate(&amp;with_gaps);
+</code></pre>
+</div>
+<p>The input buffer is read in place. The three fills treat nulls and
+<code>NaN</code> alike as gaps. A slot a fill can't reach keeps what it had, so a
+leading null stays null after <code>forward_fill</code>.</p>
+<p><code>sma</code> marks the ends it can't average with <code>NaN</code>, as the core function
+does. Differencing isn't here because it returns a shorter array. Call
+<code>gannet::difference</code> on the values.</p>
+<h2 id="nulls-and-validation"><a class="header" href="#nulls-and-validation">Nulls and validation</a></h2>
+<p>Inputs must be <code>Float64</code>; any null returns <code>ArrowError::HasNulls</code>
+rather than silently substituting. Use
+<code>arrow::compute::filter</code> upstream for <code>missing = 'drop'</code> semantics.
+The gap fills are the exception: nulls are what they fill.</p>
+<p>Validation runs up front for the whole batch — any column with the
+wrong type or any null fails before compute starts.</p>
+<h2 id="whats-not-in-the-adapter"><a class="header" href="#whats-not-in-the-adapter">What's not in the adapter</a></h2>
+<p>The Arrow and Polars adapters cover LOESS, STL, <code>seasonal_decompose</code>,
+the same-length transforms, and clustering.</p>
+<p>Models, tests, and catch22 are <em>not</em> exposed through the adapter. Call
+the core APIs directly with a slice you've taken from your
+<code>Float64Array</code> (<code>array.values()</code>). Open an issue if you want them
+wrapped.</p>

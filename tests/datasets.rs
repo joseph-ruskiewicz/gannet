@@ -68,10 +68,31 @@ fn nile_is_the_yearly_flow_from_1871() {
 }
 
 #[test]
+fn ausbeer_matches_fpp2() {
+    let d = datasets::ausbeer();
+    assert_series(&d, 218, 284.0, 374.0, 90551.0);
+    assert_eq!(d.frequency, Frequency::Quarterly);
+    assert_eq!(d.period, Some(4));
+    assert_eq!(d.start, "1956-Q1");
+    assert_eq!(datasets::load("ausbeer"), Some(d));
+}
+
+#[test]
 fn list_returns_every_series_with_its_details() {
     let all = datasets::list();
     let names: Vec<&str> = all.iter().map(|d| d.name).collect();
-    assert_eq!(names, ["air_passengers", "co2", "sunspots", "lynx", "nile"]);
+    assert_eq!(
+        names,
+        [
+            "air_passengers",
+            "co2",
+            "sunspots",
+            "lynx",
+            "nile",
+            "bike_sharing",
+            "ausbeer",
+        ]
+    );
     for d in &all {
         assert!(d.values.iter().all(|v| v.is_finite()), "{}", d.name);
         assert!(!d.description.is_empty(), "{}: description", d.name);
@@ -144,4 +165,43 @@ fn cbf_classes_have_their_shapes() {
     // The plateau: a cylinder holds about 6 between its start and end.
     let peak = cylinder.iter().cloned().fold(f64::MIN, f64::max);
     assert!((4.0..7.0).contains(&peak), "cylinder peak {peak}");
+}
+
+#[test]
+fn bikes_have_aligned_weather_and_calendar_data() {
+    let d = datasets::bike_sharing();
+    assert_series(&d, 731, 985., 2729., 3292679.);
+    assert_eq!(d.frequency, Frequency::Daily);
+    assert_eq!(d.predictors.len(), 731);
+    assert_eq!(d.predictor_names[7], "temp");
+    assert_eq!(d.predictors[0][7], 0.344167);
+    assert_eq!(d, datasets::load("bike_sharing").unwrap());
+}
+
+#[test]
+fn activity_sample_keeps_subjects_apart() {
+    let a = datasets::human_activity(datasets::Split::Train);
+    let b = datasets::human_activity(datasets::Split::Test);
+    assert_eq!(a.x.len(), 126);
+    assert_eq!(b.x.len(), 54);
+    assert!(a.subjects.iter().all(|v| !b.subjects.contains(v)));
+    assert_eq!(a.x[0][0], -0.25445380);
+}
+
+#[test]
+fn generated_ground_truth() {
+    let d = datasets::anomalies(240, 24, 3).unwrap();
+    assert_eq!(d, datasets::anomalies(240, 24, 3).unwrap());
+    assert_eq!(d.labels.iter().filter(|&&x| x != 0).count(), 26);
+    let c = datasets::change_points(120, 3, 4).unwrap();
+    let changes: Vec<_> = (1..120)
+        .filter(|&i| c.levels[i] != c.levels[i - 1])
+        .collect();
+    assert_eq!(c.points, changes);
+    let h = datasets::hierarchical_sales(50, 2, 3, 0).unwrap();
+    assert_eq!(h.values.len(), 9);
+    for i in 0..50 {
+        assert_eq!(h.values[0][i], h.values[1][i] + h.values[2][i]);
+    }
+    assert_eq!(datasets::intermittent_demand(5, 0., 0).unwrap(), [0.; 5]);
 }

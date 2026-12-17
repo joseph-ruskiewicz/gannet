@@ -1,0 +1,59 @@
+<h1 id="classical-seasonal_decompose"><a class="header" href="#classical-seasonal_decompose">Classical decomposition</a></h1>
+<p class="intro">Use a centered moving average to separate the trend from the seasonal cycle.</p>
+<p>The classical seasonal-trend decomposition: trend via centered moving
+average, seasonal as the per-phase mean of detrended observations.
+Same shape as the result of <a href="./stl.html"><code>stl</code></a>, but the trend uses an
+arithmetic centered MA instead of LOESS — so trend and residual are
+<code>NaN</code> at the first and last <code>period / 2</code> positions.</p>
+<div data-example="classical-seasonal_decompose">
+<pre><code class="language-rust">use gannet::{seasonal_decompose, SeasonalDecomposeOpts};
+
+let d = seasonal_decompose(&amp;y, SeasonalDecomposeOpts::new(12))?;
+</code></pre>
+</div>
+<h2 id="when-to-use-this-over-stl"><a class="header" href="#when-to-use-this-over-stl">When to use this over STL</a></h2>
+<ul>
+<li>You want bitwise-identical output to <code>statsmodels.seasonal_decompose</code>.</li>
+<li>You explicitly want classical-centered-MA semantics (e.g. for
+reproducing a paper or notebook).</li>
+<li>You want it to be even faster than STL — this routine is <code>O(n)</code>
+arithmetic with no LOESS calls. At <code>n = 2 880, period = 24</code>,
+gannet does it in ~25 µs, vs 1.7 ms for STL.</li>
+</ul>
+<p>Reach for <a href="./stl.html">STL</a> when you want robust decomposition, evolving
+seasonality, or finite output at the edges.</p>
+<h2 id="options"><a class="header" href="#options">Options</a></h2>
+<div data-example="options">
+<pre><code class="language-rust">use gannet::{seasonal_decompose, SeasonalDecomposeOpts, DecomposeMode, Missing};
+
+let d = seasonal_decompose(
+    &amp;y,
+    SeasonalDecomposeOpts::new(12)
+        .with_mode(DecomposeMode::Multiplicative)
+        .with_missing(Missing::Interpolate),
+)?;
+</code></pre>
+</div>
+<h3 id="mode"><a class="header" href="#mode"><code>mode</code></a></h3>
+<ul>
+<li><code>DecomposeMode::Additive</code> — <code>y = T + S + R</code>. Centered MA for <code>T</code>,
+arithmetic per-phase mean of <code>y − T</code> for <code>S</code> (normalised to zero
+mean across one period).</li>
+<li><code>DecomposeMode::Multiplicative</code> — <code>y = T · S · R</code>. Same centered MA
+for <code>T</code>, then <code>y / T</code> for the detrended ratio, then per-phase mean
+normalised so the pattern's arithmetic mean across one period is <code>1</code>.
+Requires strictly positive <code>y</code>. No log transform — direct algorithm
+matches <code>statsmodels.seasonal_decompose</code> bitwise.</li>
+</ul>
+<h3 id="missing"><a class="header" href="#missing"><code>missing</code></a></h3>
+<p>Same semantics as STL — <code>Error</code> (default) or <code>Interpolate</code>.</p>
+<h2 id="edge-behaviour"><a class="header" href="#edge-behaviour">Edge behaviour</a></h2>
+<p>The trend is a centered MA of width <code>period</code>, so it can't be computed
+within <code>period / 2</code> of either end. Those positions are <code>NaN</code> in <code>trend</code>
+<em>and</em> in <code>residual</code> (since <code>R = y − T − S</code> and <code>T</code> is missing). <code>S</code> is
+finite everywhere.</p>
+<p>If you need finite edges, use <a href="./stl.html">STL</a> instead.</p>
+<h2 id="parity"><a class="header" href="#parity">Parity</a></h2>
+<p><code>seasonal_decompose</code> is checked against <code>statsmodels.tsa.seasonal_decompose</code>
+at <code>1e-12</code> tolerance — bitwise-identical apart from the last digit of
+floating-point rounding.</p>

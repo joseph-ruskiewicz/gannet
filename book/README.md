@@ -1,0 +1,121 @@
+# Building the Gannet guide
+
+Run the build from the repository root with Python 3.9+ and Rust 1.88+.
+It uses the standard libraries and the checked-in example catalog. No Cargo
+dependencies or application server are required.
+
+```sh
+python3 book/build.py
+python3 book/check.py
+python3 -m http.server 8000 --directory book/book
+```
+
+Open <http://localhost:8000/>. GitHub Pages publishes the same `book/book`
+directory. Edit HTML fragments in `book/src` and the ordered groups and labels
+in `book/chapters.json`. Keep heading IDs stable for shared links. Each
+interactive chapter starts with an H1 and a paragraph with class `intro`.
+Record changes in the Unreleased section of `book/src/changelog.html`.
+
+The builder uses `page.html` for the guide and `explorer.html` for charts.
+It generates the chapter outline, search index, printable guide and HTML
+downloads. Press Ctrl or Command + K to search. The left and right arrows
+move between chapters when focus is outside an interactive control.
+
+## Topcoat Blocks
+
+The [Topcoat Blocks libraries](https://github.com/joseph-ruskiewicz/topcoat-blocks/tree/f935083/libraries)
+supply the MIT-licensed assets and component markup. The static guide adapts
+the Sidebar, Breadcrumb Trail and Markdown Reader to link directly to HTML
+pages. Mobile navigation moves the same chapter links into a modal Side Drawer.
+
+Foundations supplies the menubar, chapter items, typography, collapsible
+sections, scroll areas, empty state and toast. Grid sorts and filters the
+chart tables and reference tables of ten or more rows locally. The native
+Select switches to compact Search Select for ten or more examples. Load
+`navigation.js` before Command and `guide.js` before Tabs. The Tabs script
+binds only tab buttons, leaving Copy buttons independent.
+
+The build compiles `book/code.rs` to run the lexer from Prompt's
+`components/code_block.rs` at build time. Update the section beginning with
+the documentation for `pub fn highlight` in `components/topcoat_prompt/highlight.rs`
+when syncing upstream. The static Copy button reads plain text from the
+currently displayed block. If clipboard access fails it selects the code.
+
+## Resuming the guide
+
+Opening the guide root or `index.html` resumes the last chapter in this browser.
+Only chapters listed in the sidebar can be restored. A link with a query string
+or section anchor opens its destination directly. The logo and User guide
+breadcrumb link to `introduction.html` so readers can always start over.
+
+## Example and dataset choices
+
+Each chapter remembers the last example the reader picked by label. An
+explicit `?example=` link takes priority without replacing that preference.
+If a saved example disappears, the chapter opens its first example. The
+Datasets chapter has only the shared dataset picker.
+
+The initial page loads only its chapter catalog. Choosing a different dataset
+loads a local script under `data/` for that chapter and dataset. Scripts contain
+the source values, computed outputs, SVG templates and highlighted programs.
+They work over both HTTP and local file URLs. Repeat selections reuse the
+loaded data. Selecting a dataset saves it in local storage. An incompatible
+example uses its default until a compatible example is opened. Shared links
+can override the saved dataset for the current chapter without changing it.
+The full and 12-year CO₂ series count as the same preference.
+
+`choices()` in `examples.py` lists compatible inputs. Monthly exercises with
+fixed splits use the first 144 months of CO₂ measurements to match the length
+of the air passenger series. Other recipes can use longer or shorter series.
+Keep chart labels and units in `theme/guide.js` aligned with those inputs.
+
+## Graphs
+
+The build compiles `book/graphs.rs` in a temporary directory. It uses the
+[Topcoat Graph geometry helpers](https://github.com/joseph-ruskiewicz/topcoat-blocks/tree/f935083/libraries/topcoat-graph/helpers)
+in `book/components/topcoat_graph` to generate responsive SVG lines, bars,
+ticks and grid lines. Comparison pairs share a value scale. Each chapter
+reuses identical graphs across examples.
+
+`theme/guide.js` supplies the category labels, tooltips and data tables.
+Focus a plot and press Left, Right, Home or End to inspect its values.
+
+Wrap an inline code sample in `<div data-example="section-id">` on its own
+line and close it with `</div>` on its own line. The builder uses the sample
+for print and browsers without JavaScript. Use
+`<pre><code class="language-rust" data-include="arrow_loess.rs"></code></pre>`
+to include a file from `examples/`. The interactive version uses the matching
+entry in `inline_examples.py`.
+
+## Updating the examples
+
+Edit `book/examples.py` for chart recipes and `book/inline_examples.py`
+for reference sections. Each inline key is a heading anchor. Use a suffix
+such as `-2` for the next example under the same heading. Each recipe supplies the Rust and Python calls,
+plus Polars expressions. `book/polars_examples.py` builds multi-step queries
+and handles nonstandard output shapes. Use native expressions for each
+calculation. In Rust, `polars_compat::analysis` also supports composing
+several kernels in one group-wise operation. The charts use precomputed
+outputs of the Python examples. The browser never executes the displayed code.
+
+From the repository root, in a Python 3.12 virtual environment, run
+
+```sh
+python -m pip install './gannet-py[polars]' pyarrow
+python book/examples.py
+python book/build.py
+python book/verify_topcoat.py /tmp/topcoat-results.csv
+```
+
+The generator runs the Python chart variants and checks chapter and
+public API coverage. Include both `book/theme/examples.js` and
+`book/variants.json` with recipe changes. Run `python book/check.py`
+to check the built chapters, inline anchors and tabs without the bindings.
+
+The verifier reads the generated programs from the built site. It compiles
+Rust programs as separate modules in one temporary Cargo test target with
+all features enabled. Each program runs in its own process. Python uses
+isolated mode. The verifier compares every pair of outputs for identical
+shapes and missing positions, with relative tolerance 1e-8 and absolute
+tolerance 1e-9. Pass a CSV path to save the results or omit it to print
+only the counts and any failures.

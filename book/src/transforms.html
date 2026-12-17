@@ -1,0 +1,233 @@
+<h1 id="transforms"><a class="header" href="#transforms">Transforms</a></h1>
+<p class="intro">Scale a time series or measure how it changes from one observation to the next.</p>
+<p>Pre-processing helpers: centering, scaling, power transforms,
+differencing, detrending, and seasonal adjustment. They all live in
+<code>gannet::transforms</code>, along with <a href="./smoothing.html">LOESS</a> and the
+<a href="./stl.html">STL</a> and <a href="./seasonal_decompose.html">classical</a>
+decompositions. Free functions for one-shot use; fit/transform structs
+for the train/test workflow where you compute the parameters once and
+apply them again later.</p>
+<h2 id="free-functions"><a class="header" href="#free-functions">Free functions</a></h2>
+<div data-example="free-functions">
+<pre><code class="language-rust">use gannet::{center, standardize, min_max_scale};
+
+let centered = center(&amp;y);          // y − mean(y)
+let z        = standardize(&amp;y);     // (y − mean) / sd
+let unit     = min_max_scale(&amp;y);   // mapped into [0, 1]</code></pre>
+</div>
+<p>All three skip non-finite entries when computing statistics and pass
+<code>NaN</code> through untouched. The reductions go through hand-rolled
+<code>core::arch</code> SIMD with runtime ISA dispatch — AVX2 + FMA on x86_64
+(CPUID-gated), NEON on aarch64, scalar fallback elsewhere.</p>
+<h2 id="fit--transform--inverse_transform"><a class="header" href="#fit--transform--inverse_transform">Fit / transform / inverse_transform</a></h2>
+<p>The functions above are stateless: each call works from its input and
+keeps nothing. The fitted scalers hold parameters. They live in the
+same <code>gannet::transforms</code> module (and are re-exported at the crate
+root):</p>
+<div data-example="fit--transform--inverse_transform">
+<pre><code class="language-rust">use gannet::transforms::{StandardScaler, MinMaxScaler};
+
+let s = StandardScaler::fit(&amp;y_train);
+let z_train = s.transform(&amp;y_train);
+let z_test  = s.transform(&amp;y_test);     // same mean/sd used
+
+// … forecast z_hat in the scaled space …
+let y_hat = s.inverse_transform(&amp;z_hat);</code></pre>
+</div>
+<p><code>MinMaxScaler</code> has the same shape. Test-time inputs that lie outside
+the fitted range produce values outside <code>[0, 1]</code> — sklearn behaves the
+same; the scaler is not a clamp.</p>
+<p>Degenerate fits (<code>std = 0</code> or <code>min = max</code>) collapse every finite value
+to <code>0</code> (or <code>min</code>) on <code>transform</code>. <code>inverse_transform</code> maps every
+finite value back to the fitted parameter — the forward step was
+lossy.</p>
+<h2 id="robust-scaling"><a class="header" href="#robust-scaling">Robust scaling</a></h2>
+<p><code>RobustScaler</code> subtracts the median and divides by the interquartile
+range. A spike barely moves either, so it doesn't squash the rest of
+the series the way it does under <code>StandardScaler</code> or <code>MinMaxScaler</code>.
+The spike itself stays in the output, far from zero.</p>
+<div data-example="robust-scaling">
+<pre><code class="language-rust">use gannet::transforms::{robust_scale, RobustScaler};
+
+let s = RobustScaler::fit(&amp;y_train);
+let z_train = s.transform(&amp;y_train);
+let y_hat = s.inverse_transform(&amp;z_hat);
+
+let wide = RobustScaler::fit_with_range(&amp;y_train, 0.05, 0.95);
+let once = robust_scale(&amp;y);</code></pre>
+</div>
+<p><code>fit_with_range</code> scales by the distance between two other quantiles.
+Results match sklearn's <code>RobustScaler</code>.</p>
+<h2 id="quantile-transform"><a class="header" href="#quantile-transform">Quantile transform</a></h2>
+<p><code>QuantileTransformer</code> maps each value to its quantile level in the
+training data, giving a uniform distribution on <code>[0, 1]</code>, or passes
+that level through the normal quantile function to give a standard
+normal. Order is kept and distances are not. Skew disappears and
+outliers land at the edge of the range.</p>
+<div data-example="quantile-transform">
+<pre><code class="language-rust">use gannet::transforms::{quantile_transform, OutputDistribution, QuantileTransformer};
+
+let q = QuantileTransformer::fit(&amp;y_train, OutputDistribution::Normal);
+let z_train = q.transform(&amp;y_train);
+let y_hat = q.inverse_transform(&amp;z_hat);
+
+let coarse = QuantileTransformer::fit_with_quantiles(&amp;y_train, OutputDistribution::Uniform, 100);
+let once = quantile_transform(&amp;y, OutputDistribution::Uniform);</code></pre>
+</div>
+<p><code>fit</code> keeps one landmark per observation, up to 1000.
+<code>fit_with_quantiles</code> sets the count. Fewer landmarks give a coarser map
+that follows the training sample less closely.</p>
+<p>The inverse can't leave the training range: a forecast above the
+largest training value comes back as that value. That makes this a poor
+choice for a trending series unless you difference or detrend first.
+With the normal output, levels are clipped to <code>[1e-7, 1 − 1e-7]</code>, so
+values stay within about ±5.2.</p>
+<p>Results match sklearn's <code>QuantileTransformer</code>, apart from a constant
+training series, which maps to the middle of the range here.</p>
+<h2 id="box-cox"><a class="header" href="#box-cox">Box-Cox</a></h2>
+<p><code>box_cox</code> stabilises variance — turns a series whose variance grows
+with its mean into something approximately homoscedastic.</p>
+<div data-example="box-cox">
+<pre><code class="language-rust">use gannet::{box_cox, inv_box_cox, Lambda};
+
+// Caller-supplied λ
+let out = box_cox(&amp;y, 0.5)?;
+let recovered = inv_box_cox(&amp;out.transformed, out.lambda)?;
+
+// Maximum-likelihood λ
+let mle = box_cox(&amp;y, Lambda::Mle)?;
+
+// Pearson-correlation-with-normal-quantiles λ (Q-Q based, robust)
+let qq = box_cox(&amp;y, Lambda::Pearsonr)?;
+
+// Guerrero (1993) variance-stabilisation λ
+let g = box_cox(&amp;y, Lambda::Guerrero { period: 12 })?;
+</code></pre>
+</div>
+<div class="table-wrapper"><table><thead><tr><th><code>Lambda</code> variant</th><th>Matches</th><th>Use when</th></tr></thead><tbody>
+<tr><td><code>Fixed(f64)</code></td><td>—</td><td>You already have a λ.</td></tr>
+<tr><td><code>Mle</code></td><td><code>scipy.stats.boxcox(x)</code></td><td>Default for non-seasonal series.</td></tr>
+<tr><td><code>Pearsonr</code></td><td><code>scipy.stats.boxcox_normmax(x, method = "pearsonr")</code></td><td>Robust to outliers.</td></tr>
+<tr><td><code>Guerrero { period }</code></td><td>R <code>forecast::BoxCox.lambda(method = "guerrero")</code></td><td>Forecasting workflows with seasonal data.</td></tr>
+</tbody></table>
+</div>
+<p><code>BoxCoxOutput</code> carries <code>transformed: Vec&lt;f64&gt;</code> and <code>lambda: f64</code>; the
+<code>lambda</code> is always returned so <code>inv_box_cox</code> can be called without
+extra bookkeeping.</p>
+<p><code>box_cox</code> requires strictly positive <code>y</code>. For series that include
+zeros or negatives, use <code>yeo_johnson</code> instead.</p>
+<h2 id="yeo-johnson"><a class="header" href="#yeo-johnson">Yeo-Johnson</a></h2>
+<p><code>yeo_johnson(y, lambda)</code> and the fitted <code>YeoJohnson</code> type extend
+Box-Cox to any real value. They take the same <code>Lambda</code> argument:
+<code>Fixed</code>, <code>Mle</code> (matches <code>scipy.stats.yeojohnson(x)</code>), or <code>Pearsonr</code>.
+<code>Guerrero</code> assumes positive data and returns
+<code>YeoJohnsonError::UnsupportedLambda</code>. The estimators search λ in
+<code>[-2, 2]</code>. <code>inv_yeo_johnson(z, lambda)</code> undoes the transform and
+returns <code>YeoJohnsonError::NonInvertible</code> when a value lies outside the
+range the forward transform can produce.</p>
+<h2 id="differencing"><a class="header" href="#differencing">Differencing</a></h2>
+<p><code>difference(y, d)</code> applies <code>y[t] − y[t−1]</code> <code>d</code> times, matching R
+<code>diff(y, differences = d)</code>. <code>seasonal_difference(y, period, d)</code> does the same
+at lag <code>period</code>. Both shorten the series: each order drops <code>lag</code>
+leading values. Use <code>ndiffs</code> and <code>nsdiffs</code> to pick the orders.</p>
+<p><code>Differencer</code> and <code>SeasonalDifferencer</code> remember the values that
+differencing discards, so they can undo it:</p>
+<div data-example="differencing">
+<pre><code class="language-rust">use gannet::{Differencer, SeasonalDifferencer};
+
+let sdiff = SeasonalDifferencer::fit(&amp;y_train, 12, 1)?;
+let s = sdiff.transform(&amp;y_train);
+let diff = Differencer::fit(&amp;s, 1)?;
+let w = diff.transform(&amp;s);
+// … model on w, forecast w_hat …
+let y_hat = sdiff.inverse_forecast(&amp;diff.inverse_forecast(&amp;w_hat));</code></pre>
+</div>
+<p><code>inverse_transform</code> rebuilds the fitted series from its differences.
+<code>inverse_forecast</code> integrates forecasts, continuing from the end of the
+fitted series. When chaining, invert in the reverse order.</p>
+<h2 id="filling-gaps"><a class="header" href="#filling-gaps">Filling gaps</a></h2>
+<p>Most of the crate rejects a series with a <code>NaN</code> in it, or lets the
+<code>NaN</code> spread through the result. Fill the gaps first. All three
+functions return a series the same length as the input and treat <code>NaN</code>
+and infinities as missing.</p>
+<div data-example="filling-gaps">
+<pre><code class="language-rust">use gannet::{backward_fill, forward_fill, linear_interpolate};
+
+let held = forward_fill(&amp;y);          // repeat the last known value
+let pulled = backward_fill(&amp;y);       // take the next known value
+let lined = linear_interpolate(&amp;y);   // straight line across each gap</code></pre>
+</div>
+<div class="table-wrapper"><table><thead><tr><th>Function</th><th>A gap at the start</th><th>A gap at the end</th><th>Looks ahead</th></tr></thead><tbody>
+<tr><td><code>forward_fill</code></td><td>left missing</td><td>filled</td><td>no</td></tr>
+<tr><td><code>backward_fill</code></td><td>filled</td><td>left missing</td><td>yes</td></tr>
+<tr><td><code>linear_interpolate</code></td><td>nearest value</td><td>nearest value</td><td>yes</td></tr>
+</tbody></table>
+</div>
+<p><code>forward_fill</code> uses only the past, so it's the safe choice for data a
+forecast will be tested on. The other two borrow from the future. To
+cover a gap at the start as well, chain them:
+<code>backward_fill(&amp;forward_fill(&amp;y))</code>.</p>
+<p><code>linear_interpolate</code> is the fill that <code>Missing::Interpolate</code> applies
+inside <code>stl</code> and <code>seasonal_decompose</code>. A series with no finite value
+comes back unchanged from all three.</p>
+<h2 id="detrending-and-seasonal-adjustment"><a class="header" href="#detrending-and-seasonal-adjustment">Detrending and seasonal adjustment</a></h2>
+<p><code>detrend(y, degree)</code> subtracts a least-squares polynomial in time:
+degree 1 removes a straight line, degree 0 the mean. For degree 1 it
+matches <code>scipy.signal.detrend</code>. <code>deseasonalize(y, period, mode)</code>
+removes the seasonal pattern estimated by
+<a href="./seasonal_decompose.html"><code>seasonal_decompose</code></a>: one value per phase of
+the cycle, subtracted in additive mode and divided out in
+multiplicative mode.</p>
+<p><code>Detrender</code> and <code>Deseasonalizer</code> are the fitted forms. Like the
+differencers, they have <code>transform</code>, <code>inverse_transform</code>, and
+<code>inverse_forecast</code>, which extrapolates the trend or continues the
+seasonal phase past the end of the fitted series:</p>
+<div data-example="detrending-and-seasonal-adjustment">
+<pre><code class="language-rust">use gannet::{DecomposeMode, Deseasonalizer, Detrender};
+
+let ds = Deseasonalizer::fit(&amp;y_train, 12, DecomposeMode::Additive)?;
+let adjusted = ds.transform(&amp;y_train);
+let dt = Detrender::fit(&amp;adjusted, 1)?;
+let r = dt.transform(&amp;adjusted);
+// … model on r, forecast r_hat …
+let y_hat = ds.inverse_forecast(&amp;dt.inverse_forecast(&amp;r_hat));</code></pre>
+</div>
+<p>Both skip <code>NaN</code> when fitting and leave it in place in the output.</p>
+<h2 id="errors"><a class="header" href="#errors">Errors</a></h2>
+<p><code>BoxCoxError</code>:</p>
+<ul>
+<li><code>NonPositive</code> — <code>y</code> contains a non-positive value.</li>
+<li><code>NonFinite</code> — <code>y</code> contains <code>NaN</code> or <code>±Inf</code>.</li>
+<li><code>NonInvertible { value, lambda }</code> — when running <code>inv_box_cox</code>, the
+transformed value violates <code>1 + λ·y &gt; 0</code>.</li>
+<li><code>OptimizationFailed</code> — the λ search didn't converge.</li>
+</ul>
+<h2 id="scaling"><a class="header" href="#scaling">Scaling</a></h2>
+<p><code>min_max_scale</code> on uniform-random doubles, single-threaded, AVX2 + FMA
+on an M2 Pro. R is <code>(x - min(x)) / (max(x) - min(x))</code>.</p>
+<div class="table-wrapper"><table><thead><tr><th style="text-align: right">n</th><th style="text-align: right">gannet</th><th style="text-align: right">R 4.6</th><th style="text-align: right">rust ns/elem</th></tr></thead><tbody>
+<tr><td style="text-align: right">10 000</td><td style="text-align: right">0.02 ms</td><td style="text-align: right">0.14 ms</td><td style="text-align: right">1.96</td></tr>
+<tr><td style="text-align: right">100 000</td><td style="text-align: right">0.20 ms</td><td style="text-align: right">2.59 ms</td><td style="text-align: right">1.98</td></tr>
+<tr><td style="text-align: right">1 000 000</td><td style="text-align: right">1.93 ms</td><td style="text-align: right">12.85 ms</td><td style="text-align: right">1.93</td></tr>
+<tr><td style="text-align: right">10 000 000</td><td style="text-align: right">14.54 ms</td><td style="text-align: right">154.42 ms</td><td style="text-align: right">1.45</td></tr>
+<tr><td style="text-align: right">100 000 000</td><td style="text-align: right">108.54 ms</td><td style="text-align: right">1 763.33 ms</td><td style="text-align: right">1.09</td></tr>
+<tr><td style="text-align: right">500 000 000</td><td style="text-align: right">2.69 s</td><td style="text-align: right">13.35 s</td><td style="text-align: right">5.39</td></tr>
+<tr><td style="text-align: right">1 000 000 000</td><td style="text-align: right">20.83 s</td><td style="text-align: right">86.24 s</td><td style="text-align: right">20.83</td></tr>
+</tbody></table>
+</div>
+<p>Three regimes:</p>
+<ul>
+<li><strong>n ≤ 10⁸ (compute-bound)</strong> — ~1–2 ns/elem, near the AVX2 limit of
+one cycle per 4-element chunk.</li>
+<li><strong>n = 10⁸ sweet spot</strong> — 1.09 ns/elem; large enough to amortize
+dispatch overhead, small enough that working data stays warm in
+DRAM.</li>
+<li><strong>n ≥ 5 × 10⁸ (bandwidth-bound)</strong> — both implementations slow per
+element. gannet stays ~4× ahead because the kernel makes
+<strong>two</strong> passes (<code>finite_min_max</code> then <code>affine_into</code>) versus R's
+three (<code>min</code>, <code>max</code>, then the rescale), and writes into a
+pre-allocated <code>Vec</code> rather than allocating fresh intermediates.</li>
+</ul>
+<p>At n = 10⁹ the run consumes ~16 GB peak resident. That's the wall on
+a 17 GB box; pushing further needs more RAM or a streaming algorithm.</p>
+<p>Reproduce with <code>cargo run --release --example bench_minmax_huge</code>.</p>

@@ -36,8 +36,11 @@ test.statistic, test.p_value, test.reject_unit_root
 
 | Function | Model |
 |----------|-------|
+| `auto_ets_forecast` | Exponential smoothing with automatic structure selection |
+| `direct_forecast` | Separate lag regression for each lead |
+| `multi_output_forecast` | Linear forecast of a vector of leads from shared training rows |
 | `auto_arima_forecast` | ARIMA with the orders chosen for you |
-| `arima_forecast` | ARIMA or seasonal ARIMA with the orders you give |
+| `arima_forecast` | ARIMA or seasonal ARIMA, optionally with external predictors |
 | `holt_winters_forecast` | Exponential smoothing: simple, Holt, damped, seasonal |
 | `theta_forecast` | Theta, and the dynamic variant with `dynamic=True` |
 | `stl_forecast` | STL, then any other model on the seasonally adjusted series |
@@ -57,6 +60,31 @@ gt.croston_forecast(demand, 4, variant="sba")              # an array: Croston h
 All but `croston_forecast` return a `Forecast` with `mean`, `lower`,
 and `upper`. `level` is the interval's coverage in percent.
 
+For ARIMAX, pass one row of predictors per observation and one per
+future step. Keep the columns in the same order. A one-dimensional
+array works for a single predictor. Gannet estimates the regression
+coefficients and ARIMA errors together.
+
+```python
+import numpy as np
+import gannet_ts as gt
+from gannet_ts.datasets import air_passengers
+
+y = air_passengers().values
+years = np.arange(len(y) + 12) / 12
+p = 1  # autoregressive lags
+d = 0  # differences
+q = 1  # moving-average lags
+fc = gt.arima_forecast(
+    y, 12, order=(p, d, q),
+    predictors=years[:-12], future_predictors=years[-12:],
+)
+```
+
+To reuse the fit, call `gt.fit(y, "arima", order=(p, d, q), predictors=years[:-12])`.
+The returned object exposes `params["beta"]` and `params["beta_se"]`.
+Call its `forecast(12, future_predictors=years[-12:])` method for each schedule.
+
 `forecast` runs any of them by name, which helps when the model is a
 setting. `Model` holds a name and its settings together:
 
@@ -69,6 +97,83 @@ gt.forecast(y, 12, model)
 The names are `arima`, `auto_arima`, `holt_winters`, `theta`, `stl`,
 `lag_regression`, `naive`, `seasonal_naive`, `drift`,
 `historic_average`, and `croston`.
+
+### AutoETS and multi-step regression
+
+```python
+import gannet_ts as gt
+from gannet_ts import datasets
+
+y = datasets.air_passengers().values
+ets = gt.fit(y, "auto_ets", period=12)
+ets.params["aicc"], ets.params["period"], ets.params["phi"]
+fc = ets.forecast(12, level=90)
+
+direct = gt.direct_forecast(y, 12, lags=[1, 12], ridge=0.1)
+joint = gt.multi_output_forecast(y, 12, lags=[1, 12], ridge=0.1)
+bt = gt.backtest(y, "direct", initial_train=72, horizon=12, lags=[1, 12])
+```
+
+AutoETS ranks candidates by AICc. It tries no trend, a linear trend
+and a damped linear trend. A period of two or more adds seasonal
+candidates when at least two cycles are available. Positive series
+allow relative errors and multiplicative seasonality. The initial
+states come from the first observations or cycles and stay fixed while
+Gannet optimizes smoothing parameters. Additive errors use Gaussian
+intervals. Relative errors use seeded simulations.
+
+Both regression strategies predict each lead from the same observed
+lags at forecast time. Direct regression trains each lead on every
+available origin. Multi-output regression uses a shared training
+matrix and keeps only origins with all future targets available.
+Both use least squares or ridge. Intervals use the residual variance
+for each lead. For a reusable fit specify the longest lead, including
+any backtest gap, as in `gt.Model("multi_output", lags=[1, 12], horizon=12)`.
+The fit stores coefficients in lead order, then lag order.
+
+### Anomalies and mean shifts
+
+```python
+flags = gt.detect_anomalies(y, method="hampel", window=7, threshold=3)
+scores = gt.anomaly_scores(y, method="stl", period=12)
+flow = datasets.nile().values
+years = 1871 + gt.change_points(flow, method="pelt", penalty=200_000, min_size=8)
+```
+
+These detectors work offline. `hampel` and `zscore` use centered odd
+windows that shrink at the edges. `mad` uses the full series and
+`stl` uses the residuals of a robust seasonal decomposition. Scores
+are absolute standardized deviations. A departure from a flat
+baseline with zero scale scores infinity.
+
+`change_points` returns the zero-based first row of each new segment.
+PELT minimizes total within-segment squared error plus the penalty
+per change. `method="binary"` makes greedy splits using the same
+penalty, in squared units of the observations. Increase the penalty
+for fewer changes. In Polars the positions refer to time order
+within each group when you supply `by`.
+
+### DTW nearest neighbors
+
+```python
+train = datasets.cbf(10, seed=9)
+test = datasets.cbf(6, seed=31)
+classifier = gt.dtw_knn(train.x, train.y, k=3, weights="distance")
+labels = classifier.predict(test.x)
+votes = classifier.predict_proba(test.x)
+
+import polars as pl
+import gannet_ts.polars as gp
+
+df = pl.DataFrame({"series": test.x.tolist()})
+predictions = df.select(gp.dtw_knn("series", classifier).alias("class"))
+```
+
+Training and query series can have different lengths. Set `window`
+to constrain DTW alignment. The default is uniform voting. Distance
+weighting gives all weight to exact matches when present. Vote columns
+follow `classifier.classes` in sorted order, which also breaks ties.
+The Polars expression embeds the training samples in the query plan.
 
 ### What a model estimated
 
@@ -125,6 +230,69 @@ for train, test in gt.expanding_window_split(len(y), 60, 12, step=6):
 
 gt.sliding_window_split(len(y), 60, 12, gap=1)
 ```
+
+### Model comparison and search
+
+Compare models on identical time-ordered folds. Gannet ranks the mean
+fold scores by the first metric, keeps input order for ties and refits
+the winner on the full history. Lower scores win except for
+`r2_score`. A failed fit or non-finite score stops the search.
+
+```python
+import numpy as np
+import gannet_ts as gt
+
+t = np.arange(120)
+y = 50 + 0.1 * t + 4 * np.sin(2 * np.pi * t / 12)
+models = ["drift", gt.Model("seasonal_naive", period=12), "theta"]
+cv = dict(horizon=6, initial_train=48, metrics=["mae", "rmse", "mase"], period=12)
+result = gt.compare_models(y, models, **cv)
+result.leaderboard                 # one dict per candidate, best first
+result.best_model
+result.forecast(6)                 # uses the refitted winner
+
+grid = {"lags": [[1], [1, 12]], "ridge": [0.1, 1.0, 10.0]}
+tuned = gt.grid_search(y, "lag_regression", grid, **cv)
+tuned.best_params
+sample = gt.grid_search(y, "lag_regression", grid, n_iter=3, seed=42, **cv)
+```
+
+`period` in the search options scales MASE and RMSSE using each fold's
+training data. Set each model's period separately. Use `step`, `gap`
+and `window` as in `backtest`. Grids evaluate every combination unless
+`n_iter` selects a sample without replacement. Use a separate test set
+or an outer backtest to measure performance after selection.
+
+### Pipelines, ensembles and conformal intervals
+
+A pipeline fits each transform on its training rows, then reverses the
+steps for forecasts. Use the same specification in an outer backtest
+to repeat the entire fitting process at each cutoff.
+
+```python
+pipeline = gt.Pipeline([gt.BoxCox(0.0), gt.StandardScaler(), "drift"])
+blend = gt.Ensemble([pipeline, models[1]], weights=[1, 3])
+calibrated = gt.Conformal(blend, initial_train=48, horizon=6, step=2)
+fc = calibrated.fit(y).forecast(6, level=90)
+bt = gt.backtest(y, calibrated, initial_train=84, horizon=6, level=90)
+bt.coverage()
+
+search = gt.ModelSearch(models, **cv)
+outer = gt.backtest(y, search, initial_train=84, horizon=6)
+```
+
+Ensembles average forecasts by default. Pass nonnegative weights,
+`method="median"`, or `method="inverse_error"` with `initial_train` and
+`horizon` to learn weights from validation MAE. Models with zero error
+share all the weight. Ensembles and pipelines with differencing return
+point forecasts. Use `Conformal` around them for intervals.
+
+Conformal calibration sorts absolute backtest errors separately by
+forecast lead. For n folds the radius uses rank
+`ceil((n + 1) * level / 100)`, counting from one. A 95% interval needs
+at least 19 folds. The requested steps must fit within the calibration
+horizon, including any gap in an outer backtest. Dependent errors or
+changes over time can affect coverage.
 
 ### Transforms
 
@@ -371,13 +539,72 @@ air = gd.air_passengers()        # 144 monthly values, air.period == 12
 gt.stl(air.values, air.period)
 gt.auto_arima_forecast(air.values, 12, period=air.period)
 
-gd.co2(); gd.sunspots(); gd.lynx(); gd.nile()
+gd.ausbeer(); gd.co2(); gd.sunspots(); gd.lynx(); gd.nile()
 gd.load("nile")                  # by name
 [d.name for d in gd.list_datasets()]
 
 d = gd.cbf(30, seed=0)           # Cylinder-Bell-Funnel: d.x is (90, 128), d.y the classes
 gt.kmeans(d.x, 3)
 ```
+
+### Demand, activity and synthetic datasets
+
+```python
+import gannet_ts as gt
+import gannet_ts.datasets as gd
+
+bikes = gd.bike_sharing()
+bikes.values.shape                           # (731,)
+bikes.predictors.shape                       # (731, 11)
+calendar = bikes.predictors[:, :6]           # season through workingday
+
+train = gd.human_activity("train")
+test = gd.human_activity("test")
+classifier = gt.dtw_knn(train.x, train.y, k=3, window=10)
+predicted = classifier.predict(test.x)
+
+events = gd.anomalies(n=240, period=24, seed=7)
+expected = events.labels != 0
+flags = gt.detect_anomalies(events.values)
+
+shifts = gd.change_points(n=240, n_changes=3, seed=7)
+estimated = gt.change_points(shifts.values, penalty=10)
+assert estimated.tolist() == shifts.points.tolist()
+
+orders = gd.intermittent_demand(n=365, probability=0.15, seed=7)
+forecast = gt.croston_forecast(orders.values, 14)
+
+sales = gd.hierarchical_sales(n=365, regions=3, stores_per_region=4, seed=7)
+assert (sales.values[0] == sales.values[sales.parents == 0].sum(axis=0)).all()
+```
+
+`list_datasets()` lists the seven fixed series. `load("bike_sharing")`
+includes the original predictor names and normalized weather readings.
+The calendar columns are available ahead of time. For future weather,
+use values that were available at the forecast cutoff.
+
+The activity loader provides one 128-sample window of X-axis body
+acceleration per person and activity. The train and test sets have
+126 and 54 rows respectively, with no shared participants. To read all
+10,299 windows from this channel, extract both the [UCI download](https://archive.ics.uci.edu/static/public/240/human+activity+recognition+using+smartphones.zip)
+and the nested ZIP. Pass the directory containing `train/` and `test/`
+as `root` to each call, for example
+`gd.human_activity("train", root="UCI HAR Dataset")`.
+
+The four synthetic loaders accept a seed. Anomaly codes index
+`events.class_names`, and `events.clean` retains the observations before
+injection. Change points mark the first observation of each new mean,
+starting at index zero. Intermittent orders contain 1–10 units on active
+days. Sales rows run from total to regions to stores, with one column per
+day. The parent of the root is `-1`.
+
+The UCI datasets are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+H. Fanaee-T (2013), [Bike Sharing](https://doi.org/10.24432/C5W894), supplied
+the daily counts and predictors. Gannet omits IDs, dates and the two
+components of total demand. J. Reyes-Ortiz, D. Anguita, A. Ghio, L. Oneto
+and X. Parra (2013), [Human Activity Recognition Using Smartphones](https://doi.org/10.24432/C54S4K),
+supplied the activity windows. Gannet selects a single channel and
+renumbers labels from zero. See `gd.UCI_ATTRIBUTION` for sampling details.
 
 ## In Polars
 
@@ -711,6 +938,32 @@ bt = (
 bt.group_by("store").agg(smape=gp.smape("actual", "forecast"))   # one score per store
 bt.group_by("lead").agg(mae=gp.mae("actual", "forecast"))        # accuracy by horizon
 ```
+
+### Comparing models within groups
+
+Use the same specifications as on arrays. A leaderboard has one row
+per model with its zero-based candidate index, description and scores.
+Pass `by` and `every` for timestamped groups.
+
+```python
+import polars as pl
+import gannet_ts.polars as gp
+
+df = pl.DataFrame({"store": np.repeat([1, 2], len(y)), "sales": np.r_[y, y * 2]})
+ranking = (
+    df.group_by("store")
+    .agg(board=gp.compare_models("sales", models, **cv))
+    .explode("board")
+    .unnest("board")
+)
+tuner = gt.GridSearch("lag_regression", grid, **cv)
+forecasts = df.group_by("store").agg(fc=gp.forecast("sales", tuner, steps=6))
+```
+
+`gp.grid_search("sales", "lag_regression", grid, **cv)` returns the
+ranked settings. Each group selects and fits its own winner. A search
+that includes any point-only candidate has a point-only Polars forecast
+schema so all groups have the same fields.
 
 ### Only on arrays
 

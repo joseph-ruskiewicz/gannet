@@ -2,6 +2,10 @@
 //! expressions. Errors are plain strings so each side can wrap them in
 //! its own exception type.
 
+pub(crate) mod numeric;
+pub(crate) mod workflow;
+use workflow::TrainedDetails;
+
 use gannet::diagnostics::{
     self, AdfOpts, BreakRegression, BreuschPaganForm, EngleGrangerOpts, JohansenTrend,
     KpssRegression, LagSelection, OcsbOpts, OcsbResult, PhillipsPerronOpts, SeasonalDiffTest,
@@ -34,22 +38,6 @@ fn alpha(level: f64) -> Result<f64, String> {
     }
 }
 
-pub fn auto_arima_forecast(
-    y: &[f64],
-    period: u32,
-    steps: usize,
-    level: f64,
-) -> Result<ForecastResult, String> {
-    let alpha = alpha(level)?;
-    let opts = if period >= 2 {
-        AutoArimaOpts::seasonal(period)
-    } else {
-        AutoArimaOpts::new()
-    };
-    let fit = gannet::auto_arima(y, opts).map_err(|e| e.to_string())?;
-    Ok(fit.forecast_with_intervals(steps, alpha))
-}
-
 pub fn seasonal_naive_forecast(
     y: &[f64],
     period: u32,
@@ -61,12 +49,20 @@ pub fn seasonal_naive_forecast(
     Ok(fit.forecast_with_intervals(steps, alpha))
 }
 
-pub fn stl(y: &[f64], period: u32) -> Result<Decomposition, String> {
-    gannet::stl(y, StlOpts::new(period)).map_err(|e| e.to_string())
+pub fn stl(
+    y: &[f64],
+    period: u32,
+    settings: &numeric::StlSettings,
+) -> Result<Decomposition, String> {
+    gannet::stl(y, settings.options(period)?).map_err(|e| e.to_string())
 }
 
-pub fn adf(y: &[f64]) -> UnitRootResult {
-    diagnostics::adf(y, AdfOpts::default())
+pub fn adf(y: &[f64], options: &TestSpec) -> Result<UnitRootResult, String> {
+    let opts = AdfOpts::default()
+        .with_regression(options.unit_root_regression()?)
+        .with_max_lag(options.max_lag)
+        .with_lag_selection(options.lag_selection()?);
+    Ok(diagnostics::adf(y, opts))
 }
 
 /// The strongest seasonal period, or `None` when the series shows no
@@ -260,6 +256,9 @@ pub fn lambda(fixed: Option<f64>, method: &str, period: usize) -> Result<Lambda,
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct ModelSpec {
+    pub search: numeric::Search,
+    pub horizon: usize,
+    pub workflow: Option<Box<workflow::Workflow>>,
     /// "arima", "auto_arima", "holt_winters", "theta", "naive",
     /// "seasonal_naive", "drift", "historic_average", "croston",
     /// "lag_regression", or "stl".
@@ -302,7 +301,10 @@ pub struct ModelSpec {
 impl Default for ModelSpec {
     fn default() -> Self {
         ModelSpec {
+            search: Default::default(),
             model: String::new(),
+            workflow: None,
+            horizon: 0,
             period: 0,
             order: [0; 3],
             seasonal_order: [0; 3],
@@ -353,6 +355,9 @@ fn point_only(mean: Vec<f64>) -> ForecastResult {
 /// A fitted model. One type for every model, so both surfaces can
 /// forecast from it and read what was estimated.
 pub enum Fit {
+    Ets(gannet::EtsFit),
+    Multi(gannet::MultiStepFit),
+    Workflow(Box<workflow::Trained>),
     Arima(ArimaFit),
     HoltWinters(HoltWintersFit),
     Theta(ThetaFit),
@@ -363,8 +368,63 @@ pub enum Fit {
 }
 
 impl Forecaster for Fit {
+    fn try_forecast(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+    ) -> Result<Vec<f64>, gannet::ForecastInputError> {
+        if let Self::Arima(f) = self {
+            return f.try_forecast(steps, future);
+        }
+        if let Self::Multi(f) = self {
+            return f.try_forecast(steps, future);
+        }
+        if let Self::Workflow(f) = self {
+            return f.try_forecast(steps, future);
+        }
+        if let Self::Stl(f) = self {
+            return f.try_forecast(steps, future);
+        }
+        if !future.is_empty() {
+            return Err(gannet::ForecastInputError::ColumnCount {
+                expected: 0,
+                actual: future.len(),
+            });
+        }
+        Ok(self.forecast(steps))
+    }
+
+    fn try_forecast_with_intervals(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+        alpha: f64,
+    ) -> Result<ForecastResult, gannet::ForecastInputError> {
+        if let Self::Arima(f) = self {
+            return f.try_forecast_with_intervals(steps, future, alpha);
+        }
+        if !future.is_empty() {
+            return Err(gannet::ForecastInputError::ColumnCount {
+                expected: 0,
+                actual: future.len(),
+            });
+        }
+        if !(0. < alpha && alpha < 1.) {
+            return Err(gannet::ForecastInputError::InvalidAlpha);
+        }
+        match self {
+            Self::Multi(f) => f.try_forecast_with_intervals(steps, future, alpha),
+            Self::Workflow(f) => f.try_forecast_with_intervals(steps, future, alpha),
+            Self::Stl(f) => f.try_forecast_with_intervals(steps, future, alpha),
+            _ => Ok(self.forecast_with_intervals(steps, alpha)),
+        }
+    }
+
     fn forecast(&self, steps: usize) -> Vec<f64> {
         match self {
+            Fit::Workflow(f) => f.forecast(steps),
+            Fit::Ets(f) => f.forecast(steps),
+            Fit::Multi(f) => f.forecast(steps),
             Fit::Arima(f) => f.forecast(steps),
             Fit::HoltWinters(f) => f.forecast(steps),
             Fit::Theta(f) => f.forecast(steps),
@@ -378,6 +438,9 @@ impl Forecaster for Fit {
     /// Croston has no error model, so its bounds are NaN.
     fn forecast_with_intervals(&self, steps: usize, alpha: f64) -> ForecastResult {
         match self {
+            Fit::Workflow(f) => f.forecast_with_intervals(steps, alpha),
+            Fit::Ets(f) => f.forecast_with_intervals(steps, alpha),
+            Fit::Multi(f) => f.forecast_with_intervals(steps, alpha),
             Fit::Arima(f) => f.forecast_with_intervals(steps, alpha),
             Fit::HoltWinters(f) => f.forecast_with_intervals(steps, alpha),
             Fit::Theta(f) => f.forecast_with_intervals(steps, alpha),
@@ -390,6 +453,24 @@ impl Forecaster for Fit {
         }
     }
 }
+
+const ETS_FIT: [(&str, Kind); 10] = [
+    ("multiplicative_error", Kind::Bool),
+    ("trend", Kind::Bool),
+    ("period", Kind::Int),
+    ("multiplicative_season", Kind::Bool),
+    ("alpha", Kind::Float),
+    ("beta", Kind::Float),
+    ("gamma", Kind::Float),
+    ("phi", Kind::Float),
+    ("aicc", Kind::Float),
+    ("sigma2", Kind::Float),
+];
+const MULTI_FIT: [(&str, Kind); 3] = [
+    ("horizon", Kind::Int),
+    ("intercepts", Kind::Floats),
+    ("coefficients", Kind::Floats),
+];
 
 const ARIMA_FIT: [(&str, Kind); 19] = [
     ("order", Kind::Ints),
@@ -458,6 +539,24 @@ impl Fit {
     fn values(&self) -> Vec<Value> {
         use Value::*;
         match self {
+            Fit::Ets(f) => vec![
+                Bool(f.multiplicative_error),
+                Bool(f.trend),
+                Int(f.period),
+                Bool(f.multiplicative_season),
+                Float(f.alpha),
+                Float(f.beta),
+                Float(f.gamma),
+                Float(f.phi),
+                Float(f.aicc),
+                Float(f.sigma2),
+            ],
+            Fit::Multi(f) => vec![
+                Int(f.horizon()),
+                Floats(f.intercepts.clone()),
+                Floats(f.coefficients.concat()),
+            ],
+            Fit::Workflow(f) => f.values(),
             Fit::Arima(f) => {
                 let o = &f.opts;
                 let ints = |v: [u32; 3]| Ints(v.iter().map(|&x| x as usize).collect());
@@ -527,6 +626,9 @@ impl Fit {
 
     fn schema(&self) -> Schema {
         match self {
+            Fit::Ets(_) => ETS_FIT.to_vec(),
+            Fit::Multi(_) => MULTI_FIT.to_vec(),
+            Fit::Workflow(f) => f.schema(),
             Fit::Arima(_) => ARIMA_FIT.to_vec(),
             Fit::HoltWinters(_) => HOLT_WINTERS_FIT.to_vec(),
             Fit::Theta(_) => THETA_FIT.to_vec(),
@@ -540,17 +642,28 @@ impl Fit {
     /// What was estimated, by name. An STL model reports its inner
     /// model.
     pub fn details(&self) -> Vec<(&'static str, Value)> {
-        self.schema()
+        let mut details: Vec<_> = self
+            .schema()
             .into_iter()
             .map(|(name, _)| name)
             .zip(self.values())
-            .collect()
+            .collect();
+        if let Self::Arima(f) = self
+            && !f.beta.is_empty()
+        {
+            details.push(("beta", Value::Floats(f.beta.clone())));
+            details.push(("beta_se", Value::Floats(f.beta_se.clone())));
+        }
+        details
     }
 
     /// One-step-ahead fitted values for the `n` points the model was
     /// fitted to. NaN where the model has no value yet.
     pub fn fitted(&self, n: usize) -> Vec<f64> {
         match self {
+            Fit::Workflow(f) => f.fitted(n),
+            Fit::Ets(f) => f.fitted.clone(),
+            Fit::Multi(f) => f.fitted.clone(),
             Fit::Arima(f) => f.fitted.clone(),
             Fit::HoltWinters(f) => f.fitted.clone(),
             Fit::Theta(f) => f.fitted.clone(),
@@ -582,19 +695,37 @@ impl Fit {
     }
 
     /// Forecast `steps` ahead with a `level` percent interval.
-    pub fn forecast_at(&self, steps: usize, level: f64) -> Result<ForecastResult, String> {
-        Ok(self.forecast_with_intervals(steps, alpha(level)?))
+    pub fn forecast_at(
+        &self,
+        steps: usize,
+        level: f64,
+        future: &[&[f64]],
+    ) -> Result<ForecastResult, String> {
+        self.try_forecast_with_intervals(steps, future, alpha(level)?)
+            .map_err(text)
     }
 }
 
 impl ModelSpec {
     /// True for a model with no prediction intervals.
     pub fn point_only(&self) -> bool {
-        self.model == "croston"
+        self.model == "croston" || self.workflow.as_ref().is_some_and(|w| w.point_only())
     }
 
     fn mode(&self, default: DecomposeMode) -> Result<DecomposeMode, String> {
         self.seasonal.as_deref().map_or(Ok(default), decompose_mode)
+    }
+
+    pub fn fit_with_predictors(&self, y: &[f64], predictors: &[&[f64]]) -> Result<Fit, String> {
+        if predictors.is_empty() {
+            return self.fit(y);
+        }
+        if self.model != "arima" {
+            return Err("predictors require an arima model".into());
+        }
+        gannet::arima_with_predictors(y, predictors, self.arima_opts()?)
+            .map(Fit::Arima)
+            .map_err(text)
     }
 
     pub fn arima_with_predictors(
@@ -606,7 +737,7 @@ impl ModelSpec {
         level: f64,
     ) -> Result<ForecastResult, String> {
         let alpha = alpha(level)?;
-        let fit = gannet::arima_with_predictors(y, predictors, self.arima_opts()?).map_err(text)?;
+        let fit = self.fit_with_predictors(y, predictors)?;
         fit.try_forecast_with_intervals(steps, future, alpha)
             .map_err(text)
     }
@@ -688,7 +819,12 @@ impl ModelSpec {
 
     /// The fields [`Fit::details`] returns for this model, in order.
     pub fn fit_schema(&self) -> Result<Schema, String> {
+        if let Some(w) = &self.workflow {
+            return w.schema();
+        }
         Ok(match self.model.as_str() {
+            "auto_ets" => ETS_FIT.to_vec(),
+            "direct" | "multi_output" => MULTI_FIT.to_vec(),
             "arima" | "auto_arima" => ARIMA_FIT.to_vec(),
             "holt_winters" => HOLT_WINTERS_FIT.to_vec(),
             "theta" => THETA_FIT.to_vec(),
@@ -706,14 +842,29 @@ impl ModelSpec {
 
     /// Fit the model to `y`.
     pub fn fit(&self, y: &[f64]) -> Result<Fit, String> {
+        if let Some(w) = &self.workflow {
+            return Ok(Fit::Workflow(Box::new(w.fit(y)?)));
+        }
         Ok(match self.model.as_str() {
+            "auto_ets" => Fit::Ets(gannet::auto_ets(y, self.period as usize)?),
+            "direct" | "multi_output" => {
+                let lag = self.lag.as_ref().ok_or("expected lags")?;
+                let strategy = if self.model == "direct" {
+                    gannet::Strategy::Direct
+                } else {
+                    gannet::Strategy::MultiOutput
+                };
+                Fit::Multi(gannet::multi_step(
+                    y,
+                    &lag.lags,
+                    self.horizon,
+                    strategy,
+                    lag.ridge,
+                )?)
+            }
             "arima" => Fit::Arima(gannet::arima(y, self.arima_opts()?).map_err(text)?),
             "auto_arima" => {
-                let opts = if self.period >= 2 {
-                    AutoArimaOpts::seasonal(self.period)
-                } else {
-                    AutoArimaOpts::new()
-                };
+                let opts = self.search.options(self.period)?;
                 Fit::Arima(gannet::auto_arima(y, opts).map_err(text)?)
             }
             "holt_winters" => Fit::HoltWinters(
@@ -762,7 +913,7 @@ impl ModelSpec {
     /// point-only model, whose bounds are NaN.
     pub fn forecast(&self, y: &[f64], steps: usize, level: f64) -> Result<ForecastResult, String> {
         alpha(level)?;
-        self.fit(y)?.forecast_at(steps, level)
+        self.fit(y)?.forecast_at(steps, level, &[])
     }
 }
 
@@ -975,6 +1126,17 @@ pub fn transform(spec: &TransformSpec, y: &[f64]) -> Result<Transformed, String>
     use gannet::transforms as t;
     let mut lambda_used = f64::NAN;
     let values = match spec.op.as_str() {
+        "anomaly_scores" => {
+            use gannet::AnomalyMethod::*;
+            let method = match spec.method.as_str() {
+                "hampel" => Hampel(spec.window),
+                "mad" => Mad,
+                "zscore" => ZScore(spec.window),
+                "stl" => Stl(u32::try_from(spec.period).map_err(text)?),
+                other => return Err(format!("unknown anomaly method {other:?}")),
+            };
+            gannet::anomaly_scores(y, method)?
+        }
         "center" => t::center(y),
         "standardize" => t::standardize(y),
         "min_max_scale" => t::min_max_scale(y),
@@ -1044,23 +1206,17 @@ pub fn transform(spec: &TransformSpec, y: &[f64]) -> Result<Transformed, String>
     })
 }
 
-/// A transform fitted on one series, to apply to others and to undo.
-pub enum Fitted {
-    Standard(gannet::StandardScaler),
-    MinMax(gannet::MinMaxScaler),
-    Robust(gannet::RobustScaler),
-    Quantile(gannet::QuantileTransformer),
-    BoxCox(gannet::BoxCox),
-    YeoJohnson(gannet::YeoJohnson),
-    Difference(gannet::Differencer),
-    SeasonalDifference(gannet::SeasonalDifferencer),
-    Detrend(gannet::Detrender),
-    Deseasonalize(gannet::Deseasonalizer),
+pub use gannet::models::workflow::Transform as Fitted;
+
+pub trait TransformBinding: Sized {
+    fn fit(spec: &TransformSpec, y: &[f64]) -> Result<Self, String>;
+    fn trend(&self, start: usize, len: usize) -> Result<Vec<f64>, String>;
+    fn params(&self) -> Vec<(&'static str, Value)>;
 }
 
-impl Fitted {
+impl TransformBinding for Fitted {
     /// Fit the transform that `spec.op` names on `y`.
-    pub fn fit(spec: &TransformSpec, y: &[f64]) -> Result<Fitted, String> {
+    fn fit(spec: &TransformSpec, y: &[f64]) -> Result<Fitted, String> {
         use gannet::transforms as t;
         Ok(match spec.op.as_str() {
             "standardize" => Fitted::Standard(t::StandardScaler::fit(y)),
@@ -1106,51 +1262,8 @@ impl Fitted {
         })
     }
 
-    pub fn transform(&self, y: &[f64]) -> Result<Vec<f64>, String> {
-        Ok(match self {
-            Fitted::Standard(f) => f.transform(y),
-            Fitted::MinMax(f) => f.transform(y),
-            Fitted::Robust(f) => f.transform(y),
-            Fitted::Quantile(f) => f.transform(y),
-            Fitted::BoxCox(f) => f.transform(y).map_err(text)?,
-            Fitted::YeoJohnson(f) => f.transform(y),
-            Fitted::Difference(f) => f.transform(y),
-            Fitted::SeasonalDifference(f) => f.transform(y),
-            Fitted::Detrend(f) => f.transform(y),
-            Fitted::Deseasonalize(f) => f.transform(y),
-        })
-    }
-
-    pub fn inverse_transform(&self, z: &[f64]) -> Result<Vec<f64>, String> {
-        Ok(match self {
-            Fitted::Standard(f) => f.inverse_transform(z),
-            Fitted::MinMax(f) => f.inverse_transform(z),
-            Fitted::Robust(f) => f.inverse_transform(z),
-            Fitted::Quantile(f) => f.inverse_transform(z),
-            Fitted::BoxCox(f) => f.inverse_transform(z).map_err(text)?,
-            Fitted::YeoJohnson(f) => f.inverse_transform(z).map_err(text)?,
-            Fitted::Difference(f) => f.inverse_transform(z),
-            Fitted::SeasonalDifference(f) => f.inverse_transform(z),
-            Fitted::Detrend(f) => f.inverse_transform(z),
-            Fitted::Deseasonalize(f) => f.inverse_transform(z),
-        })
-    }
-
-    /// Map forecasts made on the transformed scale back to original
-    /// units, carrying on from the end of the fitted series.
-    pub fn inverse_forecast(&self, z: &[f64]) -> Result<Vec<f64>, String> {
-        match self {
-            Fitted::Difference(f) => Ok(f.inverse_forecast(z)),
-            Fitted::SeasonalDifference(f) => Ok(f.inverse_forecast(z)),
-            Fitted::Detrend(f) => Ok(f.inverse_forecast(z)),
-            Fitted::Deseasonalize(f) => Ok(f.inverse_forecast(z)),
-            // The rest don't depend on position.
-            _ => self.inverse_transform(z),
-        }
-    }
-
     /// The fitted trend at `start..start + len`, for a detrender.
-    pub fn trend(&self, start: usize, len: usize) -> Result<Vec<f64>, String> {
+    fn trend(&self, start: usize, len: usize) -> Result<Vec<f64>, String> {
         match self {
             Fitted::Detrend(f) => Ok(f.trend(start, len)),
             _ => Err("only a detrender has a trend".into()),
@@ -1158,7 +1271,7 @@ impl Fitted {
     }
 
     /// The fitted parameters by name.
-    pub fn params(&self) -> Vec<(&'static str, Value)> {
+    fn params(&self) -> Vec<(&'static str, Value)> {
         use Value::*;
         match self {
             Fitted::Standard(f) => vec![("mean", Float(f.mean())), ("std_dev", Float(f.std_dev()))],
@@ -1182,8 +1295,15 @@ impl Fitted {
 
 // ---- decompositions ------------------------------------------------------
 
-pub fn seasonal_decompose(y: &[f64], period: u32, mode: &str) -> Result<Decomposition, String> {
-    let opts = SeasonalDecomposeOpts::new(period).with_mode(decompose_mode(mode)?);
+pub fn seasonal_decompose(
+    y: &[f64],
+    period: u32,
+    mode: &str,
+    missing: &str,
+) -> Result<Decomposition, String> {
+    let opts = SeasonalDecomposeOpts::new(period)
+        .with_mode(decompose_mode(mode)?)
+        .with_missing(numeric::missing(missing)?);
     gannet::seasonal_decompose(y, opts).map_err(text)
 }
 
@@ -2194,4 +2314,18 @@ impl ClusterFit {
 /// The distance between two series under `metric`.
 pub fn pair_distance(x: &[f64], y: &[f64], metric: Metric) -> Result<f64, String> {
     metric.distance(x, y).map_err(|e| e.to_string())
+}
+
+pub fn change_points(
+    y: &[f64],
+    method: &str,
+    penalty: f64,
+    min_size: usize,
+) -> Result<Vec<usize>, String> {
+    let algo = match method {
+        "pelt" => gannet::ChangeMethod::Pelt,
+        "binary" => gannet::ChangeMethod::Binary,
+        other => return Err(format!("unknown segmentation method {other:?}")),
+    };
+    gannet::change_points(y, algo, penalty, min_size)
 }

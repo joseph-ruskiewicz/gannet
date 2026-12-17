@@ -1,4 +1,4 @@
-name: Deploy mdBook
+name: Deploy Gannet guide
 
 on:
   push:
@@ -28,25 +28,15 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      MDBOOK_VERSION: 0.4.52
-      MDBOOK_TABS_VERSION: 0.2.3
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install mdBook
+      - name: Build and check the static guide
         run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
-            | tar -xz -C "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      # 0.2.x is the last mdbook-tabs line built for mdBook 0.4.
-      - name: Install mdbook-tabs
-        run: cargo install mdbook-tabs --version "${MDBOOK_TABS_VERSION}" --locked
-
-      - name: Build book
-        run: mdbook build book
+          rustc --edition=2024 --test book/code.rs -o "$RUNNER_TEMP/code-tests"
+          "$RUNNER_TEMP/code-tests"
+          python3 book/build.py
+          python3 book/check.py
 
       - uses: actions/configure-pages@v5
 

@@ -1,0 +1,37 @@
+.tb-drawer .panel {
+  color: #163739;
+  background: #fff;
+  border: 1px solid #d8e2e1;
+  padding: 26px;
+  width: min(370px, 90vw);
+  max-width: 95vw;
+  border-radius: 16px;
+  box-shadow: 0 20px 60px #1f344638;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+.tb-drawer .panel::backdrop {
+  background: #15273955;
+}
+.tb-drawer .panel h2 {
+  font: 650 22px system-ui;
+  margin: 0;
+}
+.tb-drawer .panel p {
+  margin: 18px 0;
+}
+.tb-drawer .panel button {
+  margin-right: 8px;
+}
+.tb-drawer output {
+  display: block;
+  padding: 16px;
+  min-height: 64px;
+}
+.tb-drawer .panel {
+  margin: 0 0 0 auto;
+  inset: 0 0 0 auto;
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+}

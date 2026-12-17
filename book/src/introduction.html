@@ -1,0 +1,61 @@
+<h1 id="introduction"><a class="header" href="#introduction">Gannet</a></h1>
+<p class="intro">Explore time series in Rust and Python. Choose an example to see what changes in the data.</p>
+<p><code>gannet</code> is a pure-Rust statistical modeling library — <code>statsmodels</code>
+in spirit, without the Python or BLAS dependency. It targets time-series
+workloads: smoothing, decomposition, forecasting, clustering, and
+feature extraction.</p>
+<p>This guide is the long-form companion to the
+<a href="https://docs.rs/gannet">API reference on docs.rs</a>. The API
+reference tells you what every function takes and returns; this guide
+tells you when to reach for each one and how the pieces fit together.</p>
+<h2 id="whats-included"><a class="header" href="#whats-included">What's included</a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Area</th><th>Function</th><th>Use it when</th></tr></thead><tbody>
+<tr><td>Smoothing</td><td><a href="./smoothing.html"><code>loess</code></a></td><td>You want a non-parametric local-polynomial smoother.</td></tr>
+<tr><td>Decomposition</td><td><a href="./stl.html"><code>stl</code></a></td><td>You want the modern, flexible, robust seasonal-trend decomposition.</td></tr>
+<tr><td>Decomposition</td><td><a href="./seasonal_decompose.html"><code>seasonal_decompose</code></a></td><td>You want the classical centered-MA decomposition (fast, simple).</td></tr>
+<tr><td>Forecasting</td><td><a href="./arima.html"><code>arima</code></a></td><td>You have a model order in mind (or want SARIMA / ARIMAX).</td></tr>
+<tr><td>Forecasting</td><td><a href="./auto_arima.html"><code>auto_arima</code></a></td><td>You want Hyndman-Khandakar stepwise model selection.</td></tr>
+<tr><td>Forecasting</td><td><a href="./baselines.html"><code>naive</code>, <code>seasonal_naive</code>, <code>drift</code>, <code>historic_average</code></a></td><td>You want a baseline to judge other models against.</td></tr>
+<tr><td>Forecasting</td><td><a href="./regression.html"><code>linear_regression</code>, <code>ridge</code>, <code>lasso</code>, <code>lag_regression</code></a></td><td>You want to predict a series from other columns or from its own lags.</td></tr>
+<tr><td>Forecasting</td><td><a href="./holt_winters.html"><code>holt_winters</code></a></td><td>You want exponential smoothing with α, β, γ you set.</td></tr>
+<tr><td>Clustering</td><td><a href="./clustering.html"><code>kmeans</code>, <code>kshape</code>, <code>kmedoids</code></a></td><td>You want to group series by shape, with no labels.</td></tr>
+<tr><td>Features</td><td><a href="./catch22.html"><code>catch22</code></a></td><td>You need a canonical time-series feature vector.</td></tr>
+<tr><td>Transforms</td><td><a href="./transforms.html"><code>box_cox</code>, <code>yeo_johnson</code>, scalers, differencing</a></td><td>You need to stabilise variance, scale inputs, or remove a trend.</td></tr>
+<tr><td>Statistics</td><td><a href="./descriptive.html"><code>mean</code>, <code>quantile</code>, <code>rolling_mean</code></a></td><td>You want summary numbers for a series or a moving window.</td></tr>
+<tr><td>Statistics</td><td><a href="./stats.html"><code>acf</code>, <code>pacf</code>, <code>ccf</code></a></td><td>You want to see how a series relates to its own past or to another series.</td></tr>
+<tr><td>Statistics</td><td><a href="./spectral.html"><code>periodogram</code>, <code>welch</code></a></td><td>You want to find the cycles in a series.</td></tr>
+<tr><td>Statistics</td><td><a href="./distances.html"><code>dtw</code>, <code>soft_dtw</code>, <code>sbd</code></a></td><td>You want to measure how far apart two series are when one is shifted or stretched.</td></tr>
+<tr><td>Evaluation</td><td><a href="./metrics.html"><code>mae</code>, <code>mase</code>, <code>pinball_loss</code></a></td><td>You want to score forecasts against what happened.</td></tr>
+<tr><td>Evaluation</td><td><a href="./cross_validation.html"><code>ExpandingWindowSplit</code>, <code>SlidingWindowSplit</code></a></td><td>You want to cross-validate a forecaster without leaking the future.</td></tr>
+<tr><td>Diagnostics</td><td><a href="./diagnostics.html"><code>ljung_box</code>, <code>kpss</code>, <code>adf</code></a></td><td>You want to check residuals or stationarity.</td></tr>
+<tr><td>Diagnostics</td><td><a href="./residual_tests.html"><code>shapiro_wilk</code>, <code>arch_lm</code>, <code>breusch_pagan</code></a></td><td>You want to check that residuals are normal with constant variance.</td></tr>
+<tr><td>Diagnostics</td><td><a href="./causality.html"><code>granger_causality</code>, <code>engle_granger</code>, <code>johansen</code></a></td><td>You want to know whether two or more series are related.</td></tr>
+<tr><td>Diagnostics</td><td><a href="./seasonality_tests.html"><code>qs_test</code>, <code>canova_hansen</code>, <code>ocsb</code>, <code>detect_period</code></a></td><td>You want to know whether a series is seasonal, and whether the pattern is stable.</td></tr>
+</tbody></table>
+</div>
+<h2 id="design-principles"><a class="header" href="#design-principles">Design principles</a></h2>
+<ul>
+<li><strong>Slices in, owned <code>Vec</code> out.</strong> Inputs are <code>&amp;[f64]</code>; outputs are
+<code>Vec&lt;f64&gt;</code> (or a struct of vectors). No hidden allocations on the
+hot path beyond the output buffer.</li>
+<li><strong><code>Opts::new(...)</code> + builders.</strong> Every routine takes a
+configuration struct with a constructor for the canonical defaults.
+Override individual settings with <code>with_*</code> methods and read them
+back with getters of the same name.</li>
+<li><strong>Errors are typed.</strong> Every fallible function returns
+<code>Result&lt;T, ThisModulesError&gt;</code>; the error types are <code>pub</code> and
+<code>#[derive(thiserror::Error)]</code>.</li>
+<li><strong>Parity is verified.</strong> Every numerical routine has a parity test
+against <code>statsmodels</code> (or <code>R</code>, or the canonical C kernel). Goldens
+live in <code>tests/golden/</code> and are regenerated by a script; cargo test
+runs without Python.</li>
+<li><strong>No BLAS.</strong> Linear algebra is hand-rolled Gauss elimination on
+small systems. We accept the constant-factor cost in exchange for
+a tiny dependency footprint.</li>
+</ul>
+<h2 id="versioning"><a class="header" href="#versioning">Versioning</a></h2>
+<p><code>gannet</code> is pre-<code>1.0</code>. The API is stable in spirit but minor
+versions may make breaking changes. Pinning to an exact version in
+<code>Cargo.toml</code> is reasonable for production use.</p>
+<h2 id="license"><a class="header" href="#license">License</a></h2>
+<p>MIT OR Apache-2.0.</p>

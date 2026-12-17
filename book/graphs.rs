@@ -1,0 +1,96 @@
+// Static SVG renderer for the guide. Only numbers cross the build interface.
+mod components {
+    #[allow(dead_code)]
+    pub mod topcoat_graph;
+}
+
+use components::topcoat_graph::{
+    fmt::num,
+    layout::{BarOptions, Tick, XyOptions, bar_layout, xy_layout},
+};
+use std::io::{self, BufRead};
+
+fn plot(ticks: &[Tick], count: usize, draw: impl FnOnce()) {
+    print!(
+        r#"<div class="graph"><div data-chart="value-axis" aria-hidden="true">"#
+    );
+    for tick in ticks {
+        print!(
+            r#"<span data-chart="tick" style="top:{}%">{}</span>"#,
+            num(tick.position),
+            tick.label
+        );
+    }
+    print!(
+        r#"</div><div data-chart="plot" tabindex="0" role="slider" aria-valuemin="1" aria-valuemax="{count}" aria-valuenow="1">"#
+    );
+    for tick in ticks {
+        print!(
+            r#"<div data-chart="grid-line" style="top:{}%"></div>"#,
+            num(tick.position)
+        );
+    }
+    print!(r#"<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">"#);
+    draw();
+    println!(
+        r#"</svg><output hidden aria-hidden="true"></output></div><div data-chart="category-axis" aria-hidden="true"></div></div>"#
+    );
+}
+
+fn main() {
+    // One request per line. Paired series share a value axis but get separate plots.
+    for request in io::stdin().lock().lines() {
+        let request = request.unwrap();
+        let (kind, values) = request.split_once(' ').unwrap();
+        let rows: Vec<Vec<f64>> = values
+            .split('|')
+            .map(|row| row.split_whitespace().map(|s| s.parse().unwrap()).collect())
+            .collect();
+        let n = rows[0].len();
+        assert!(n > 0 && rows.iter().all(|row| row.len() == n));
+        let series: Vec<_> = rows.iter().map(Vec::as_slice).collect();
+        match kind {
+            "bar" => {
+                let layout = bar_layout(
+                    n,
+                    &series,
+                    &BarOptions {
+                        tick_target: 3,
+                        ..Default::default()
+                    },
+                );
+                plot(&layout.ticks, n, || {
+                    for bar in layout.bars {
+                        let r = bar.rect;
+                        print!(
+                            r#"<rect data-chart="bar" x="{}" y="{}" width="{}" height="{}"/>"#,
+                            num(r.x),
+                            num(r.y),
+                            num(r.width),
+                            num(r.height)
+                        );
+                    }
+                });
+            }
+            "line" => {
+                let layout = xy_layout(
+                    n,
+                    &series,
+                    &XyOptions {
+                        tick_target: 3,
+                        ..Default::default()
+                    },
+                );
+                for shape in layout.series {
+                    plot(&layout.ticks, n, || {
+                        print!(
+                            r#"<path data-chart="line" d="{}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>"#,
+                            shape.line
+                        );
+                    });
+                }
+            }
+            _ => panic!("unknown graph type: {kind}"),
+        }
+    }
+}

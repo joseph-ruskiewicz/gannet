@@ -1,0 +1,56 @@
+/* Reader layout adapted for full HTML chapters with linked headings. */
+.tb-markdown .reading {
+  display: flex;
+  gap: 22px;
+  flex-wrap: wrap;
+  padding: 20px;
+}
+.tb-markdown nav {
+  display: flex;
+  flex-direction: column;
+  align-self: flex-start;
+  max-width: 100%;
+  background: none;
+  gap: 3px;
+  padding: 0;
+}
+.tb-markdown nav a {
+  text-align: left;
+  border: none;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.tb-markdown a[aria-current="true"] {
+  background: #e2f2ee;
+}
+.tb-markdown .chapter {
+  min-width: min(100%, 230px);
+  flex: 1;
+
+  font-size: 16px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.tb-markdown .chapter :is(h1, h2, h3) {
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  margin: 12px 0;
+  font-size: 22px;
+}
+.tb-markdown .chapter h1 {
+  font-size: 30px;
+  margin-top: 0;
+}
+.tb-markdown .chapter blockquote {
+  border-left: 3px solid teal;
+  padding-left: 16px;
+  margin: 16px 0;
+}
+.tb-markdown .chapter ul {
+  list-style: disc;
+  padding-left: 20px;
+}
+.tb-markdown .chapter a {
+  text-decoration: underline;
+  color: var(--links);
+}

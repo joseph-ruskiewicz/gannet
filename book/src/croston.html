@@ -1,0 +1,55 @@
+<h1 id="croston-intermittent-demand"><a class="header" href="#croston-intermittent-demand">Intermittent demand</a></h1>
+<p class="intro">Compare estimates of demand per period when many periods have no sales.</p>
+<p>Some series are mostly zero: spare parts, slow-moving stock, rare
+events. Exponential smoothing handles them badly, because each zero
+drags the level down and each demand jerks it back up. Croston's method
+splits the series in two and smooths each part on its own: the size of
+the non-zero demands, and the interval between them. The forecast is a
+rate, size over interval, and it's the same for every horizon.</p>
+<div data-example="croston-intermittent-demand">
+<pre><code class="language-rust">use gannet::{croston, CrostonOpts, CrostonVariant};
+
+let y = [0.0, 3.0, 0.0, 0.0, 2.0, 5.0, 0.0, 0.0, 0.0, 4.0, 0.0, 1.0];
+
+let fit = croston(&amp;y, CrostonOpts::new().with_variant(CrostonVariant::Sba))?;
+let per_period = fit.forecast(6);       // six copies of fit.rate
+</code></pre>
+</div>
+<h2 id="variants"><a class="header" href="#variants">Variants</a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Variant</th><th>Forecast</th><th>Use it when</th></tr></thead><tbody>
+<tr><td><code>Classic</code></td><td>size / interval</td><td>you want Croston (1972) as published</td></tr>
+<tr><td><code>Sba</code></td><td><code>(1 − interval_alpha / 2)</code> · size / interval</td><td>by default. The classic rate is biased upward and this removes most of the bias (Syntetos &amp; Boylan 2005)</td></tr>
+<tr><td><code>Tsb</code></td><td>size · probability</td><td>an item may be going obsolete (Teunter, Syntetos &amp; Babai 2011)</td></tr>
+</tbody></table>
+</div>
+<p><code>Classic</code> and <code>Sba</code> update only when a demand arrives. Through a long
+run of zeros their forecast doesn't move. <code>Tsb</code> smooths the probability
+of a demand and updates it every period, so its forecast decays while
+nothing sells.</p>
+<h2 id="options"><a class="header" href="#options">Options</a></h2>
+<ul>
+<li><code>with_variant(variant)</code>: default <code>Classic</code>.</li>
+<li><code>with_alpha(a)</code>: both smoothing weights. Default 0.1.</li>
+<li><code>with_alphas(size, interval)</code>: the two weights separately. The second
+is the probability weight under <code>Tsb</code>.</li>
+</ul>
+<p>Weights lie in <code>(0, 1]</code>. Intermittent series carry little information,
+so small values, 0.05 to 0.3, are usual. The weights aren't estimated.</p>
+<h2 id="the-fit"><a class="header" href="#the-fit">The fit</a></h2>
+<p><code>CrostonFit</code> holds <code>rate</code> (the forecast), <code>demand_size</code>, <code>interval</code> or
+<code>probability</code>, and <code>fitted</code> and <code>residuals</code>. <code>fitted[t]</code> is the rate
+forecast for period <code>t</code> from the data before it, and is <code>NaN</code> up to and
+including the first demand.</p>
+<p>Both smoothers start at their first value: the first demand's size, and
+the number of periods up to and including it. This is the convention of
+R's <code>forecast::croston</code>.</p>
+<h2 id="limits"><a class="header" href="#limits">Limits</a></h2>
+<p>The forecast is a demand rate per period. It doesn't say when the next
+demand will land or how large it will be. The method has no error model
+behind it, so there are no prediction intervals, and <code>CrostonFit</code>
+doesn't implement <code>Forecaster</code>. Score it with a scaled error such as
+<a href="./metrics.html"><code>mase</code></a>, since percentage errors divide by zero here.</p>
+<p>A series with no demand at all fits, with a rate of zero.</p>
+<h2 id="errors"><a class="header" href="#errors">Errors</a></h2>
+<p><code>CrostonError</code> covers <code>Empty</code>, <code>NonFinite</code>, <code>Negative</code> (a value below
+zero), and <code>InvalidAlpha</code>.</p>

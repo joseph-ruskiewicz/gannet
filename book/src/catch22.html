@@ -1,0 +1,216 @@
+<h1 id="catch22--catch24"><a class="header" href="#catch22--catch24">catch22 and catch24</a></h1>
+<p class="intro">Inspect the features that summarize a series. Each feature has its own units.</p>
+<p><a href="https://github.com/DynamicsAndNeuralSystems/catch22">catch22</a> is
+22 canonical time-series features distilled by Lubba, Sethi, Knaute,
+Schultz, Fulcher, &amp; Jones (2019) from a screen of ~7700 hctsa features.
+It's the go-to feature vector for time-series classification and
+clustering. <code>catch24</code> is <code>catch22</code> plus the mean and standard deviation
+(restored after the original screen excluded them).</p>
+<h2 id="compute-the-whole-vector"><a class="header" href="#compute-the-whole-vector">Compute the whole vector</a></h2>
+<div data-example="compute-the-whole-vector">
+<pre><code class="language-rust">use gannet::transforms::features::catch22::{catch22, catch24, catch22_named, catch24_named};
+
+let v22: [f64; 22] = catch22(&amp;y);            // unnamed, fastest
+let v24: [f64; 24] = catch24(&amp;y);            // adds mean + std
+
+let named22: [(&amp;'static str, f64); 22] = catch22_named(&amp;y);
+let named24: [(&amp;'static str, f64); 24] = catch24_named(&amp;y);
+
+for (name, value) in named24 {
+    println!("{name:&lt;48} {value:.6}");
+}</code></pre>
+</div>
+<p>The names match the canonical C kernel's output exactly, so you can
+swap gannet in as a drop-in replacement for <code>pycatch22</code>.</p>
+<h2 id="many-series-at-once"><a class="header" href="#many-series-at-once">Many series at once</a></h2>
+<p>For a collection of series, <code>catch22_batch</code> gives each series its own
+thread and returns one row per series:</p>
+<div data-example="many-series-at-once">
+<pre><code class="language-rust">use gannet::transforms::features::catch22::{catch22_batch, catch24_batch};
+
+let series: Vec&lt;Vec&lt;f64&gt;&gt; = load_all();      // lengths may differ
+
+let rows22: Vec&lt;[f64; 22]&gt; = catch22_batch(&amp;series);
+let rows24: Vec&lt;[f64; 24]&gt; = catch24_batch(&amp;series);</code></pre>
+</div>
+<p>Each row equals what <code>catch22</code> returns for that series. The difference
+is where the threads go. <code>catch22</code> spreads the feature groups of one
+long series across the pool, which tops out around 4× because the
+groups are few and uneven. The batch functions run whole series side by
+side, so the gain grows with the number of cores. On a 12-thread laptop
+(Apple M2), against a loop of <code>catch22</code> calls:</p>
+<div class="table-wrapper"><table><thead><tr><th style="text-align: right">series</th><th style="text-align: right">n</th><th style="text-align: right">loop of <code>catch22</code></th><th style="text-align: right"><code>catch22_batch</code></th><th style="text-align: right">speedup</th></tr></thead><tbody>
+<tr><td style="text-align: right">5 000</td><td style="text-align: right">100</td><td style="text-align: right">82 ms</td><td style="text-align: right">14 ms</td><td style="text-align: right">6.0×</td></tr>
+<tr><td style="text-align: right">5 000</td><td style="text-align: right">200</td><td style="text-align: right">143 ms</td><td style="text-align: right">21 ms</td><td style="text-align: right">6.8×</td></tr>
+<tr><td style="text-align: right">2 000</td><td style="text-align: right">1 000</td><td style="text-align: right">224 ms</td><td style="text-align: right">33 ms</td><td style="text-align: right">6.8×</td></tr>
+<tr><td style="text-align: right">500</td><td style="text-align: right">5 000</td><td style="text-align: right">103 ms</td><td style="text-align: right">46 ms</td><td style="text-align: right">2.2×</td></tr>
+<tr><td style="text-align: right">200</td><td style="text-align: right">20 000</td><td style="text-align: right">138 ms</td><td style="text-align: right">80 ms</td><td style="text-align: right">1.7×</td></tr>
+<tr><td style="text-align: right">50</td><td style="text-align: right">100 000</td><td style="text-align: right">145 ms</td><td style="text-align: right">108 ms</td><td style="text-align: right">1.3×</td></tr>
+</tbody></table>
+</div>
+<p>With fewer series than threads, the batch functions fall back to
+<code>catch22</code> per series, which is the better use of the cores there.</p>
+<h2 id="a-subset-of-features"><a class="header" href="#a-subset-of-features">A subset of features</a></h2>
+<p><code>Feature</code> names each feature. <code>Catch22</code> holds one series and computes
+features on request:</p>
+<div data-example="a-subset-of-features">
+<pre><code class="language-rust">use gannet::transforms::features::catch22::{Catch22, Feature};
+
+let mut c = Catch22::new(&amp;y);
+let trev      = c.feature(Feature::Trev);
+let timescale = c.feature(Feature::AcfTimescale);
+let first_min = c.feature(Feature::AcfFirstMin);   // reuses the autocorrelation</code></pre>
+</div>
+<p>Work that several features share is done once, the first time one of
+them asks, and not at all if none does. One pass over the values gives
+seven features. One FFT gives the power spectrum, which serves two
+features directly and six more through the autocorrelation. Two cheap
+features over 2 000 series of 1 000 points take about 2 ms, against
+32 ms for the full panel:</p>
+<div data-example="a-subset-of-features-2">
+<pre><code class="language-rust">use gannet::transforms::features::catch22::{features_batch, Feature};
+
+let rows: Vec&lt;Vec&lt;f64&gt;&gt; =
+    features_batch(&amp;series, &amp;[Feature::Trev, Feature::HighFluctuation]);</code></pre>
+</div>
+<p><code>Feature</code> also replaces positions in the result arrays, and converts to
+and from names:</p>
+<div data-example="a-subset-of-features-3">
+<pre><code class="language-rust">use gannet::transforms::features::catch22::{catch22, Feature};
+
+let panel = catch22(&amp;y);
+let dfa = panel[Feature::Dfa.index()];
+
+assert_eq!(Feature::Dfa.name(), "SC_FluctAnal_2_dfa_50_1_2_logi_prop_r1");
+assert_eq!(Feature::Dfa.short_name(), "dfa");
+assert_eq!(Feature::from_name("dfa"), Some(Feature::Dfa));
+
+for feature in Feature::CATCH22 {
+    println!("{feature}: {}", panel[feature.index()]);
+}</code></pre>
+</div>
+<h2 id="reusing-a-workspace"><a class="header" href="#reusing-a-workspace">Reusing a workspace</a></h2>
+<p>A <code>Workspace</code> owns the buffers and FFT plans a <code>Catch22</code> needs. Pass
+one in when you loop over series yourself, and it allocates only when a
+series is longer than any before it:</p>
+<div data-example="reusing-a-workspace">
+<pre><code class="language-rust">use gannet::transforms::features::catch22::{Catch22, Workspace};
+
+let mut ws = Workspace::new();
+for y in &amp;series {
+    let panel = Catch22::with_workspace(y, &amp;mut ws).catch22();
+    // ...
+}</code></pre>
+</div>
+<p>The batch functions do this for you, with one workspace per thread.</p>
+<p><code>catch22()</code> and <code>catch24()</code> on a <code>Catch22</code> stay on the calling thread.
+For one long series, <code>par_catch22()</code> and <code>par_catch24()</code> spread the
+feature groups across the pool and return the same values:</p>
+<div data-example="reusing-a-workspace-2">
+<pre><code class="language-rust">use gannet::transforms::features::catch22::{Catch22, Workspace};
+
+let mut ws = Workspace::new();
+let panel = Catch22::with_workspace(&amp;long_series, &amp;mut ws).par_catch24();</code></pre>
+</div>
+<h2 id="speed"><a class="header" href="#speed">Speed</a></h2>
+<p>One series, <code>catch24</code>, on a 12-thread Apple M2. pycatch22 wraps the
+canonical C library.</p>
+<div class="table-wrapper"><table><thead><tr><th style="text-align: right">n</th><th style="text-align: right">gannet <code>catch24</code></th><th style="text-align: right">pycatch22</th><th style="text-align: right">speedup</th></tr></thead><tbody>
+<tr><td style="text-align: right">200</td><td style="text-align: right">0.025 ms</td><td style="text-align: right">0.437 ms</td><td style="text-align: right">17×</td></tr>
+<tr><td style="text-align: right">1 000</td><td style="text-align: right">0.101 ms</td><td style="text-align: right">2.56 ms</td><td style="text-align: right">25×</td></tr>
+<tr><td style="text-align: right">5 000</td><td style="text-align: right">0.208 ms</td><td style="text-align: right">28.3 ms</td><td style="text-align: right">136×</td></tr>
+<tr><td style="text-align: right">20 000</td><td style="text-align: right">0.630 ms</td><td style="text-align: right">211 ms</td><td style="text-align: right">335×</td></tr>
+<tr><td style="text-align: right">100 000</td><td style="text-align: right">2.78 ms</td><td style="text-align: right">3 274 ms</td><td style="text-align: right">1 180×</td></tr>
+</tbody></table>
+</div>
+<p>On one thread with a reused <code>Workspace</code>, the same panel takes 0.025 ms
+at 200 points, 0.53 ms at 5 000, and 11.4 ms at 100 000.</p>
+<p>The gap widens with <code>n</code> because the C library grows faster than
+linearly, about 3.5× per doubling at large <code>n</code>, while gannet stays close
+to linear. Where the time goes, and what keeps it down:</p>
+<ul>
+<li>The features are grouped by the intermediate result they read, and
+each intermediate is built once. One pass over the values gives seven
+features.</li>
+<li>One forward FFT gives the power spectrum. Every second bin of it is
+the Welch spectrum behind two features. Its inverse is the
+autocorrelation behind six more.</li>
+<li>The two <code>DN_OutlierInclude</code> features raise a threshold in steps of
+0.01. A counting pass groups the points by the step they drop out at.
+A linked list of the survivors then keeps their median position
+current at constant cost per point, with no sort.</li>
+<li>The motif feature needs tercile edges, which selection finds without
+sorting the series.</li>
+<li>The two <code>SC_FluctAnal</code> features fit a line to every window of a
+running sum at up to 50 window lengths. Those fits run through NEON
+kernels on aarch64 and AVX2 on x86-64, with a portable fallback. All
+three add in the same order.</li>
+<li>A series of 1 024 points or more runs its feature groups on <code>rayon</code>
+workers. A shorter one stays on the calling thread, which is faster at
+that size.</li>
+</ul>
+<p>To measure on your machine:</p>
+<pre><code class="language-bash">cargo run --release --example bench_catch22              # one series
+cargo run --release --example bench_catch22 -- batch     # many series
+cargo run --release --example bench_catch22 -- features  # one feature at a time
+python3 tests/golden/bench_catch22_pycatch22.py          # pycatch22
+</code></pre>
+<h2 id="parity"><a class="header" href="#parity">Parity</a></h2>
+<p>Values match pycatch22 and the canonical C library to a relative
+tolerance of <code>1e-6</code> on the committed reference inputs. The goldens are
+committed, so <code>cargo test</code> needs neither Python nor C. Every route
+(<code>catch22</code>, <code>Catch22</code>, the batch functions, the kernels) returns the
+same bits for the same series, whatever the thread count.</p>
+<p>The two <code>SC_FluctAnal</code> features have no stable value on an exactly
+regular series such as a square wave or a sawtooth. They report the
+best place to split a curve in two, and on those series several splits
+tie to within rounding. One platform always gives the same value for
+the same series, so comparisons on one platform are consistent. Values
+from different platforms may differ on these tied series, and they also
+differ from pycatch22 there. Noisy series are not affected.</p>
+<p>Across platforms, 20 of the 22 features come out bit for bit the same.
+CI compares aarch64 macOS with x86-64 Linux and Windows on seven fixed
+series. <code>CO_f1ecac</code> and <code>SP_Summaries_welch_rect_area_5_1</code> can differ
+in the last bit between aarch64 and x86-64, because both run through
+the FFT, which uses different SIMD code on each. The two x86-64
+platforms agree with each other everywhere.</p>
+<p>Three conventions of the reference look odd and are kept on purpose:</p>
+<ul>
+<li><code>PD_PeriodicityWang_th0_01</code> reports the peak's lag minus one. A sine
+with period 20 scores 19.</li>
+<li>The longest-stretch features count the gap between the points that
+end a stretch, so a run of four above the mean scores five.</li>
+<li>pycatch22's short names for the two Welch features are swapped:
+<code>centroid_freq</code> is the low-band area and <code>low_freq_power</code> is the
+centroid. <code>Feature::short_name</code> follows pycatch22.</li>
+</ul>
+<h2 id="individual-kernels"><a class="header" href="#individual-kernels">Individual kernels</a></h2>
+<p>The kernels behind the features are <code>pub</code> in
+<code>gannet::transforms::features::catch22::features</code>, for callers who want to run one on
+data of their own. They take the series as given and do not z-score it,
+so prefer <code>Catch22::feature</code> unless that is what you need:</p>
+<div data-example="individual-kernels">
+<pre><code class="language-rust">use gannet::transforms::features::catch22::features::{
+    dn_histogram_mode,
+    co_f1ecac,
+    sb_motifthree_quantile_hh,
+    sp_summaries_welch_rect_centroid,
+};
+
+let mode_5  = dn_histogram_mode(&amp;y, 5);
+let centroid = sp_summaries_welch_rect_centroid(&amp;y);</code></pre>
+</div>
+<p>See <a href="https://docs.rs/gannet/latest/gannet/features/catch22/features/">the API reference</a>
+for the full list of 22 features and their signatures.</p>
+<h2 id="name-lookup-tables"><a class="header" href="#name-lookup-tables">Name lookup tables</a></h2>
+<div data-example="name-lookup-tables">
+<pre><code class="language-rust">use gannet::transforms::features::catch22::{CATCH22_NAMES, CATCH22_SHORT_NAMES,
+                          CATCH24_EXTRA_NAMES, CATCH24_EXTRA_SHORT_NAMES};
+
+assert_eq!(CATCH22_NAMES.len(), 22);
+assert_eq!(CATCH22_SHORT_NAMES.len(), 22);
+assert_eq!(CATCH24_EXTRA_NAMES,       ["DN_Mean", "DN_Spread_Std"]);
+assert_eq!(CATCH24_EXTRA_SHORT_NAMES, ["mean",    "SD"]);</code></pre>
+</div>
+<p>Use these when you need to label columns in a DataFrame or report.
+They hold the same strings as <code>Feature::name</code> and <code>Feature::short_name</code>.</p>

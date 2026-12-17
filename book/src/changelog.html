@@ -1,0 +1,47 @@
+<h1 id="changelog"><a class="header" href="#changelog">Changelog</a></h1>
+<h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
+<h2 id="v0-1-1"><a class="header" href="#v0-1-1">0.1.1 (2026-12-17)</a></h2>
+<h3 id="datasets"><a class="header" href="#datasets">Datasets</a></h3>
+<ul>
+<li>Load Australian beer production with <code>datasets::ausbeer()</code> in Rust or
+<code>gannet_ts.datasets.ausbeer()</code> in Python. The series covers 1956 Q1 through
+2010 Q2 and has a seasonal period of four quarters.</li>
+<li>Use daily bike rentals with calendar and weather predictors, or classify
+smartphone activity windows. The <a href="./datasets.html">dataset guide</a> also covers
+generators for anomalies, change points, intermittent demand and hierarchical sales.</li>
+</ul>
+<h3 id="forecasting-and-evaluation"><a class="header" href="#forecasting-and-evaluation">Forecasting and evaluation</a></h3>
+<ul>
+<li>Compare models on the same <a href="./cross_validation.html">cross-validation</a> splits,
+search parameter grids or sample candidates at random. Pipelines fit target
+transformations on each training fold.</li>
+<li>Combine forecasts with a mean, median or inverse-error weights. Conformal
+intervals use separate errors for each forecast horizon.</li>
+<li>Select an exponential smoothing model with AutoETS or fit direct and
+multi-output regression forecasts.</li>
+</ul>
+<h3 id="detection-and-classification"><a class="header" href="#detection-and-classification">Detection and classification</a></h3>
+<ul>
+<li>Score anomalies, locate change points with PELT or binary segmentation,
+and classify series using nearest neighbors and dynamic time warping.</li>
+</ul>
+<h3 id="rust-and-polars"><a class="header" href="#rust-and-polars">Rust and Polars</a></h3>
+<ul>
+<li>Grouped <a href="./polars.html">Polars expressions</a> support decomposition, smoothing,
+gap filling and forecast metrics. Time-aware operations can order observations
+and check calendar spacing within each group.</li>
+<li>The core crate now requires Rust 1.88 or later and uses the 2024 edition.</li>
+</ul>
+<h3 id="documentation"><a class="header" href="#documentation">Documentation</a></h3>
+<ul>
+<li>The guide reopens your last chapter and remembers the example you selected in each chapter. Shared links still open the linked example.</li>
+<li>Choose a dataset for an example and share the resulting URL. The chart, data tables and all four code tabs update together.</li>
+<li>Search longer example lists, copy highlighted code and browse chapters in the mobile drawer.</li>
+<li>Explore line and bar charts rendered as scalable SVGs with Topcoat Graph. Focus a chart and use the arrow keys to inspect values.</li>
+<li>Search guide sections with Ctrl or Command + K. Filter and sort long reference tables, resize columns, or save a chapter as HTML.</li>
+</ul>
+<h2 id="python-010-2026-12-10"><a class="header" href="#python-010-2026-12-10">Python 0.1.0 (2026-12-10)</a></h2>
+<p>The <a href="https://github.com/joseph-ruskiewicz/gannet/tree/py-v0.1.0">first Python tag</a>
+introduced NumPy functions and Polars expressions. The initial package included
+automatic ARIMA forecasts, seasonal naïve forecasts, STL decomposition and the
+augmented Dickey–Fuller test.</p>

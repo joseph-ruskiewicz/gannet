@@ -16,6 +16,8 @@ type Series<'py> = (
     String,
     &'static str,
     &'static str,
+    Option<Bound<'py, PyArray2<f64>>>,
+    Vec<&'static str>,
 );
 
 fn series(py: Python<'_>, d: Dataset) -> Series<'_> {
@@ -27,6 +29,8 @@ fn series(py: Python<'_>, d: Dataset) -> Series<'_> {
         format!("{:?}", d.frequency).to_lowercase(),
         d.start,
         d.source,
+        (!d.predictors.is_empty()).then(|| matrix(py, d.predictors)),
+        d.predictor_names.to_vec(),
     )
 }
 
@@ -55,16 +59,119 @@ fn cbf(
     seed: u64,
 ) -> (Bound<'_, PyArray2<f64>>, Vec<usize>, Vec<&'static str>) {
     let d = datasets::cbf(n_per_class, seed);
-    let cols = d.x.first().map_or(0, Vec::len);
-    let flat: Vec<f64> = d.x.into_iter().flatten().collect();
-    let x =
-        Array2::from_shape_vec((d.y.len(), cols), flat).expect("every series has the same length");
-    (x.into_pyarray(py), d.y, d.class_names)
+    (matrix(py, d.x), d.y, d.class_names)
+}
+
+fn matrix(py: Python<'_>, rows: Vec<Vec<f64>>) -> Bound<'_, PyArray2<f64>> {
+    let shape = (rows.len(), rows.first().map_or(0, Vec::len));
+    Array2::from_shape_vec(shape, rows.into_iter().flatten().collect())
+        .expect("uniform row lengths")
+        .into_pyarray(py)
+}
+
+type Activity<'py> = (
+    Bound<'py, PyArray2<f64>>,
+    Vec<usize>,
+    Vec<&'static str>,
+    Vec<usize>,
+);
+
+#[pyfunction]
+fn human_activity<'py>(
+    py: Python<'py>,
+    split: &str,
+    root: Option<std::path::PathBuf>,
+) -> PyResult<Activity<'py>> {
+    let part = match split {
+        "train" => datasets::Split::Train,
+        "test" => datasets::Split::Test,
+        _ => return Err(crate::value_error("split must be train or test".into())),
+    };
+    let d = py
+        .detach(|| match root {
+            Some(dir) => datasets::human_activity_from(dir, part),
+            None => Ok(datasets::human_activity(part)),
+        })
+        .map_err(crate::value_error)?;
+    Ok((matrix(py, d.x), d.y, d.class_names.to_vec(), d.subjects))
+}
+
+type Vector<'py> = Bound<'py, PyArray1<f64>>;
+type Labeled<'py, T> = (Vector<'py>, Vector<'py>, Vec<T>);
+
+#[pyfunction]
+fn anomalies(py: Python<'_>, n: usize, period: usize, seed: u64) -> PyResult<Labeled<'_, u8>> {
+    let d = py
+        .detach(|| datasets::anomalies(n, period, seed))
+        .map_err(crate::value_error)?;
+    Ok((
+        d.values.into_pyarray(py),
+        d.clean.into_pyarray(py),
+        d.labels,
+    ))
+}
+
+#[pyfunction]
+fn synthetic_changes(
+    py: Python<'_>,
+    n: usize,
+    n_changes: usize,
+    seed: u64,
+) -> PyResult<Labeled<'_, usize>> {
+    let d = py
+        .detach(|| datasets::change_points(n, n_changes, seed))
+        .map_err(crate::value_error)?;
+    Ok((
+        d.values.into_pyarray(py),
+        d.levels.into_pyarray(py),
+        d.points,
+    ))
+}
+
+#[pyfunction]
+fn intermittent_demand(
+    py: Python<'_>,
+    n: usize,
+    probability: f64,
+    seed: u64,
+) -> PyResult<Vector<'_>> {
+    Ok(py
+        .detach(|| datasets::intermittent_demand(n, probability, seed))
+        .map_err(crate::value_error)?
+        .into_pyarray(py))
+}
+
+type Hierarchy<'py> = (Bound<'py, PyArray2<f64>>, Vec<String>, Vec<isize>);
+#[pyfunction]
+fn hierarchical_sales(
+    py: Python<'_>,
+    n: usize,
+    regions: usize,
+    stores_per_region: usize,
+    seed: u64,
+) -> PyResult<Hierarchy<'_>> {
+    let d = py
+        .detach(|| datasets::hierarchical_sales(n, regions, stores_per_region, seed))
+        .map_err(crate::value_error)?;
+    Ok((
+        matrix(py, d.values),
+        d.names,
+        d.parents
+            .into_iter()
+            .map(|v| v.map_or(-1, |i| i as isize))
+            .collect(),
+    ))
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(dataset, m)?)?;
     m.add_function(wrap_pyfunction!(dataset_list, m)?)?;
     m.add_function(wrap_pyfunction!(cbf, m)?)?;
+    m.add("UCI_ATTRIBUTION", datasets::UCI_ATTRIBUTION)?;
+    m.add_function(wrap_pyfunction!(human_activity, m)?)?;
+    m.add_function(wrap_pyfunction!(anomalies, m)?)?;
+    m.add_function(wrap_pyfunction!(synthetic_changes, m)?)?;
+    m.add_function(wrap_pyfunction!(intermittent_demand, m)?)?;
+    m.add_function(wrap_pyfunction!(hierarchical_sales, m)?)?;
     Ok(())
 }

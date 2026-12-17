@@ -1,0 +1,114 @@
+<h1 id="arima--sarima--arimax"><a class="header" href="#arima--sarima--arimax">ARIMA, SARIMA and ARIMAX</a></h1>
+<p class="intro">Compare how different orders, seasonal terms and predictors change the next year’s forecast.</p>
+<p>Use <a href="https://docs.rs/gannet/latest/gannet/models/arima/fn.arima.html"><code>arima</code></a> to fit a series from its own history. Use <a href="https://docs.rs/gannet/latest/gannet/models/arima/fn.arima_with_predictors.html"><code>arima_with_predictors</code></a>
+to include external predictors. Both accept seasonal orders through
+<code>ArimaOpts::seasonal</code> and support the three estimation methods below.</p>
+<div data-example="arima--sarima--arimax">
+<pre><code class="language-rust">use gannet::{arima, ArimaOpts};
+
+let fit = arima(&amp;y, ArimaOpts::new(1, 1, 1))?;     // ARIMA(1, 1, 1)
+let forecast = fit.forecast(12);                    // 12-step-ahead
+</code></pre>
+</div>
+<p>If you don't know the order in advance, see <a href="./auto_arima.html"><code>auto_arima</code></a>.</p>
+<h2 id="choosing-the-order"><a class="header" href="#choosing-the-order">Choosing the order</a></h2>
+<p><code>(p, d, q)</code> are the AR, differencing, and MA orders. Rules of thumb:</p>
+<ol>
+<li>Plot the series. If it's non-stationary, set <code>d = 1</code> (or <code>2</code> for
+strongly trending series). Use <a href="./diagnostics.html"><code>ndiffs</code></a> for a
+KPSS-driven automatic choice.</li>
+<li>Plot the ACF and PACF of the differenced series. AR(p) shows
+geometric ACF + PACF cutting off at lag <code>p</code>; MA(q) shows ACF cutting
+off at lag <code>q</code> + geometric PACF.</li>
+<li>Start small (<code>p, q ≤ 2</code>) and only add complexity if residual
+diagnostics (<a href="./diagnostics.html"><code>ljung_box</code></a>) fail.</li>
+</ol>
+<p>For seasonal data:</p>
+<div data-example="choosing-the-order">
+<pre><code class="language-rust">use gannet::{arima, ArimaOpts};
+
+// SARIMA(0, 1, 1)(0, 1, 1)[12] — the "airline model"
+let fit = arima(&amp;y, ArimaOpts::seasonal(0, 1, 1, 0, 1, 1, 12))?;
+</code></pre>
+</div>
+<h2 id="estimation-methods"><a class="header" href="#estimation-methods">Estimation methods</a></h2>
+<div data-example="estimation-methods">
+<pre><code class="language-rust">use gannet::{arima, ArimaOpts, ArimaMethod};
+
+let fit = arima(&amp;y, ArimaOpts::new(1, 1, 1).with_method(ArimaMethod::CssMle))?;
+</code></pre>
+</div>
+<div class="table-wrapper"><table><thead><tr><th>Method</th><th>What it does</th><th>When to use</th></tr></thead><tbody>
+<tr><td><code>Css</code> (default)</td><td>Minimises CSS recursion (zero pre-sample innovations).</td><td>Speed-first. Slightly less efficient at finite <code>n</code> than MLE; asymptotically equivalent.</td></tr>
+<tr><td><code>Mle</code></td><td>Exact Gaussian log-likelihood via Kalman filter on Harvey 1989 state-space form.</td><td>Like-for-like with <code>statsmodels.SARIMAX</code>.</td></tr>
+<tr><td><code>CssMle</code></td><td>CSS for initial values, then MLE refinement.</td><td>Default in R's <code>stats::arima(method = "CSS-ML")</code>. Best accuracy.</td></tr>
+</tbody></table>
+</div>
+<p><code>Css</code> is ~3–4× faster than <code>Mle</code>; on the airline model it's &gt;100×
+faster. Use <code>Css</code> unless you have a specific reason to want MLE.</p>
+<h2 id="forecasting"><a class="header" href="#forecasting">Forecasting</a></h2>
+<div data-example="forecasting">
+<pre><code class="language-rust">use gannet::{arima, ArimaOpts};
+
+let y = [10., 12., 11., 13., 12., 15., 14., 13., 15., 17., 16., 18.];
+let fit = arima(&amp;y, ArimaOpts::new(0, 1, 0))?;
+let bands = fit.forecast_with_intervals(24, 0.05);
+assert_eq!(bands.mean.len(), 24);
+assert_eq!(bands.variance.len(), 24);
+assert_eq!(bands.lower.len(), 24);
+assert_eq!(bands.upper.len(), 24);
+</code></pre>
+</div>
+<p>For a 95% prediction interval, use <code>alpha = 0.05</code>. The tail probability
+must be strictly between 0 and 1. For invalid values, including NaN,
+<code>try_forecast_with_intervals</code> returns <code>ForecastInputError::InvalidAlpha</code>.
+The convenience methods keep the point forecast and return NaN bounds.
+Interval backtests reject invalid values before fitting the first fold.</p>
+<p>For ARIMAX, pass one training column per predictor, each of length <code>y.len()</code>.
+Use <code>forecast_with_predictors</code> or <code>forecast_intervals_with_predictors</code> with future columns in
+the same order. Each future column must contain one value per forecast step.
+Use <code>try_forecast(steps, future)</code> or <code>try_forecast_with_intervals(steps, future, alpha)</code>
+to handle missing columns, incorrect lengths, or non-finite values as errors.
+The convenience methods panic on invalid predictor inputs. Pass explicit
+zero-filled columns to forecast a scenario with zero predictor values.</p>
+<h2 id="whats-in-arimafit"><a class="header" href="#whats-in-arimafit">What's in <code>ArimaFit</code></a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>phi</code>, <code>theta</code></td><td>AR / MA coefficients.</td></tr>
+<tr><td><code>seasonal_phi</code>, <code>seasonal_theta</code></td><td>Seasonal AR / MA coefficients.</td></tr>
+<tr><td><code>beta</code></td><td>Predictor coefficients (empty for <code>arima</code>).</td></tr>
+<tr><td><code>intercept</code></td><td>Mean of the differenced series when a constant is included. For ARIMAX, the level intercept from the joint fit. Differencing makes that intercept unidentifiable.</td></tr>
+<tr><td><code>*_se</code></td><td>Standard errors from the numerical Hessian of the objective the fit minimised: the conditional sum of squares for CSS, the Kalman likelihood otherwise.</td></tr>
+<tr><td><code>sigma2</code></td><td>Innovation variance. For CSS, the sum of squared innovations over the observations the recursion doesn't condition on. Otherwise the Kalman filter's estimate.</td></tr>
+<tr><td><code>log_likelihood</code>, <code>aic</code>, <code>aicc</code>, <code>bic</code></td><td>Gaussian log-likelihood and the criteria built on it. Conditional for CSS, exact for MLE and CSS-ML. They match R's <code>arima</code>.</td></tr>
+<tr><td><code>fitted</code></td><td>Kalman one-step-ahead predictions on the original scale, same length as <code>y</code>.</td></tr>
+<tr><td><code>residuals</code></td><td><code>y − fitted</code>.</td></tr>
+<tr><td><code>n_obs</code></td><td>Observations left after differencing, <code>n - d - D·m</code>.</td></tr>
+<tr><td><code>opts</code></td><td>The <code>ArimaOpts</code> that produced this fit.</td></tr>
+</tbody></table>
+</div>
+<p><code>fit.ljung_box(lags)</code> returns a Ljung-Box test on the residuals, with
+χ² degrees of freedom reduced by <code>p + q + P + Q</code>.</p>
+<h2 id="arimax-predictors"><a class="header" href="#arimax-predictors">ARIMAX (predictors)</a></h2>
+<div data-example="arimax-predictors">
+<pre><code class="language-rust">use gannet::{arima_with_predictors, ArimaOpts};
+
+let temp:     Vec&lt;f64&gt; = vec![/* ... */];
+let humidity: Vec&lt;f64&gt; = vec![/* ... */];
+let predictors: &amp;[&amp;[f64]] = &amp;[&amp;temp, &amp;humidity];
+
+let fit = arima_with_predictors(&amp;y, predictors, ArimaOpts::new(1, 1, 1))?;
+// fit.beta has length 2 (one entry per predictor column).
+
+let temp_future:     Vec&lt;f64&gt; = vec![/* ... */];
+let humidity_future: Vec&lt;f64&gt; = vec![/* ... */];
+let fcst = fit.try_forecast(temp_future.len(), &amp;[&amp;temp_future, &amp;humidity_future])?;
+</code></pre>
+</div>
+<p>Ordinary least squares initializes the regression coefficients. The optimizer
+then fits the regression and ARIMA coefficients jointly using the selected
+method. This example uses the default, <code>Css</code>. Select <code>Mle</code> for Gaussian
+maximum likelihood or <code>CssMle</code> to initialize the likelihood fit with CSS.</p>
+<h2 id="errors"><a class="header" href="#errors">Errors</a></h2>
+<p><code>ArimaError</code> covers <code>InvalidOrder</code>, <code>SeriesTooShort</code>, <code>NonFinite</code>,
+optimiser failure (<code>OptimizationFailed</code>), and ill-conditioned Kalman
+states.</p>

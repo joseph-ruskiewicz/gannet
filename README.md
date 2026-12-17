@@ -7,6 +7,8 @@ catch22 feature set.
 
 ## Documentation
 
+- [Gannet skill for coding agents](skills/gannet/SKILL.md) covers Rust, Python and Polars. Install with `npx skills add joseph-ruskiewicz/gannet --skill gannet`.
+
 - **API reference** — <https://docs.rs/gannet>
 - **User guide** — <https://gannet-ts.dev/>
   (worked examples per module; the long-form companion to the API
@@ -46,7 +48,7 @@ Everything ships in one crate, and Cargo features choose the parts:
 | `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `models`. |
 | `polars` | no | `gannet::polars_compat` | Polars adapters. Turns on `models`. |
 | `polars-lazy` | no | `gannet::polars_compat::GannetExpr` | Lazy transforms, smoothing, gap filling, decomposition, ARIMA forecasts and forecast metrics. Enables `polars` and `models`. |
-| `datasets` | no | `gannet::datasets` | Small classic series (AirPassengers, CO2, sunspots, lynx, Nile) and a labeled generator, compiled into the crate. |
+| `datasets` | no | `gannet::datasets` | Classic series, bike demand, smartphone activity windows and five seeded generators. |
 
 `gannet::transforms` (scalers, power transforms, differencing, LOESS,
 and the STL, MSTL, and classical decompositions), the rest of
@@ -200,10 +202,17 @@ let period = air.period.unwrap() as u32;        // 12
 let parts = stl(&air.values, StlOpts::new(period)).unwrap();
 ```
 
-`co2`, `sunspots`, `lynx`, and `nile` load the same way, and
+`ausbeer`, `co2`, `sunspots`, `lynx`, and `nile` load the same way, and
 `datasets::cbf(n_per_class, seed)` generates the labeled
-Cylinder-Bell-Funnel set for clustering. See the
-[Datasets chapter](https://gannet-ts.dev/datasets.html).
+Cylinder-Bell-Funnel set for clustering.
+
+`bike_sharing()` provides 731 daily rental counts with 11 predictors.
+`human_activity(Split::Train)` and `human_activity(Split::Test)` load
+a balanced sample of smartphone sensor windows from separate subjects.
+See the [UCI data attribution and CC BY 4.0 license](src/datasets/data/UCI.md).
+The seeded generators `anomalies`, `change_points`, `intermittent_demand`
+and `hierarchical_sales` provide labeled events, known shifts, sparse
+orders and reconciled store sales. See the [Datasets chapter](https://gannet-ts.dev/datasets.html).
 
 ## Features
 
@@ -251,11 +260,23 @@ Cylinder-Bell-Funnel set for clustering. See the
   cross-validation fold and scores it, by fold or by horizon.
   `coverage` and `winkler_score` check prediction intervals, and
   `r2_score` scores regressions.
+- [Forecasting workflows](src/models/workflow.rs) use `compare_models`
+  and `parameter_grid` for rolling model selection. `WorkflowFit`
+  combines models, reverses pipeline transforms and calibrates
+  conformal intervals. It implements `Forecaster` for use in backtests.
+  See the [NumPy and Polars examples](gannet-py/README.md#model-comparison-and-search).
 - **Linear regression** — `linear_regression` (OLS, with standard
   errors and p-values), `ridge`, and `lasso`, all with `predict`.
   `lag_regression` regresses a series on its own lags, with optional
   rolling means, trend, seasonal dummies, Fourier terms, and outside
   regressors, and forecasts recursively with intervals.
+- `auto_ets` selects smoothing models by AICc. `multi_step` forecasts
+  observed lags with direct or multi-output regression.
+- `anomaly_scores` and `detect_anomalies` support Hampel, rolling
+  Z-scores, global MAD and robust STL residuals. `change_points`
+  finds mean shifts with PELT or binary segmentation.
+- `DtwKnn` classifies unequal-length series with uniform or
+  inverse-distance votes. See the [worked examples](gannet-py/README.md#autoets-and-multi-step-regression).
 - **Clustering** — `kmeans` under Euclidean, DTW (with DTW barycenter
   averaging), or soft-DTW. `kshape` for shapes that differ by shift and
   scale, and `kmedoids` (PAM with FasterPAM swaps) under any distance.
@@ -485,7 +506,7 @@ let scores = forecasts.lazy().group_by([col("store")]).agg([
 ```
 
 Coverage is a fraction from 0 to 1. The lazy Winkler expression takes
-a percentage such as `95.0`. The [Polars guide](book/src/polars.md#forecast-metrics)
+a percentage such as `95.0`. The [Polars guide](https://gannet-ts.dev/polars.html#forecast-metrics)
 lists all eleven metrics and shows how to use separate training rows for
 MASE and RMSSE.
 
@@ -549,7 +570,7 @@ RUSTFLAGS="-Zsanitizer=address" cargo +nightly test --target aarch64-apple-darwi
 
 Wall-clock per call, median of warmed runs, on **Apple M2 Pro / macOS**
 (rustc 1.100, statsmodels 0.14.6, numpy 2.4.4, scipy 1.17.1, R 4.6).
-The [benchmarks page of the book](book/src/benchmarks.md) has the full
+The [benchmarks page of the guide](https://gannet-ts.dev/benchmarks.html) has the full
 report: what got faster in the last performance pass, every comparison
 with Python, what the bindings cost, and sizes.
 

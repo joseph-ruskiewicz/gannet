@@ -43,18 +43,84 @@ Install with ``pip install "gannet-ts[polars]"``.
 
 from __future__ import annotations
 
+import json
+
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Union
 
 import polars as pl
 from polars.plugins import register_plugin_function
 
-from gannet_ts import _spec
+from gannet_ts import DtwKnn, _spec
 from gannet_ts._spec import Model, ModelLike
+from gannet_ts._workflows import Conformal, Ensemble, GridSearch, ModelSearch, Pipeline
 
 __all__ = [
+    "lag_matrix", "catch22_batch",
+    "regression_fitted",
+    "regression_residuals",
+    "arima_ljung_box",
+    "expanding_window_split",
+    "sliding_window_split",
+    "lag_backtest_mae",
+    "euclidean",
+    "lb_keogh",
+    "soft_dtw_divergence",
+    "dtw_path",
+    "sbd_with_shift",
+    "pairwise_distances",
+    "cross_distances",
+    "euclidean_barycenter",
+    "shape_extraction",
+    "dba",
+    "soft_dtw_barycenter",
+    "kmeans_predict",
+    "kmedoids_precomputed",
+    "silhouette_samples",
+    "silhouette_score",
+    "adjusted_rand_index",
+
+    "mean",
+    "median",
+    "variance",
+    "std_dev",
+    "skewness",
+    "kurtosis",
+    "quantile",
+    "quantiles",
+    "loess_at",
+    "catch_feature",
+    "dn_histogram_mode",
+    "welch_centroid",
+    "rolling_sum",
+    "rolling_mean",
+    "rolling_min",
+    "rolling_max",
+    "rolling_median",
+    "rolling_std",
+    "rolling_var",
+    "rolling_quantile",
+    "rfft",
+    "irfft",
+    "rfftfreq",
+
+    "DtwKnn",
+    "anomaly_scores",
+    "detect_anomalies",
+    "change_points",
+    "dtw_knn",
+    "auto_ets_forecast",
+    "direct_forecast",
+    "multi_output_forecast",
+    "Conformal",
+    "Ensemble",
+    "GridSearch",
+    "ModelSearch",
+    "Pipeline",
+    "compare_models",
+    "grid_search",
     "Model",
     "acf",
     "acf_confint",
@@ -86,6 +152,7 @@ __all__ = [
     "find_periods",
     "fit",
     "fitted",
+    "residuals",
     "forecast",
     "forward_fill",
     "fourier_terms",
@@ -218,6 +285,15 @@ def auto_arima_forecast(
     by: IntoExpr | None = None,
     every: str | None = None,
     level: float = 95.0,
+    max_p: int | None = None,
+    max_d: int | None = None,
+    max_q: int | None = None,
+    max_seasonal_p: int | None = None,
+    max_seasonal_d: int | None = None,
+    max_seasonal_q: int | None = None,
+    method: str = "css",
+    include_constant: bool | None = None,
+    max_iter: int | None = None,
 ) -> pl.Expr:
     """Pick an ARIMA model by stepwise search and forecast ``steps`` ahead.
 
@@ -226,7 +302,27 @@ def auto_arima_forecast(
     no ``by``, a ``step`` counter. In ``group_by(...).agg(...)`` follow
     it with ``.explode(...)`` and ``.unnest(...)``.
     """
-    return _forecast("auto_arima_forecast", value, by, every, period, steps, level)
+    return _forecast(
+        "auto_arima_forecast",
+        value,
+        by,
+        every,
+        period,
+        steps,
+        level,
+        model=_spec._auto_arima(
+            period=period,
+            max_p=max_p,
+            max_d=max_d,
+            max_q=max_q,
+            max_seasonal_p=max_seasonal_p,
+            max_seasonal_d=max_seasonal_d,
+            max_seasonal_q=max_seasonal_q,
+            method=method,
+            include_constant=include_constant,
+            max_iter=max_iter,
+        ),
+    )
 
 
 def seasonal_naive_forecast(
@@ -247,6 +343,8 @@ def lag_regression_forecast(
     value: IntoExpr,
     *,
     steps: int,
+    predictors: Iterable[str] | None = None,
+    future_predictors: pl.DataFrame | None = None,
     lags: Iterable[int],
     rolling_means: Iterable[int] = (),
     trend: bool = False,
@@ -262,17 +360,62 @@ def lag_regression_forecast(
     """Regress each series on its own lags and forecast ``steps`` ahead.
 
     The options are those of :func:`gannet_ts.lag_regression_forecast`,
-    without outside regressors. Same output as
+    with optional outside regressors in historical and future column order. Same output as
     :func:`auto_arima_forecast`.
     """
-    lag = _spec.lag_terms(lags, rolling_means, trend, seasonal_dummies, fourier, ridge, lasso, fit_intercept)
-    return _forecast("lag_regression_forecast", value, by, every, 0, steps, level, lag)
+    lag = _spec.lag_terms(
+        lags,
+        rolling_means,
+        trend,
+        seasonal_dummies,
+        fourier,
+        ridge,
+        lasso,
+        fit_intercept,
+    )
+    if (predictors is None) != (future_predictors is None):
+        raise ValueError("predictors and future_predictors go together")
+    names = (predictors,) if isinstance(predictors, str) else tuple(predictors or ())
+    future = []
+    if future_predictors is not None:
+        if (
+            not names
+            or len(set(names)) != len(names)
+            or future_predictors.height != steps
+        ):
+            raise ValueError("expected distinct predictors and a future row per step")
+        for name in names:
+            column = future_predictors[name].cast(pl.Float64)
+            if column.null_count() or not column.is_finite().all():
+                raise ValueError("future predictors must be finite")
+            future.append(column.to_list())
+    return _forecast(
+        "lag_regression_forecast",
+        value,
+        by,
+        every,
+        0,
+        steps,
+        level,
+        lag,
+        predictors=names,
+        future_predictors=future,
+    )
 
 
 def stl(
     value: IntoExpr,
     *,
     period: int,
+    seasonal_window: int | str | None = None,
+    trend_window: int | None = None,
+    inner_iters: int | None = None,
+    outer_iters: int | None = None,
+    mode: str = "additive",
+    seasonal_jump: int | None = None,
+    trend_jump: int | None = None,
+    low_pass_jump: int | None = None,
+    missing: str = "error",
     by: IntoExpr | None = None,
     every: str | None = None,
 ) -> pl.Expr:
@@ -283,13 +426,30 @@ def stl(
         plugin_path=_LIB,
         function_name="stl",
         args=_args(value, by, every),
-        kwargs={"every": every, "period": period},
+        kwargs={
+            "options": _spec.stl_settings(
+                seasonal_window=seasonal_window,
+                trend_window=trend_window,
+                inner_iters=inner_iters,
+                outer_iters=outer_iters,
+                mode=mode,
+                seasonal_jump=seasonal_jump,
+                trend_jump=trend_jump,
+                low_pass_jump=low_pass_jump,
+                missing=missing,
+            ),
+            "every": every,
+            "period": period,
+        },
     )
 
 
 def adf(
     value: IntoExpr,
     *,
+    regression: str = "c",
+    max_lag: int | None = None,
+    lag_selection: str = "aic",
     by: IntoExpr | None = None,
     every: str | None = None,
 ) -> pl.Expr:
@@ -299,7 +459,12 @@ def adf(
         plugin_path=_LIB,
         function_name="adf",
         args=_args(value, by, every),
-        kwargs={"every": every},
+        kwargs={
+            "options": dict(
+                regression=regression, max_lag=max_lag, lag_selection=lag_selection
+            ),
+            "every": every,
+        },
         returns_scalar=True,
     )
 
@@ -439,8 +604,41 @@ def forecast(
     Same output as :func:`auto_arima_forecast`. Croston has no
     prediction interval, so its struct has no ``lower`` and ``upper``.
     """
-    spec = _spec.model_spec(model, params)
+    spec = _spec.forecast_spec(model, params, steps)
     return _forecast("forecast", value, by, every, 0, steps, level, model=spec)
+
+
+def _leaderboard(
+    value: IntoExpr, search: ModelSearch, by: IntoExpr | None, every: str | None,
+) -> pl.Expr:
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name="leaderboard",
+        args=_args(value, by, every),
+        kwargs={
+            "model": search.spec,
+            "labels": [repr(m) for m in search.models],
+            "metrics": list(search.metrics),
+            "every": every,
+        },
+        changes_length=True,
+    )
+
+
+def compare_models(
+    value: IntoExpr, models: Iterable[ModelLike], *, by: IntoExpr | None = None,
+    every: str | None = None, **options: Any,
+) -> pl.Expr:
+    """One row per ranked candidate with its zero-based index, model and mean scores."""
+    return _leaderboard(value, ModelSearch(models, **options), by, every)
+
+
+def grid_search(
+    value: IntoExpr, model: str, param_grid: Mapping[str, Iterable[Any]], *,
+    by: IntoExpr | None = None, every: str | None = None, **options: Any,
+) -> pl.Expr:
+    """Rank grid configurations by rolling validation within each group."""
+    return _leaderboard(value, GridSearch(model, param_grid, **options), by, every)
 
 
 def _fit(
@@ -495,13 +693,26 @@ def fitted(
     **params: Any,
 ) -> pl.Expr:
     """Fit ``model`` and return its one-step-ahead fitted values, one
-    per input row. Subtract them from the column for the residuals.
+    per input row. Use residuals() for model errors.
 
     Rows the model has no value for (the first row of ``naive``, the
     first season of ``seasonal_naive``) are null. An ARIMA repeats
     the observation over the rows its differencing uses up.
     """
     return _fit("model_fitted", value, model, params, by, every, scalar=False)
+
+
+def residuals(
+    value: IntoExpr,
+    model: ModelLike,
+    /,
+    *,
+    by: IntoExpr | None = None,
+    every: str | None = None,
+    **params: Any,
+) -> pl.Expr:
+    """Return the fitted model's residuals in input order."""
+    return _fit("model_residuals", value, model, params, by, every, scalar=False)
 
 
 def backtest(
@@ -546,7 +757,7 @@ def backtest(
         kwargs={
             "every": every,
             "index": None if by is None else _expr(by).meta.output_name(),
-            "model": _spec.model_spec(model, params),
+            "model": _spec.forecast_spec(model, params, horizon + gap),
             "horizon": int(horizon),
             "initial_train": int(initial_train),
             "step": None if step is None else int(step),
@@ -1057,6 +1268,7 @@ def seasonal_decompose(
     *,
     period: int,
     mode: str = "additive",
+    missing: str = "error",
     by: IntoExpr | None = None,
     every: str | None = None,
 ) -> pl.Expr:
@@ -1067,7 +1279,7 @@ def seasonal_decompose(
         plugin_path=_LIB,
         function_name="seasonal_decompose",
         args=_args(value, by, every),
-        kwargs={"every": every, "period": period, "mode": mode},
+        kwargs={"every": every, "period": period, "mode": mode, "missing": missing},
     )
 
 
@@ -1792,3 +2004,383 @@ def sbd(a: IntoExpr, b: IntoExpr) -> pl.Expr:
     """Shape-based distance between the series in two list columns, row
     by row. Same output as :func:`dtw`."""
     return _pair_distance(a, b, "sbd")
+
+
+def anomaly_scores(value: IntoExpr, *, method: str = "hampel", window: int = 7, period: int = 0,
+                   by: IntoExpr | None = None, every: str | None = None) -> pl.Expr:
+    """Offline anomaly scores in the input's row order."""
+    return _transform(value, _spec.anomaly(method, window, period), by, every)
+
+
+def detect_anomalies(value: IntoExpr, *, threshold: float = 3., **options: Any) -> pl.Expr:
+    """Boolean mask of scores strictly above the threshold."""
+    return anomaly_scores(value, **options) > _spec.anomaly_threshold(threshold)
+
+
+def change_points(value: IntoExpr, *, penalty: float, min_size: int = 2, method: str = "pelt",
+                  by: IntoExpr | None = None, every: str | None = None) -> pl.Expr:
+    """Zero-based positions of new segments in time order within each group."""
+    return register_plugin_function(
+        plugin_path=_LIB, function_name="change_points", args=_args(value, by, every),
+        kwargs=dict(method=method, penalty=float(penalty), min_size=min_size, every=every),
+        changes_length=True,
+    )
+
+
+def dtw_knn(value: IntoExpr, model: DtwKnn) -> pl.Expr:
+    """Classify each list row with an existing gannet_ts.dtw_knn fit."""
+    codes = register_plugin_function(
+        plugin_path=_LIB, function_name="dtw_knn", args=[_series_column(value)],
+        kwargs=dict(train=[row.tolist() for row in model._train], **model._options),
+        is_elementwise=True,
+    )
+    return codes.replace_strict(dict(enumerate(model.classes.tolist())))
+
+
+def auto_ets_forecast(value: IntoExpr, *, steps: int, period: int = 0, **options: Any) -> pl.Expr:
+    """Select an ETS model by AICc per group."""
+    return forecast(value, "auto_ets", steps=steps, period=period, **options)
+
+
+def direct_forecast(value: IntoExpr, *, steps: int, lags: Iterable[int], ridge: float = 0., **options: Any) -> pl.Expr:
+    """Fit a separate lag regression for each forecast lead."""
+    return forecast(value, "direct", steps=steps, horizon=steps, lags=lags, ridge=ridge, **options)
+
+
+def multi_output_forecast(value: IntoExpr, *, steps: int, lags: Iterable[int], ridge: float = 0., **options: Any) -> pl.Expr:
+    """Forecast all leads from a shared training design."""
+    return forecast(value, "multi_output", steps=steps, horizon=steps, lags=lags, ridge=ridge, **options)
+
+def _numeric(
+    value: IntoExpr,
+    op: str,
+    *,
+    scalar: bool = False,
+    resize: bool = False,
+    **params: object,
+) -> pl.Expr:
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name="numeric_series",
+        args=[_expr(value)],
+        kwargs={"settings": json.dumps(dict(op=op, **params))},
+        returns_scalar=scalar,
+        changes_length=resize,
+    )
+
+
+def mean(value: IntoExpr) -> pl.Expr:
+    """Compute the mean of a series."""
+    return _numeric(value, "mean", scalar=True)
+
+
+def median(value: IntoExpr) -> pl.Expr:
+    """Compute the median of a series."""
+    return _numeric(value, "median", scalar=True)
+
+
+def variance(value: IntoExpr, ddof: int = 1) -> pl.Expr:
+    """Compute the variance of a series."""
+    return _numeric(value, "variance", ddof=ddof, scalar=True)
+
+
+def std_dev(value: IntoExpr, ddof: int = 1) -> pl.Expr:
+    """Compute the std dev of a series."""
+    return _numeric(value, "std_dev", ddof=ddof, scalar=True)
+
+
+def skewness(value: IntoExpr) -> pl.Expr:
+    """Compute the skewness of a series."""
+    return _numeric(value, "skewness", scalar=True)
+
+
+def kurtosis(value: IntoExpr) -> pl.Expr:
+    """Compute the kurtosis of a series."""
+    return _numeric(value, "kurtosis", scalar=True)
+
+
+def quantile(value: IntoExpr, q: float) -> pl.Expr:
+    """Compute the quantile of a series."""
+    return _numeric(value, "quantile", q=q, scalar=True)
+
+
+def quantiles(value: IntoExpr, qs: Iterable[float]) -> pl.Expr:
+    """Compute the quantiles of a series."""
+    return _numeric(value, "quantiles", qs=list(qs), resize=True)
+
+
+def loess_at(value: IntoExpr, x: float, span: float, degree: int = 1) -> pl.Expr:
+    """Evaluate LOESS at a fractional or integer observation index."""
+    return _numeric(value, "loess_at", x=x, span=span, degree=degree, scalar=True)
+
+
+def catch_feature(value: IntoExpr, name: str) -> pl.Expr:
+    """Evaluate a single catch22 or catch24 feature by short or full name."""
+    return _numeric(value, "catch_feature", name=name, scalar=True)
+
+
+def dn_histogram_mode(value: IntoExpr, bins: int = 5) -> pl.Expr:
+    """Histogram mode on the supplied values, without standardization."""
+    return _numeric(value, "dn_histogram_mode", bins=bins, scalar=True)
+
+
+def welch_centroid(value: IntoExpr) -> pl.Expr:
+    """Welch spectral centroid on the supplied values."""
+    return _numeric(value, "welch_centroid", scalar=True)
+
+
+def rolling_sum(value: IntoExpr, window: int) -> pl.Expr:
+    """Trailing sum with NaN for incomplete windows."""
+    return _numeric(value, "rolling_sum", window=window)
+
+
+def rolling_mean(value: IntoExpr, window: int) -> pl.Expr:
+    """Trailing mean with NaN for incomplete windows."""
+    return _numeric(value, "rolling_mean", window=window)
+
+
+def rolling_min(value: IntoExpr, window: int) -> pl.Expr:
+    """Trailing min with NaN for incomplete windows."""
+    return _numeric(value, "rolling_min", window=window)
+
+
+def rolling_max(value: IntoExpr, window: int) -> pl.Expr:
+    """Trailing max with NaN for incomplete windows."""
+    return _numeric(value, "rolling_max", window=window)
+
+
+def rolling_median(value: IntoExpr, window: int) -> pl.Expr:
+    """Trailing median with NaN for incomplete windows."""
+    return _numeric(value, "rolling_median", window=window)
+
+
+def rolling_std(value: IntoExpr, window: int, ddof: int = 1) -> pl.Expr:
+    """Trailing std with NaN for incomplete windows."""
+    return _numeric(value, "rolling_std", window=window, ddof=ddof)
+
+
+def rolling_var(value: IntoExpr, window: int, ddof: int = 1) -> pl.Expr:
+    """Trailing var with NaN for incomplete windows."""
+    return _numeric(value, "rolling_var", window=window, ddof=ddof)
+
+
+def rolling_quantile(value: IntoExpr, window: int, q: float) -> pl.Expr:
+    """Trailing quantile with NaN for incomplete windows."""
+    return _numeric(value, "rolling_quantile", window=window, q=q)
+
+
+def rfft(value: IntoExpr) -> pl.Expr:
+    """Real FFT as alternating real and imaginary values."""
+    return _numeric(value, "rfft", resize=True)
+
+
+def irfft(value: IntoExpr, n: int) -> pl.Expr:
+    """Inverse of the interleaved real and imaginary values returned by rfft."""
+    return _numeric(value, "irfft", n=n, resize=True)
+
+
+def rfftfreq(value: IntoExpr, fs: float = 1.0) -> pl.Expr:
+    """Frequencies of the real FFT bins at sampling frequency fs."""
+    return _numeric(value, "rfftfreq", fs=fs, resize=True)
+
+
+def _panel(op, *columns, matrix=False, scalar=False, **kwargs):
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name="panel_matrix" if matrix else "panel_vector",
+        args=[_expr(c) for c in columns],
+        kwargs={"op": op, **kwargs},
+        changes_length=not scalar,
+        returns_scalar=scalar,
+    )
+
+
+def regression_fitted(target, *predictors, method="ols", penalty=0.0):
+    """Fitted values of an OLS, ridge or lasso regression."""
+    return _panel(
+        "regression_fitted", target, *predictors, method=method, penalty=penalty
+    )
+
+
+def regression_residuals(target, *predictors, method="ols", penalty=0.0):
+    """One residual per row, in the order supplied."""
+    return _panel(
+        "regression_residuals", target, *predictors, method=method, penalty=penalty
+    )
+
+
+def arima_ljung_box(value, lags, *, order, **params):
+    """Return Q, p-value and df after the fitted model's warmup."""
+    return _panel(
+        "arima_ljung_box",
+        value,
+        model=_spec.model_spec("arima", dict(order=order, **params)),
+        lags=lags,
+    )
+
+
+def expanding_window_split(value, initial_train, horizon, *, step=None, gap=0):
+    """List rows of train start/stop and test start/stop, excluding the stops."""
+    return _panel(
+        "expanding",
+        value,
+        matrix=True,
+        train=initial_train,
+        horizon=horizon,
+        step=step,
+        gap=gap,
+    )
+
+
+def sliding_window_split(value, train_size, horizon, *, step=None, gap=0):
+    """Sliding train and test bounds with exclusive stops."""
+    return _panel(
+        "sliding",
+        value,
+        matrix=True,
+        train=train_size,
+        horizon=horizon,
+        step=step,
+        gap=gap,
+    )
+
+
+def lag_backtest_mae(
+    value, *predictors, lags, initial_train, horizon, step=None, gap=0, **options
+):
+    """Per-fold MAE with future predictors covering the gap and the test window."""
+    return _panel(
+        "lag_backtest",
+        value,
+        *predictors,
+        lag=_spec.lag_terms(lags, **options),
+        train=initial_train,
+        horizon=horizon,
+        step=step,
+        gap=gap,
+    )
+
+
+def euclidean(a, b):
+    """Euclidean distances between corresponding list rows."""
+    return _pair_distance(a, b, "euclidean")
+
+
+def lb_keogh(a, b, window):
+    """Lower bounds on DTW distances between corresponding list rows."""
+    return _pair_distance(a, b, "lb_keogh", window=window)
+
+
+def soft_dtw_divergence(a, b, *, gamma=1.0):
+    """Soft DTW divergence between corresponding list rows."""
+    return _pair_distance(a, b, "soft_dtw_divergence", gamma=gamma)
+
+
+def dtw_path(a, b, window=None):
+    """DTW distance followed by alternating indices, for two numeric columns."""
+    return _panel("dtw_path", a, b, window=window)
+
+
+def sbd_with_shift(a, b):
+    """Shape distance and best shift of two numeric columns."""
+    return _panel("sbd_with_shift", a, b)
+
+
+def pairwise_distances(series, *, metric="euclidean", window=None, gamma=1.0):
+    """One list of distances per series in a list column."""
+    return _panel(
+        "pairwise", series, matrix=True, metric=metric, window=window, gamma=gamma
+    )
+
+
+def cross_distances(a, b, *, metric="euclidean", window=None, gamma=1.0):
+    """Distances from every list in a to every list in b."""
+    return _panel("cross", a, b, matrix=True, metric=metric, window=window, gamma=gamma)
+
+
+def euclidean_barycenter(series):
+    """Pointwise average of the series in a list column."""
+    return _panel("euclidean_barycenter", series)
+
+
+def shape_extraction(series):
+    """Representative shape of a list column."""
+    return _panel("shape_extraction", series)
+
+
+def dba(series, *, init=None, weights=None):
+    """DTW barycenter of a list column."""
+    if weights is not None and init is None:
+        raise ValueError("weights require init")
+    return _panel(
+        "dba", series, init=None if init is None else list(init), weights=weights
+    )
+
+
+def soft_dtw_barycenter(series, *, gamma=1.0, init=None, weights=None):
+    """Soft DTW barycenter of a list column."""
+    if weights is not None and init is None:
+        raise ValueError("weights require init")
+    return _panel(
+        "soft_dtw_barycenter",
+        series,
+        gamma=gamma,
+        init=None if init is None else list(init),
+        weights=weights,
+    )
+
+
+def kmeans_predict(
+    series, new_series, k, *, metric="euclidean", window=None, gamma=1.0, seed=0
+):
+    """Train on the first list column and predict labels for the second."""
+    return _panel(
+        "kmeans_predict",
+        series,
+        new_series,
+        k=k,
+        metric=metric,
+        window=window,
+        gamma=gamma,
+        seed=seed,
+    )
+
+
+def kmedoids_precomputed(dist, k):
+    """Cluster a square distance matrix and return labels."""
+    return _panel("kmedoids_precomputed", dist, k=k).cast(pl.UInt32)
+
+
+def silhouette_samples(dist, labels):
+    """Silhouette of every row of a distance matrix."""
+    return _panel("silhouette_samples", dist, labels)
+
+
+def silhouette_score(dist, labels):
+    """Average silhouette of a clustering."""
+    return _panel("silhouette_score", dist, labels, scalar=True)
+
+
+def adjusted_rand_index(a, b):
+    """Agreement of two label columns, adjusted for chance."""
+    return _panel("adjusted_rand_index", a, b, scalar=True)
+
+
+def lag_matrix(value: IntoExpr, lags: Iterable[int]) -> pl.Expr:
+    """List rows containing the target followed by its lags in caller order.
+
+    Rows without a full history are omitted within each group.
+    """
+    return _panel("lag_matrix", value, matrix=True, offsets=list(lags))
+
+
+def catch22_batch(
+    series: IntoExpr, *, features: Iterable[str] | None = None
+) -> pl.Expr:
+    """Compute one feature list per series using reusable Rust workspaces."""
+    return _panel(
+        "catch22_batch",
+        series,
+        matrix=True,
+        features=None if features is None else list(features),
+    )

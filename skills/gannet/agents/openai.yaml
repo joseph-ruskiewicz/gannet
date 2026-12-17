@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gannet"
+  short_description: "Analyze and forecast time series with Gannet"
+  default_prompt: "Use $gannet to compare a forecast against a seasonal baseline on held-out data."

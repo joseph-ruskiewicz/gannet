@@ -591,6 +591,7 @@ fn adjusted_rand_index(
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<DtwClassifier>()?;
     m.add_function(wrap_pyfunction!(euclidean, m)?)?;
     m.add_function(wrap_pyfunction!(dtw, m)?)?;
     m.add_function(wrap_pyfunction!(dtw_path, m)?)?;
@@ -613,4 +614,44 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(adjusted_rand_index, m)?)?;
     m.add_class::<ClusterModel>()?;
     Ok(())
+}
+
+#[pyclass(frozen)]
+struct DtwClassifier(gannet::DtwKnn);
+
+#[pymethods]
+impl DtwClassifier {
+    #[new]
+    fn new(
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        labels: Vec<usize>,
+        k: usize,
+        window: Option<usize>,
+        weighted: bool,
+    ) -> PyResult<Self> {
+        let data = Collection::new(x)?;
+        let views = data.views()?;
+        py.detach(|| gannet::DtwKnn::fit(&views, &labels, k, window, weighted))
+            .map(Self)
+            .map_err(value_error)
+    }
+
+    fn probabilities<'py>(
+        &self,
+        py: Python<'py>,
+        x: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let data = Collection::new(x)?;
+        let views = data.views()?;
+        let rows = py
+            .detach(|| {
+                views
+                    .iter()
+                    .map(|q| self.0.predict_proba(q))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(value_error)?;
+        matrix(py, rows, self.0.classes().len())
+    }
 }

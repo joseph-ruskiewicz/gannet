@@ -1,0 +1,202 @@
+.tb-select {
+  color: #162f34;
+  font: 15px/1.45 system-ui;
+  font-variant-numeric: tabular-nums;
+  background: white;
+  border: 1px solid #d6e1dd;
+  border-radius: 0 0 12px 12px;
+  overflow: hidden;
+  min-width: 0;
+}
+.tb-select [hidden] {
+  display: none !important;
+}
+.tb-select .tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px;
+  background: #eaf3f1;
+}
+.tb-select .tools strong {
+  margin-right: auto;
+}
+.tb-select button,
+.tb-select select {
+  font: inherit;
+  background: white;
+  padding: 6px 11px;
+  border: 1px solid #b3c8c5;
+  border-radius: 6px;
+  color: #123e40;
+  cursor: pointer;
+}
+.tb-select button:hover {
+  background: #dcf5ee;
+}
+.tb-select button.primary {
+  background: #07574f;
+  color: white;
+}
+.tb-select table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.tb-select :is(th, td) {
+  text-align: right;
+  padding: 10px;
+  border-bottom: 1px solid #dde8e4;
+}
+.tb-select tr > :first-child {
+  text-align: left;
+}
+.tb-select th {
+  font-weight: 600;
+}
+.tb-select .scroll {
+  overflow: auto;
+}
+.tb-select .tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 12px 18px;
+}
+.tb-select input {
+  margin: 0 18px;
+  padding: 12px;
+  border: 1px solid #b9ccc8;
+  border-radius: 7px;
+  width: calc(100% - 36px);
+  font: inherit;
+}
+.tb-select .options {
+  max-height: 285px;
+  overflow: auto;
+  margin: 10px 18px;
+}
+.tb-select .options b {
+  display: block;
+  margin: 10px;
+  font-size: 13px;
+  color: #516b71;
+}
+.tb-select .options button {
+  border: 0;
+  width: 100%;
+  text-align: left;
+}
+.tb-select button.current {
+  outline: 2px solid #429383;
+  outline-offset: -2px;
+}
+.tb-select button[aria-selected="true"],
+.tb-select .tags button {
+  background: #d8f3ea;
+}
+.tb-select output {
+  display: block;
+  padding: 12px 20px;
+}
+
+.tb-native-select, .tb-action-dropdown {
+  color: #162f34;
+  font: 15px/1.4 system-ui;
+}
+.tb-native-select { display: grid; gap: 5px; }
+.tb-native-select span { font-size: 13px; font-weight: 600; }
+.tb-action-dropdown { position: relative; width: fit-content; }
+.tb-native-select select, .tb-action-dropdown summary, .tb-action-dropdown button {
+  box-sizing: border-box;
+  padding: 9px 14px;
+  border: 1px solid #a7bdb9;
+  border-radius: 8px;
+  background: white;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  min-height: 42px;
+}
+.tb-native-select select { min-width: 9rem; }
+/* Reserve space for the chevron even when the block is installed on its own. */
+@media (forced-colors: none) {
+  select:is([data-slot="select"], .tb-native-select select):not([multiple]):is(:not([size]), [size="0"], [size="1"]) {
+    appearance: none;
+    line-height: 1.4;
+    padding-inline: 12px 34px;
+    background-image:
+      linear-gradient(45deg, transparent 40%, currentColor 40% 60%, transparent 60%),
+      linear-gradient(-45deg, transparent 40%, currentColor 40% 60%, transparent 60%);
+    background-size: 6px 6px;
+    background-position: right 17px center, right 12px center;
+    background-repeat: no-repeat;
+  }
+  select:is([data-slot="select"], .tb-native-select select):dir(rtl) {
+    background-position: left 12px center, left 17px center;
+  }
+}
+.tb-action-dropdown summary {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding-inline: 12px;
+  background: #07574f;
+  color: white;
+  border-color: transparent;
+  list-style: none;
+}
+.tb-action-dropdown summary::-webkit-details-marker { display: none; }
+.tb-action-dropdown summary::after {
+  content: "";
+  flex: none;
+  margin-inline-start: auto;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.tb-action-dropdown[open] summary::after { transform: translateY(2px) rotate(225deg); }
+.tb-action-dropdown > div {
+  position: absolute;
+  z-index: 10;
+  inset-inline-start: 0;
+  top: calc(100% + 6px);
+  width: max-content;
+  max-width: min(20rem, 85vw);
+  padding: 5px;
+  border: 1px solid #d6e1dd;
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 8px 24px #162f3420;
+}
+.tb-action-dropdown button { display: block; width: 100%; border: 0; text-align: start; }
+.tb-action-dropdown button:is(:hover, :focus) { background: #eaf3f1; }
+.tb-native-select select:focus-visible,
+.tb-action-dropdown summary:focus-visible,
+.tb-select :is(input, select):focus-visible {
+  border-color: var(--ring, currentColor);
+  outline: 2px solid color-mix(in srgb, var(--ring, currentColor) 15%, transparent);
+  outline-offset: 0;
+}
+.tb-action-dropdown button:focus-visible {
+  outline: 2px solid #008278;
+  outline-offset: -2px;
+}
+.tb-type-demo {
+  padding: 18px;
+  margin-bottom: 16px;
+  border: 1px solid #d6e1dd;
+  border-radius: 12px;
+  background: white;
+  color: #162f34;
+}
+.tb-type-controls { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
+.tb-type-controls .tb-action-dropdown > div { inset-inline: auto 0; }
+.tb-type-demo > p { margin: 18px 0 0; padding-top: 16px; border-top: 1px solid #d6e1dd; font: 400 22px/1.4 system-ui; }
+@media (max-width: 380px) {
+  .tb-type-controls .tb-action-dropdown > div { inset-inline: 0 auto; }
+  .tb-type-controls { flex-direction: column; align-items: stretch; }
+}

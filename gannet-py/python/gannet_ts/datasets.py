@@ -1,8 +1,7 @@
-"""Small classic time series and a labeled generator, for examples, docs
+"""Real and synthetic time series, for examples, docs
 and tests.
 
-Each series ships inside the package, so loading one needs no file and
-no network::
+The default loaders work offline::
 
     import gannet_ts as gt
     import gannet_ts.datasets as gd
@@ -18,6 +17,8 @@ Loader                     Series                                     Length  Pe
 :func:`sunspots`           Yearly sunspot numbers, 1700–2008          309     –
 :func:`lynx`               Yearly Canadian lynx trappings, 1821–1934  114     –
 :func:`nile`               Yearly flow of the Nile at Aswan           100     –
+:func:`ausbeer`            Quarterly Australian beer production       218     4
+:func:`bike_sharing`       Daily bike rentals, 2011–2012              731     7
 =========================  =========================================  ======  ======
 
 :func:`cbf` generates the Cylinder-Bell-Funnel set, three labeled classes
@@ -27,12 +28,28 @@ of series, for clustering and distances.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
 from gannet_ts import _internal
 
+UCI_ATTRIBUTION = _internal.UCI_ATTRIBUTION
+
 __all__ = [
+    "UCI_ATTRIBUTION",
+    "ActivityDataset",
+    "Anomalies",
+    "Changes",
+    "Demand",
+    "Sales",
+    "ausbeer",
+    "bike_sharing",
+    "human_activity",
+    "anomalies",
+    "change_points",
+    "intermittent_demand",
+    "hierarchical_sales",
     "Dataset",
     "LabeledDataset",
     "air_passengers",
@@ -59,13 +76,16 @@ class Dataset:
     #: The seasonal period in observations, or ``None`` if the series has
     #: no fixed one. Sunspots and lynx cycle, but not on a fixed period.
     period: int | None
-    #: How often the series is observed: ``"monthly"`` or ``"yearly"``.
+    #: Daily, monthly, quarterly or yearly.
     frequency: str
-    #: When the first observation falls: ``YYYY`` for a yearly series and
-    #: ``YYYY-MM`` for a monthly one.
+    #: When the first observation falls: ``YYYY`` for yearly, ``YYYY-Qn`` for quarterly,
+    #: ``YYYY-MM`` for monthly and ``YYYY-MM-DD`` for daily.
     start: str
     #: Where the series was published.
     source: str
+    #: Observations by feature, or None for a univariate series.
+    predictors: np.ndarray | None = None
+    predictor_names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -82,7 +102,9 @@ class LabeledDataset:
 
 def list_datasets() -> list[Dataset]:
     """Every bundled series, in the order of the table above."""
-    return [Dataset(*fields) for fields in _internal.dataset_list()]
+    return [
+        Dataset(*fields[:-1], tuple(fields[-1])) for fields in _internal.dataset_list()
+    ]
 
 
 def load(name: str) -> Dataset:
@@ -91,7 +113,7 @@ def load(name: str) -> Dataset:
     if fields is None:
         names = ", ".join(d.name for d in list_datasets())
         raise ValueError(f"no dataset called {name!r}; the bundled series are {names}")
-    return Dataset(*fields)
+    return Dataset(*fields[:-1], tuple(fields[-1]))
 
 
 def air_passengers() -> Dataset:
@@ -137,3 +159,110 @@ def cbf(n_per_class: int, *, seed: int = 0) -> LabeledDataset:
     """
     x, y, class_names = _internal.cbf(n_per_class, seed)
     return LabeledDataset(x, np.asarray(y, dtype=np.int64), tuple(class_names))
+
+
+def ausbeer() -> Dataset:
+    """Quarterly Australian beer production in megalitres, 1956 Q1 to 2010 Q2."""
+    return load("ausbeer")
+
+
+def bike_sharing() -> Dataset:
+    """Daily Capital Bikeshare rentals, with calendar and observed weather columns.
+
+    The two components of the rental count are excluded. See UCI_ATTRIBUTION.
+    """
+    return load("bike_sharing")
+
+
+@dataclass(frozen=True)
+class ActivityDataset(LabeledDataset):
+    """UCI HAR body acceleration, X axis. Windows span 128 samples at 50 Hz."""
+
+    subjects: np.ndarray
+
+
+def human_activity(
+    split: str = "train", *, root: str | Path | None = None
+) -> ActivityDataset:
+    """Load the train or test partition of UCI HAR, keeping people separate.
+
+    The offline sample has one window per person and activity. Pass the
+    extracted UCI HAR Dataset directory to read all windows for that split.
+    See UCI_ATTRIBUTION for source and sample selection.
+    """
+    x, y, classes, subjects = _internal.human_activity(split, root)
+    return ActivityDataset(
+        x,
+        np.asarray(y, dtype=np.int64),
+        tuple(classes),
+        np.asarray(subjects, dtype=np.int64),
+    )
+
+
+@dataclass(frozen=True)
+class Anomalies:
+    """Observed values, original series, and per-observation anomaly codes."""
+
+    values: np.ndarray
+    clean: np.ndarray
+    labels: np.ndarray
+    period: int
+    class_names: tuple[str, ...] = ("normal", "spike", "dip", "flat_cycle")
+
+
+def anomalies(n: int = 240, *, period: int = 24, seed: int = 0) -> Anomalies:
+    """Inject a spike, dip and suppressed seasonal cycle. Nonzero labels mark events."""
+    values, clean, labels = _internal.anomalies(n, period, seed)
+    return Anomalies(
+        values, clean, np.frombuffer(labels, dtype=np.uint8).copy(), period
+    )
+
+
+@dataclass(frozen=True)
+class Changes:
+    """Noisy observations, underlying means and first indices of new segments."""
+
+    values: np.ndarray
+    levels: np.ndarray
+    points: np.ndarray
+
+
+def change_points(n: int = 240, *, n_changes: int = 3, seed: int = 0) -> Changes:
+    """Generate a series with alternating upward and downward shifts."""
+    values, levels, points = _internal.synthetic_changes(n, n_changes, seed)
+    return Changes(values, levels, np.asarray(points, dtype=np.int64))
+
+
+@dataclass(frozen=True)
+class Demand:
+    """Unit demand per day and probability of an order."""
+
+    values: np.ndarray
+    probability: float
+
+
+def intermittent_demand(
+    n: int = 365, *, probability: float = 0.15, seed: int = 0
+) -> Demand:
+    """Generate independent daily orders of 1 to 10 units, zero on other days."""
+    return Demand(_internal.intermittent_demand(n, probability, seed), probability)
+
+
+@dataclass(frozen=True)
+class Sales:
+    """Node-by-day sales, node names and parent row indices. The root has parent -1."""
+
+    values: np.ndarray
+    names: tuple[str, ...]
+    parents: np.ndarray
+    period: int = 7
+
+
+def hierarchical_sales(
+    n: int = 365, *, regions: int = 3, stores_per_region: int = 4, seed: int = 0
+) -> Sales:
+    """Daily sales with weekly seasonality and exact store, region and overall totals."""
+    values, names, parents = _internal.hierarchical_sales(
+        n, regions, stores_per_region, seed
+    )
+    return Sales(values, tuple(names), np.asarray(parents, dtype=np.int64))

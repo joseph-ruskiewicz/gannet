@@ -1,0 +1,115 @@
+<h1 id="bundled-datasets"><a class="header" href="#bundled-datasets">Bundled datasets</a></h1>
+<p class="intro">Switch datasets to compare the original values with their standardized scores.</p>
+<p><code>gannet::datasets</code> holds real time series and five seeded
+generators, for examples, docs, and tests. The series are compiled into
+the crate, so loading one needs no file and no network. Turn the module
+on with the <code>datasets</code> feature:</p>
+<pre><code class="language-toml">gannet = { version = "0.1", features = ["datasets"] }
+</code></pre>
+<div class="table-wrapper"><table><thead><tr><th>Loader</th><th>Series</th><th>Length</th><th>Period</th><th>Good for</th></tr></thead><tbody>
+<tr><td><code>air_passengers</code></td><td>Monthly airline passengers, thousands, 1949–1960</td><td>144</td><td>12</td><td>Seasonal swings that grow with the level: Box-Cox, multiplicative decomposition, Holt-Winters, SARIMA</td></tr>
+<tr><td><code>co2</code></td><td>Monthly CO2 at Mauna Loa, ppm, 1959–1997</td><td>468</td><td>12</td><td>A smooth trend with a steady cycle: STL, additive decomposition</td></tr>
+<tr><td><code>sunspots</code></td><td>Yearly mean sunspot numbers, 1700–2008</td><td>309</td><td>–</td><td>Cycles of varying length: ACF, spectral estimates, AR models</td></tr>
+<tr><td><code>lynx</code></td><td>Yearly Canadian lynx trappings, 1821–1934</td><td>114</td><td>–</td><td>Sharp ten-year cycles: period detection, log transforms</td></tr>
+<tr><td><code>nile</code></td><td>Yearly flow of the Nile at Aswan, 10⁸ m³, 1871–1970</td><td>100</td><td>–</td><td>A level shift with no trend or season: baselines, structural-break tests</td></tr>
+<tr><td><code>ausbeer</code></td><td>Quarterly Australian beer production in megalitres, 1956 Q1–2010 Q2</td><td>218</td><td>4</td><td>Quarterly seasonal naïve forecasts and Holt-Winters</td></tr>
+<tr><td><code>bike_sharing</code></td><td>Daily Capital Bikeshare rentals, 2011–2012</td><td>731</td><td>7</td><td>Demand forecasting with calendar and weather features</td></tr>
+</tbody></table>
+</div>
+<h2 id="loading-a-series"><a class="header" href="#loading-a-series">Loading a series</a></h2>
+<p>Each loader returns a <code>Dataset</code>: the values and the details you would
+otherwise look up.</p>
+<div data-example="loading-a-series">
+<pre><code class="language-rust">use gannet::datasets;
+
+let air = datasets::air_passengers();
+air.values;       // Vec&lt;f64&gt;, oldest first
+air.period;       // Some(12); None when there is no fixed season
+air.frequency;    // Frequency::Monthly
+air.start;        // "1949-01"; yearly series give "1871"
+air.description;  // what it measures, with the unit
+air.source;       // where it was published</code></pre>
+</div>
+<p>The period feeds the seasonal models directly:</p>
+<div data-example="loading-a-series-2">
+<pre><code class="language-rust">use gannet::{datasets, stl, StlOpts};
+
+let co2 = datasets::co2();
+let period = co2.period.unwrap() as u32;
+let parts = stl(&amp;co2.values, StlOpts::new(period))?;
+</code></pre>
+</div>
+<p><code>datasets::load("nile")</code> finds a series by name and returns <code>None</code> for a
+name it doesn't know. <code>datasets::list()</code> returns every series.</p>
+<p>Sunspots and lynx have <code>period: None</code>. They cycle, but the cycle length
+drifts, so no fixed seasonal period fits them.</p>
+<h2 id="labeled-series-cylinder-bell-funnel"><a class="header" href="#labeled-series-cylinder-bell-funnel">Labeled series: Cylinder-Bell-Funnel</a></h2>
+<p><code>datasets::cbf(n_per_class, seed)</code> generates the Cylinder-Bell-Funnel
+set (Saito, 1994), a standard test for clustering and classification.
+Every series is 128 points of noise with one raised stretch at a random
+place:</p>
+<ul>
+<li>a <strong>cylinder</strong> holds its height across the stretch,</li>
+<li>a <strong>bell</strong> ramps up to it,</li>
+<li>a <strong>funnel</strong> starts at it and ramps down.</li>
+</ul>
+<div data-example="labeled-series-cylinder-bell-funnel">
+<pre><code class="language-rust">use gannet::datasets;
+
+let d = datasets::cbf(30, 0);   // 30 series per class, seed 0
+d.x;            // 90 series, grouped by class
+d.y;            // their classes: 0, 1, or 2
+d.class_names;  // ["cylinder", "bell", "funnel"]</code></pre>
+</div>
+<p>The same seed gives the same series on every platform. The noise has a
+standard deviation of 1 against a stretch about 6 high, so the classes
+overlap.</p>
+<h2 id="in-python"><a class="header" href="#in-python">In Python</a></h2>
+<p>The same loaders are in <code>gannet_ts.datasets</code>, with the values as a NumPy
+array:</p>
+<div data-example="in-python">
+<pre><code class="language-python">import gannet_ts as gt
+import gannet_ts.datasets as gd
+
+air = gd.air_passengers()
+gt.stl(air.values, air.period)
+
+d = gd.cbf(30, seed=0)   # d.x has shape (90, 128)
+</code></pre>
+</div>
+<h2 id="sources"><a class="header" href="#sources">Sources</a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Series</th><th>Published in</th></tr></thead><tbody>
+<tr><td><code>air_passengers</code></td><td>Box, Jenkins and Reinsel (1976), <em>Time Series Analysis: Forecasting and Control</em>, Series G</td></tr>
+<tr><td><code>co2</code></td><td>Keeling and Whorf (1997), Scripps Institution of Oceanography. February to April 1964 are interpolated.</td></tr>
+<tr><td><code>sunspots</code></td><td>NOAA National Geophysical Data Center</td></tr>
+<tr><td><code>lynx</code></td><td>Campbell and Walker (1977), <em>Journal of the Royal Statistical Society A</em> 140, 411–431</td></tr>
+<tr><td><code>ausbeer</code></td><td>Australian Bureau of Statistics, 8301.0.55.001, via <a href="https://pkg.robjhyndman.com/fpp2/reference/ausbeer.html"><code>fpp2</code></a> for <em>Forecasting: Principles and Practice</em>, second edition</td></tr>
+<tr><td><code>nile</code></td><td>Cobb (1978), <em>Biometrika</em> 65, 243–251</td></tr>
+</tbody></table>
+</div>
+<p><code>src/datasets/data/SOURCES.md</code> in the repository records where each
+file's values were taken from.</p>
+<h2 id="calendar-predictors-and-activity-labels"><a class="header" href="#calendar-predictors-and-activity-labels">Calendar predictors and activity labels</a></h2>
+<p><code>datasets::bike_sharing()</code> returns total daily rentals and 11 predictor
+columns. Read <code>predictor_names</code> for the column order. The first six are
+calendar features. The other five describe observed weather, so using
+them for future dates in a backtest can leak information.</p>
+<p><code>datasets::human_activity(datasets::Split::Train)</code> provides 126 windows
+of body acceleration. Use <code>Split::Test</code> for 54 windows from nine other
+people. Each row holds 128 X-axis readings at 50 Hz. The activity code
+in <code>y</code> indexes <code>class_names</code>. To use all windows from this channel, pass
+the extracted UCI HAR Dataset directory and a split to
+<code>datasets::human_activity_from</code>.</p>
+<p><a href="https://doi.org/10.24432/C5W894">UCI Bike Sharing</a> and
+<a href="https://doi.org/10.24432/C54S4K">UCI Human Activity Recognition</a>
+use <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+See <code>datasets::UCI_ATTRIBUTION</code> for authors and changes.</p>
+<h2 id="synthetic-series"><a class="header" href="#synthetic-series">Synthetic series</a></h2>
+<p>The last argument is the seed. Reusing it reproduces the same data.</p>
+<div class="table-wrapper"><table><thead><tr><th>Call</th><th>What to check</th></tr></thead><tbody>
+<tr><td><code>datasets::anomalies(240, 24, 7)</code></td><td>Compare <code>values</code> with <code>clean</code>. Nonzero labels mark a spike, a dip or a suppressed cycle.</td></tr>
+<tr><td><code>datasets::change_points(240, 3, 7)</code></td><td>Compare estimated boundaries with <code>points</code>, the first indices of new segments.</td></tr>
+<tr><td><code>datasets::intermittent_demand(365, 0.15, 7)</code></td><td>Forecast an order stream with a 15% daily order probability.</td></tr>
+<tr><td><code>datasets::hierarchical_sales(365, 3, 4, 7)</code></td><td>Check that each region sums its four stores and the total sums all three regions.</td></tr>
+</tbody></table>
+</div>

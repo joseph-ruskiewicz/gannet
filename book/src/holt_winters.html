@@ -1,0 +1,159 @@
+<h1 id="holt-winters"><a class="header" href="#holt-winters">Holt-Winters</a></h1>
+<p class="intro">See how trend, damping and seasonality affect a 12-month forecast.</p>
+<p>Three-parameter exponential smoothing. You pick <code>α</code> (level), <code>β</code>
+(trend), and <code>γ</code> (seasonal), or have them <a href="#estimating-the-parameters">estimated</a>;
+the routine builds the smoothing recursion and returns the in-sample
+fit plus enough state to forecast forward.</p>
+<div data-example="holt-winters">
+<pre><code class="language-rust">use gannet::{holt_winters, HoltWintersOpts, DecomposeMode};
+
+let fit = holt_winters(
+    &amp;y,
+    HoltWintersOpts::new(0.4) // alpha
+        .with_beta(0.1)
+        .with_gamma(0.3)
+        .with_seasonal_periods(12)
+        .with_mode(DecomposeMode::Additive),
+)?;
+let forecast = fit.forecast(24);   // 24 steps ahead
+</code></pre>
+</div>
+<h2 id="estimating-the-parameters"><a class="header" href="#estimating-the-parameters">Estimating the parameters</a></h2>
+<p><code>auto_holt_winters</code> chooses <code>α</code>, <code>β</code>, and <code>γ</code> for you by minimising the
+sum of squared one-step-ahead errors. Say which components the model
+has, and it returns the same <code>HoltWintersFit</code>:</p>
+<div data-example="estimating-the-parameters">
+<pre><code class="language-rust">use gannet::{auto_holt_winters, AutoHoltWintersOpts, DecomposeMode};
+
+// Simple exponential smoothing: estimate α.
+let fit = auto_holt_winters(&amp;y, AutoHoltWintersOpts::ses())?;
+
+// Holt's linear method: estimate α and β.
+let fit = auto_holt_winters(&amp;y, AutoHoltWintersOpts::holt())?;
+
+// Holt-Winters with a 12-step cycle: estimate α, β, and γ.
+let fit = auto_holt_winters(&amp;y, AutoHoltWintersOpts::seasonal(12))?;
+println!("α = {}, β = {}, γ = {}", fit.opts.alpha(), fit.opts.beta(), fit.opts.gamma());
+println!("sse = {}", fit.sse);
+let forecast = fit.forecast(24);
+
+// Multiplicative seasonality, with α held at a value you chose.
+let fit = auto_holt_winters(
+    &amp;y,
+    AutoHoltWintersOpts::seasonal(12)
+        .with_mode(DecomposeMode::Multiplicative)
+        .with_alpha(Some(0.3)),
+)?;
+</code></pre>
+</div>
+<p>Three things to know about the estimates:</p>
+<ul>
+<li>They lie in <code>[0.0001, 0.9999]</code>. An estimate at either end means the
+data wants the limit: <code>α</code> near 1 for a random walk, <code>β</code> near 0 for a
+steady trend.</li>
+<li>Only the smoothing parameters are estimated. The starting level,
+trend, and seasonal indices are the fixed textbook values described
+below. statsmodels estimates the starting state too by default, so
+its numbers differ unless you pin its state with
+<code>initialization_method="known"</code>. With the state pinned, the two
+agree: the test suite checks <code>α</code> and <code>β</code> against statsmodels 0.14.</li>
+<li><code>γ</code> follows R's <code>HoltWinters</code>: the seasonal index is updated from
+the new level. statsmodels updates it from the previous level, so
+the same model has <code>γ · (1 − α)</code> there.</li>
+<li>The search is a coarse grid followed by Nelder-Mead from the best
+three grid points, which guards against the local minima this
+objective can have.</li>
+</ul>
+<h2 id="damped-trend"><a class="header" href="#damped-trend">Damped trend</a></h2>
+<p>Holt's trend runs on in a straight line for ever, which tends to
+overshoot far ahead. A damped trend flattens out: <code>phi</code> shrinks the
+trend a little more at each step.</p>
+<div data-example="damped-trend">
+<pre><code class="language-rust">use gannet::{auto_holt_winters, holt_winters, AutoHoltWintersOpts, HoltWintersOpts};
+
+// Fixed parameters.
+let fit = holt_winters(&amp;y, HoltWintersOpts::new(0.4).with_beta(0.1).with_phi(0.9))?;
+
+// Estimate phi along with the rest.
+let fit = auto_holt_winters(&amp;y, AutoHoltWintersOpts::holt().with_damped(true))?;
+println!("phi = {}", fit.opts.phi());
+</code></pre>
+</div>
+<p><code>phi = 1</code> is the ordinary straight-line trend, and the default. With
+<code>phi &lt; 1</code> the forecast <code>h</code> steps ahead adds
+<code>(phi + phi² + … + phiʰ) · trend</code> and levels off at
+<code>level + phi / (1 − phi) · trend</code>. It works with seasonal models too,
+and does nothing without a trend.</p>
+<p><code>auto_holt_winters</code> estimates <code>phi</code> in <code>[0.8, 0.98]</code>, the range R's
+<code>ets</code> and statsmodels use. Below it the trend barely matters, and
+above it the model can't be told from an undamped one. Pass
+<code>with_phi(Some(value))</code> to hold it at any value in <code>(0, 1]</code>.</p>
+<h2 id="prediction-intervals"><a class="header" href="#prediction-intervals">Prediction intervals</a></h2>
+<div data-example="prediction-intervals">
+<pre><code class="language-rust">let f = fit.forecast_with_intervals(12, 0.05);   // 95% intervals
+for h in 0..12 {
+    println!("{:.1}  [{:.1}, {:.1}]", f.mean[h], f.lower[h], f.upper[h]);
+}
+</code></pre>
+</div>
+<p>The result is the same <code>ForecastResult</code> ARIMA returns: <code>mean</code>,
+<code>variance</code>, <code>lower</code>, and <code>upper</code>. The error variance is
+<code>sse / (n − p)</code>, with <code>p</code> the number of smoothing parameters in use.</p>
+<ul>
+<li><strong>Additive models</strong> (SES, Holt, damped Holt, additive Holt-Winters)
+use the exact variance of the equivalent ETS model with additive
+errors. The interval widths match statsmodels' <code>ETSModel</code> when its
+starting state is pinned to the same values.</li>
+<li><strong>Multiplicative seasonal models</strong> have no formula. Their bounds
+come from 5000 simulated future paths with a fixed seed, so they are
+repeatable but carry simulation error, and they need not be
+symmetric about the forecast.</li>
+</ul>
+<p>The starting state is fixed, so the first cycle of fitted values sits
+close to the data by construction. That makes the variance a little
+optimistic on short series.</p>
+<h2 id="pick-the-variant-by-what-you-turn-on"><a class="header" href="#pick-the-variant-by-what-you-turn-on">Pick the variant by what you turn on</a></h2>
+<div class="table-wrapper"><table><thead><tr><th>What you want</th><th><code>beta</code></th><th><code>gamma</code></th><th>Equivalent name</th></tr></thead><tbody>
+<tr><td>Simple exponential smoothing (SES)</td><td><code>0</code></td><td><code>0</code></td><td><code>HoltWintersOpts::new(α)</code></td></tr>
+<tr><td>Holt's linear method</td><td><code>&gt; 0</code></td><td><code>0</code></td><td>Linear-trend smoothing</td></tr>
+<tr><td>Holt-Winters additive</td><td><code>&gt; 0</code></td><td><code>&gt; 0</code></td><td><code>mode = Additive</code></td></tr>
+<tr><td>Holt-Winters multiplicative</td><td><code>&gt; 0</code></td><td><code>&gt; 0</code></td><td><code>mode = Multiplicative</code></td></tr>
+</tbody></table>
+</div>
+<p><code>HoltWintersOpts::new(alpha)</code> is the SES shortcut — it sets <code>β = γ = 0</code>
+and leaves you with a flat-line forecast at the final level.</p>
+<h2 id="multiplicative-vs-additive"><a class="header" href="#multiplicative-vs-additive">Multiplicative vs additive</a></h2>
+<ul>
+<li><strong><code>Additive</code></strong> — seasonal swing the same size regardless of level.
+<code>forecast_h = L + h·b + S_{h mod m}</code>.</li>
+<li><strong><code>Multiplicative</code></strong> — seasonal swing scales with level. Requires
+strictly positive <code>y</code> (any zero or negative value returns an error).
+<code>forecast_h = (L + h·b) · S_{h mod m}</code>.</li>
+</ul>
+<h2 id="whats-in-holtwintersfit"><a class="header" href="#whats-in-holtwintersfit">What's in <code>HoltWintersFit</code></a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>fitted</code></td><td>In-sample one-step-ahead fitted values, same length as <code>y</code>.</td></tr>
+<tr><td><code>level</code></td><td>Final smoothed level.</td></tr>
+<tr><td><code>trend</code></td><td>Final smoothed trend (<code>0.0</code> when <code>β = 0</code>).</td></tr>
+<tr><td><code>seasonal</code></td><td>Final seasonal indices in time order (empty when <code>γ = 0</code>).</td></tr>
+<tr><td><code>opts</code></td><td>The options the model was fitted with. After <code>auto_holt_winters</code>, these hold the estimates.</td></tr>
+<tr><td><code>sse</code></td><td>Sum of squared one-step-ahead errors.</td></tr>
+</tbody></table>
+</div>
+<p><code>fit.forecast(h)</code> produces <code>h</code> steps ahead, cycling through <code>seasonal</code>
+when seasonal smoothing is active. <code>fit.forecast_with_intervals(h, alpha)</code> adds prediction intervals.</p>
+<h2 id="errors"><a class="header" href="#errors">Errors</a></h2>
+<p><code>HoltWintersError</code> covers <code>InvalidAlpha</code>, <code>InvalidBeta</code>, <code>InvalidGamma</code>
+(each requires <code>[0, 1]</code>), <code>InvalidPhi</code> (requires <code>(0, 1]</code>), <code>NonFinite</code>, <code>SeriesTooShort</code> (seasonal mode
+needs <code>n ≥ 2m</code>; Holt's linear needs <code>n ≥ 2</code>), and
+<code>NonPositiveForMultiplicative</code>. <code>auto_holt_winters</code> returns the same
+errors, and needs at least 3 observations (<code>2m + 1</code> with a seasonal
+term) so that different parameters give different fits.</p>
+<h2 id="when-to-use-holt-winters-over-arima"><a class="header" href="#when-to-use-holt-winters-over-arima">When to use Holt-Winters over ARIMA</a></h2>
+<ul>
+<li>You want a simple, interpretable smoother with at most four
+parameters, set by hand or estimated.</li>
+<li>Speed matters and ARIMA is overkill.</li>
+</ul>
+<p>Reach for <a href="./arima.html"><code>arima</code></a> or <a href="./auto_arima.html"><code>auto_arima</code></a> when
+you want AIC-based model selection or predictors.</p>

@@ -69,8 +69,61 @@ def _arima(
     return spec
 
 
-def _auto_arima(*, period: int = 0) -> Spec:
-    return {"model": "auto_arima", "period": int(period)}
+def _auto_arima(
+    *,
+    period: int = 0,
+    max_p: int | None = None,
+    max_d: int | None = None,
+    max_q: int | None = None,
+    max_seasonal_p: int | None = None,
+    max_seasonal_d: int | None = None,
+    max_seasonal_q: int | None = None,
+    method: str = "css",
+    include_constant: bool | None = None,
+    max_iter: int | None = None,
+) -> Spec:
+    options = dict(
+        max_p=max_p,
+        max_d=max_d,
+        max_q=max_q,
+        max_seasonal_p=max_seasonal_p,
+        max_seasonal_d=max_seasonal_d,
+        max_seasonal_q=max_seasonal_q,
+        method=method,
+        include_constant=include_constant,
+        max_iter=max_iter,
+    )
+    return {"model": "auto_arima", "period": int(period), "search": options}
+
+
+def stl_settings(
+    *,
+    seasonal_window: int | str | None = None,
+    trend_window: int | None = None,
+    inner_iters: int | None = None,
+    outer_iters: int | None = None,
+    mode: str = "additive",
+    seasonal_jump: int | None = None,
+    trend_jump: int | None = None,
+    low_pass_jump: int | None = None,
+    missing: str = "error",
+) -> Spec:
+    if isinstance(seasonal_window, str) and seasonal_window != "periodic":
+        raise ValueError("seasonal_window must be an integer or 'periodic'")
+    options = dict(
+        seasonal_window=seasonal_window,
+        trend_window=trend_window,
+        inner_iters=inner_iters,
+        outer_iters=outer_iters,
+        mode=mode,
+        seasonal_jump=seasonal_jump,
+        trend_jump=trend_jump,
+        low_pass_jump=low_pass_jump,
+        missing=missing,
+    )
+    if seasonal_window == "periodic":
+        options.update(seasonal_window=None, periodic=True)
+    return options
 
 
 def _holt_winters(
@@ -174,7 +227,22 @@ def _stl(
     }
 
 
+def _auto_ets(*, period: int = 0) -> Spec:
+    return {"model": "auto_ets", "period": int(period)}
+
+
+def _direct(*, lags: Iterable[int], horizon: int, ridge: float = 0.0) -> Spec:
+    return {"model": "direct", "horizon": int(horizon), "lag": lag_terms(lags, ridge=ridge)}
+
+
+def _multi_output(*, lags: Iterable[int], horizon: int, ridge: float = 0.0) -> Spec:
+    return {**_direct(lags=lags, horizon=horizon, ridge=ridge), "model": "multi_output"}
+
+
 _MODELS: dict[str, Callable[..., Spec]] = {
+    "auto_ets": _auto_ets,
+    "direct": _direct,
+    "multi_output": _multi_output,
     "arima": _arima,
     "auto_arima": _auto_arima,
     "holt_winters": _holt_winters,
@@ -202,7 +270,7 @@ class Model:
     forecast function: ``Model("theta", period=12)`` takes what
     ``theta_forecast`` takes.
 
-    The names are ``arima``, ``auto_arima``, ``holt_winters``,
+    The names are ``auto_ets``, ``direct``, ``multi_output``, ``arima``, ``auto_arima``, ``holt_winters``,
     ``theta``, ``naive``, ``seasonal_naive``, ``drift``,
     ``historic_average``, ``croston``, ``lag_regression``, and ``stl``
     (which takes ``period`` and an inner ``model``).
@@ -319,3 +387,21 @@ def test(name: str, **fields: Any) -> Spec:
 
 def metric(name: str, period: int = 1, q: float = 0.5, level: float = 95.0) -> Spec:
     return {"metric": name, "period": int(period), "q": float(q), "level": float(level)}
+
+
+def anomaly(method: str, window: int, period: int) -> Spec:
+    return transform("anomaly_scores", method=method, window=int(window), period=int(period))
+
+
+def anomaly_threshold(value: float) -> float:
+    import math
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("threshold must be positive and finite")
+    return float(value)
+
+
+def forecast_spec(model: ModelLike, params: Mapping[str, Any], steps: int) -> Spec:
+    """Infer the training horizon only for unconfigured multi-step models."""
+    if isinstance(model, str) and model in ("direct", "multi_output"):
+        params = {"horizon": steps, **params}
+    return model_spec(model, params)

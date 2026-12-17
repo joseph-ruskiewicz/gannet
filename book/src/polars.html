@@ -1,0 +1,367 @@
+<h1 id="polars-adapter"><a class="header" href="#polars-adapter">Polars</a></h1>
+<p class="intro">Use expressions to transform a column, extract components or forecast ahead.</p>
+<p>Enable <code>polars</code> and add the matching crate to use its types directly.</p>
+<pre><code class="language-toml">gannet = { version = "0.1", features = ["polars"] }
+polars = { version = "0.54", default-features = false }
+</code></pre>
+<p>Same shape as the <a href="./arrow.html">Arrow adapter</a>, but the input is a
+Polars <code>Series</code> or <code>DataFrame</code> and the output is too. Cost: one
+<code>rechunk</code> per call (free for single-chunk, no-null <code>Series</code>).</p>
+<h2 id="fill-a-gap-before-smoothing"><a class="header" href="#fill-a-gap-before-smoothing">Fill a gap before smoothing</a></h2>
+<p>The missing second reading falls halfway between 18 and 22. Filling it
+with 20 keeps all four hours in the series before exponential smoothing.</p>
+<div data-example="fill-a-gap-before-smoothing">
+<pre><code class="language-rust" data-include="polars_gaps.rs"></code></pre>
+</div>
+<h2 id="time-ordering-and-frequency"><a class="header" href="#time-ordering-and-frequency">Time ordering and frequency</a></h2>
+<p>Enable <code>polars-lazy</code> and import <code>gannet::polars_compat::GannetExpr</code>.
+Call <code>by</code> before a transform, smoother, fill, decomposition or ARIMA fit.
+It orders the observations within each group and moves training masks
+and historical predictors with them. Row-wise results go back to the
+original rows. Without <code>by</code>, the expression uses the input order.</p>
+<div data-example="time-ordering-and-frequency">
+<pre><code class="language-rust" data-include="polars_time.rs"></code></pre>
+</div>
+<p>The first row is store A's latest day. Its change is 19 minus 13, even
+though the previous day's sale appears later in the table. Each store's
+earliest day has a null change.</p>
+<p><code>by</code> accepts a non-null sort key. Ties keep their relative input order.
+Add <code>every</code> to check a regular Date or Datetime series. Examples include
+<code>15m</code> for fifteen minutes, <code>1d</code> for a calendar day and <code>1mo</code> for a
+calendar month. For a timezone-aware Datetime, <code>1d</code> follows local time
+across daylight saving changes, while <code>24h</code> counts elapsed hours.</p>
+<p>The interval must be positive and representable at the key's precision.
+Duplicate or missing timestamps fail the check. Insert missing rows before
+running the query if you need a regular grid. A fill expression only fills
+values on existing rows. Periods and lags still count observations.</p>
+<p>Each operation returns a regular Polars expression. For a chain on
+shuffled rows, repeat <code>by</code> for each order-sensitive operation, or sort
+the frame once. For an ordered inverse transform, supply a reference
+aligned with the same rows and time key.</p>
+<h2 id="lazy-transforms-and-smoothing"><a class="header" href="#lazy-transforms-and-smoothing">Lazy transforms and smoothing</a></h2>
+<p>Enable <code>polars-lazy</code> and import <code>gannet::polars_compat::GannetExpr</code>.
+Use <code>by</code> or keep rows in time order within each series.
+<code>.over([col("store")])?</code> keeps each store separate and returns values
+in the original rows. Windows and lags count rows, including gaps.</p>
+<div data-example="lazy-transforms-and-smoothing">
+<pre><code class="language-rust" data-include="polars_transforms.rs"></code></pre>
+</div>
+<p>Store A has sales of 2, a gap, 4 and 8. Forward filling gives 2, 2, 4
+and 8. Exponential smoothing with <code>alpha = 0.5</code> gives 2, 2, 3 and 5.5.
+The scaler learns the range 2 to 4 from the first three rows, so the
+held-out 8 scales to 3. Values outside the training range can fall
+outside the unit interval.</p>
+<div class="table-wrapper"><table><thead><tr><th>Task</th><th>Methods</th></tr></thead><tbody>
+<tr><td>Fill nulls and non-finite values</td><td><code>forward_fill</code>, <code>backward_fill</code>, <code>linear_interpolate</code></td></tr>
+<tr><td>Smooth a series</td><td><code>sma(window)</code>, <code>ewma(alpha)</code>, <code>loess(span, degree)</code></td></tr>
+<tr><td>Change scale</td><td><code>center</code>, <code>standardize</code>, <code>min_max_scale</code>, <code>robust_scale</code>, <code>quantile_transform</code></td></tr>
+<tr><td>Apply or undo a power transform</td><td><code>box_cox</code>, <code>inv_box_cox</code>, <code>yeo_johnson</code>, <code>inv_yeo_johnson</code></td></tr>
+<tr><td>Remove a trend or seasonal pattern</td><td><code>detrend(degree)</code>, <code>deseasonalize(period, mode)</code></td></tr>
+<tr><td>Compute changes</td><td><code>difference(order)</code>, <code>seasonal_difference(period, order)</code></td></tr>
+</tbody></table>
+</div>
+<p>These methods return Float64 values and keep the input name unless you
+use <code>alias</code>. For one estimated power per group, use <code>box_cox_lambda</code>
+or <code>yeo_johnson_lambda</code> with <code>gannet::Lambda::Mle</code>.</p>
+<p>Fill nulls before other transforms. Forward fill leaves leading gaps
+and backward fill leaves trailing gaps. Linear interpolation extends
+the nearest finite value at each end. Backward filling, interpolation
+and centered smoothing can use future observations. Use forward fill
+and EWMA for one-sided smoothing. EWMA requires <code>0 &lt; alpha &lt;= 1</code>.
+<code>gannet::transforms::smoothing</code> provides <code>alpha_from_span</code> and
+<code>alpha_from_half_life</code>.</p>
+<p>Differencing pads unavailable leading rows with nulls. A centered SMA
+requires a positive window and leaves <code>window / 2</code> nulls at each end.
+A window wider than the group gives all nulls.</p>
+<h3 id="fit-on-training-rows"><a class="header" href="#fit-on-training-rows">Fit on training rows</a></h3>
+<p><code>transform_on</code> treats null mask entries as false. Each group needs at
+least one training row. Detrending and deseasonalizing require a
+contiguous training prefix because they use row positions. To undo a
+fit, supply the same original training values as a reference. For
+time-dependent transforms, start the series at the same row as the fit.</p>
+<div data-example="fit-on-training-rows">
+<pre><code class="language-rust">let method = Transform::Standardize;
+let scaled = col("sales").transform_on(method, col("train"));
+let restored = scaled.inverse_transform(method, col("sales").filter(col("train")));
+let out = sales.lazy().select([restored.over([col("store")])?]).collect()?;</code></pre>
+</div>
+<h2 id="lazy-decomposition"><a class="header" href="#lazy-decomposition">Lazy decomposition</a></h2>
+<p>Enable <code>polars-lazy</code> for the <code>GannetExpr</code> methods. Each expression
+accepts the same options as the corresponding slice function.</p>
+<pre><code class="language-toml">[dependencies]
+gannet = { version = "0.1", default-features = false, features = ["polars-lazy"] }
+polars = { version = "0.54", default-features = false, features = ["lazy", "dtype-struct"] }
+</code></pre>
+<p>Supply a time key with <code>by</code> or sort each series first. Periods count observations, so fill in
+missing timestamps before fitting. For hourly data, each site needs at
+least 336 observations to fit a weekly period of 168.</p>
+<div data-example="lazy-decomposition">
+<pre><code class="language-rust" data-include="polars_decomposition.rs"></code></pre>
+</div>
+<p>Use <code>select</code> for one series. Use <code>over</code> to keep rows aligned when groups
+are interleaved. For a list of structs per site, use a grouped aggregation
+instead of a window.</p>
+<div data-example="lazy-decomposition-2">
+<pre><code class="language-rust">let grouped = history.lazy().group_by([col("site")]).agg([
+    col("demand").stl(StlOpts::new(24)).alias("daily"),
+    col("demand").mstl(MstlOpts::new(&amp;[24, 168])).alias("multi"),
+]).collect()?;</code></pre>
+</div>
+<p>STL and <code>seasonal_decompose</code> return <code>trend</code>, <code>seasonal</code> and <code>residual</code>.
+MSTL returns <code>trend</code>, one <code>seasonal_&lt;period&gt;</code> field per distinct period
+in ascending order, then <code>residual</code>. For the additive model, sum the
+components to reconstruct demand. For multiplicative mode, multiply them.</p>
+<p>The lazy expressions cast numeric inputs to Float64. Nulls and non-finite
+values fail by default. Set <code>.with_missing(Missing::Interpolate)</code> on the
+options to fill gaps within each group. The residual stays NaN at each
+imputed position. A group that is too short fails the query.</p>
+<h2 id="lazy-arima-forecasts"><a class="header" href="#lazy-arima-forecasts">Lazy ARIMA forecasts</a></h2>
+<p>Enable Gannet's <code>polars-lazy</code> feature and import <code>GannetExpr</code>.
+The following query uses history already in time order and returns one
+row for each of the next three days.</p>
+<div data-example="lazy-arima-forecasts">
+<pre><code class="language-rust" data-include="polars_forecast.rs"></code></pre>
+</div>
+<p>A forecast with <code>by</code> requires <code>every</code>. The first struct field then
+contains future timestamps in place of <code>step</code>. It uses the column name
+or alias. An unaliased computed key uses <code>time</code>.
+Each group starts one interval after its last observation. The type,
+precision and time zone match the history. Supply future predictors in
+forecast order.</p>
+<div data-example="lazy-arima-forecasts-2">
+<pre><code class="language-rust">let forecast = col("sales")
+    .by(col("day"))
+    .every("1d")
+    .arima(ArimaOpts::new(1, 1, 0))
+    .forecast(3);
+let out = history.lazy().group_by([col("store")]).agg([forecast]).collect()?;</code></pre>
+</div>
+<h3 id="adding-predictors"><a class="header" href="#adding-predictors">Adding predictors</a></h3>
+<p>Here <code>history</code> contains weekly sales and
+two predictors. Each row of <code>future</code> gives the holiday and promotion flags
+for one upcoming week, in order.</p>
+<div data-example="adding-predictors">
+<pre><code class="language-rust">use gannet::{polars_compat::GannetExpr, ArimaOpts};
+use polars::prelude::*;
+
+let fc = col("sales")
+    .arima(ArimaOpts::new(1, 1, 1))
+    .with_predictors([col("holiday"), col("promo")], &amp;future)
+    .forecast(future.height())
+    .alias("fc");
+
+let result = history.lazy().select([fc]).collect()?;</code></pre>
+</div>
+<p>Each row contains a struct with <code>step</code>, <code>mean</code>, <code>lower</code> and <code>upper</code>. The
+bounds give a 95% prediction interval. Omit <code>.with_predictors(...)</code> for
+plain ARIMA. Give a computed predictor an alias matching its future
+column, for example <code>(col("discount") * lit(100.0)).alias("percent")</code>.</p>
+<p>Use <code>.group_by([col("store")]).agg([fc])</code> in place of <code>.select([fc])</code>
+to fit one model per store with a shared future schedule.</p>
+<h3 id="a-different-schedule-for-each-store"><a class="header" href="#a-different-schedule-for-each-store">A different schedule for each store</a></h3>
+<p>Add <code>store</code> to the future frame and match it to the grouping key in
+history. Both columns must have the same type. Each store needs exactly
+12 rows for a 12-week forecast. Stores can be interleaved. Within each
+store, put the rows in forecast order.</p>
+<div data-example="a-different-schedule-for-each-store">
+<pre><code class="language-rust">let fc = col("sales")
+    .arima(ArimaOpts::new(1, 1, 1))
+    .with_predictors([col("holiday"), col("promo")], &amp;future)
+    .group_by("store")
+    .forecast(12)
+    .alias("fc");
+
+let result = history.lazy()
+    .group_by([col("store")])
+    .agg([fc])
+    .collect()?;</code></pre>
+</div>
+<p>The outer <code>group_by</code> fits one model per store. The inner <code>group_by</code>
+selects that store's schedule. Each result row contains the store key
+and a list of forecasts. Missing schedules and null keys raise errors.</p>
+<h2 id="forecast-metrics"><a class="header" href="#forecast-metrics">Forecast metrics</a></h2>
+<p>Enable <code>polars-lazy</code> and import <code>gannet::polars_compat::GannetExpr</code>.
+Call each method on the expression for the actual values. Here <code>p</code> is
+a forecast expression, <code>train</code> is the training history in time order,
+and <code>lo</code> and <code>hi</code> are prediction bounds.</p>
+<div class="table-wrapper"><table><thead><tr><th>Method</th><th>Result</th></tr></thead><tbody>
+<tr><td><code>mae(p)</code></td><td>Mean absolute error in the original units</td></tr>
+<tr><td><code>mse(p)</code></td><td>Mean squared error</td></tr>
+<tr><td><code>rmse(p)</code></td><td>Root mean squared error in the original units</td></tr>
+<tr><td><code>mape(p)</code></td><td>Mean absolute percentage error. Actual zeros can produce infinity or NaN.</td></tr>
+<tr><td><code>smape(p)</code></td><td>Symmetric percentage error from 0 to 200. A pair of zeros contributes zero.</td></tr>
+<tr><td><code>r2_score(p)</code></td><td>Coefficient of determination. Constant actuals yield NaN.</td></tr>
+<tr><td><code>pinball_loss(p, 0.9)</code></td><td>Loss for a 90th percentile forecast. The quantile ranges from 0 to 1.</td></tr>
+<tr><td><code>mase(p, train, 12)</code></td><td>Absolute error scaled by the training series' lag-12 naive error</td></tr>
+<tr><td><code>rmsse(p, train, 12)</code></td><td>Root mean squared error scaled by the lag-12 naive RMSE</td></tr>
+<tr><td><code>coverage(lo, hi)</code></td><td>Fraction of observations inside the bounds, including both endpoints</td></tr>
+<tr><td><code>winkler_score(lo, hi, 95.0)</code></td><td>Width plus a penalty for observations outside a 95% interval</td></tr>
+</tbody></table>
+</div>
+<p>The lazy Winkler argument is a <strong>coverage percentage</strong> strictly between
+0 and 100, matching Python Polars. The Rust slice function takes the tail
+probability instead, so 95% corresponds to <code>alpha = 0.05</code>.</p>
+<p>Use <code>select</code> for one score over the frame, <code>group_by(...).agg(...)</code> for
+one score per group, or <code>.over([col("store")])?</code> to repeat the group score
+on each row. The default output name is the metric name. Use <code>.alias(...)</code>
+to distinguish two forecasts scored with the same metric.</p>
+<h3 id="keep-training-and-test-rows-separate"><a class="header" href="#keep-training-and-test-rows-separate">Keep training and test rows separate</a></h3>
+<p>Filter the actuals and forecasts with the same test mask. For MASE
+and RMSSE, use only training observations to compute the naive scale.
+The training length may differ from the test length and vary by group.
+A zero period or too little history for the lag yields NaN.</p>
+<div data-example="keep-training-and-test-rows-separate">
+<pre><code class="language-rust" data-include="polars_metrics.rs"></code></pre>
+</div>
+<p>Store A has MAE 1.5 and MASE 1.0, so its errors match the training
+baseline on average. Store B has MAE 0.5 and MASE about 0.17.</p>
+<p>The expressions convert numeric columns to Float64. Nulls in selected
+rows and mismatched score lengths return errors. Use the same row filter
+on both sides to preserve alignment. The expressions use the supplied
+row order and do not join observations by timestamp.</p>
+<h2 id="single-series"><a class="header" href="#single-series">Single-series</a></h2>
+<div data-example="single-series">
+<pre><code class="language-rust">use gannet::polars_compat;
+use gannet::{StlOpts, Missing};
+use polars::prelude::*;
+
+let y: Series = /* ... */;
+
+let smoothed: Series = polars_compat::loess(&amp;y, 0.3, 1, Missing::Error)?;
+let decomp = polars_compat::stl(&amp;y, StlOpts::new(12))?;
+// decomp.trend, decomp.seasonal, decomp.residual are Series of length y.len().
+</code></pre>
+</div>
+<h2 id="batched-multi-column"><a class="header" href="#batched-multi-column">Batched (multi-column)</a></h2>
+<div data-example="batched-multi-column">
+<pre><code class="language-rust">use gannet::polars_compat;
+use gannet::{StlOpts, Missing};
+use polars::prelude::*;
+
+// prices: a DataFrame with one Float64 column per ticker
+let trends = polars_compat::stl_batch(&amp;prices, StlOpts::new(252))?.trend;
+// trends has the same schema as prices — column "AAPL" is AAPL's trend.
+
+let smoothed = polars_compat::loess_batch(&amp;prices, 0.3, 1, Missing::Error)?;
+</code></pre>
+</div>
+<p><code>stl</code> and <code>seasonal_decompose</code> return a <code>PolarsDecomposition</code> with
+three <code>Series</code> (<code>trend</code>, <code>seasonal</code>, <code>residual</code>). The batched variants
+return a <code>PolarsDecompositionBatch</code> with three <code>DataFrame</code>s, each
+sharing the input schema.</p>
+<h2 id="missing-values"><a class="header" href="#missing-values">Missing values</a></h2>
+<p>Inputs must be <code>Float64</code>. By default any Polars null returns
+<code>PolarsCompatError::HasNulls</code>. To linearly fill nulls before the
+algorithm runs, pass <code>Missing::Interpolate</code>:</p>
+<div data-example="missing-values">
+<pre><code class="language-rust">use gannet::polars_compat;
+use gannet::{StlOpts, Missing};
+
+// STL: per-opts
+let d = polars_compat::stl(
+    &amp;y_with_nulls,
+    StlOpts::new(12).with_missing(Missing::Interpolate),
+)?;
+// trend / seasonal are finite everywhere; residual is NaN at the rows
+// that were originally null (so callers can still see which rows were
+// imputed).
+
+// LOESS: per-call
+let smoothed = polars_compat::loess(&amp;y_with_nulls, 0.3, 1, Missing::Interpolate)?;
+// Every output value is finite — there's no residual concept for
+// LOESS, so the smoother just sees a linearly-filled input.
+</code></pre>
+</div>
+<h2 id="clustering"><a class="header" href="#clustering">Clustering</a></h2>
+<p><code>kmeans</code>, <code>kshape</code>, <code>kmedoids</code>, and <code>pairwise_distances</code> each come in
+two layouts. The <code>*_columns</code> functions read a <code>DataFrame</code> where each
+Float64 column is one series. The <code>*_series</code> functions read a
+<code>List(Float64)</code> <code>Series</code> where each row is one series, and the rows
+may differ in length. Use that layout for DTW k-means or k-medoids on
+uneven series. Euclidean k-means and k-Shape need equal lengths.</p>
+<p>The fits are the core <code>KMeansFit</code>, <code>KShapeFit</code>, and <code>KMedoidsFit</code>.
+Labels follow column order (wide) or row order (list).
+<code>labels_series</code> turns them into a UInt32 <code>Series</code> named <code>"cluster"</code>,
+and <code>centroids_frame</code> puts the centroids in a <code>DataFrame</code> with one
+column per cluster.</p>
+<div data-example="clustering">
+<pre><code class="language-rust">use gannet::models::clustering::{KMeansOpts, KMedoidsOpts};
+use gannet::polars_compat;
+use gannet::stats::Metric;
+use polars::prelude::*;
+
+// prices: one Float64 column per ticker, all the same length
+let fit = polars_compat::kmeans_columns(&amp;prices, KMeansOpts::new(3).with_seed(7))?;
+// fit.labels[j] is the cluster of prices.columns()[j]
+let centroids = polars_compat::centroids_frame(&amp;fit.centroids)?;
+// centroids has columns cluster_0, cluster_1, cluster_2
+
+// sessions: a List(Float64) column, one series per row, uneven lengths
+let fit = polars_compat::kmedoids_series(
+    sessions.column("curve")?.as_materialized_series(),
+    KMedoidsOpts::new(4).with_metric(Metric::Dtw { window: Some(10) }),
+)?;
+let sessions = sessions.hstack(&amp;[polars_compat::labels_series(&amp;fit.labels).into_column()])?;
+
+// Square distance matrix, columns named after the input columns
+let dist = polars_compat::pairwise_distances_columns(&amp;prices, Metric::dtw())?;
+</code></pre>
+</div>
+<p>Nulls in any column, any row, or inside a row return <code>HasNulls</code>. A
+<code>*_series</code> input that is not <code>List(Float64)</code> returns <code>NotFloat64List</code>.
+Fixed-size <code>Array</code> columns are not read yet: cast them to <code>List</code>
+first.</p>
+<h2 id="why-turn-on-arrow-too"><a class="header" href="#why-turn-on-arrow-too">Why turn on <code>arrow</code> too</a></h2>
+<p>When <strong>both</strong> <code>polars</code> and <code>arrow</code> are enabled, <code>polars_compat::loess_batch</code>
+routes through the shared SIMD batched-LOESS kernel instead of the
+scalar rayon-over-columns fallback. On a 50-column DataFrame at
+<code>n = 5 000</code>, that's a ~40× speedup.</p>
+<pre><code class="language-toml">gannet = { version = "0.1", features = ["polars", "arrow"] }
+</code></pre>
+<h2 id="transforms"><a class="header" href="#transforms">Transforms</a></h2>
+<p>The same-length transforms take a <code>Series</code> and return one of the same
+length and name:</p>
+<div class="table-wrapper"><table><thead><tr><th>Kind</th><th>Functions</th></tr></thead><tbody>
+<tr><td>Scaling</td><td><code>center</code>, <code>standardize</code>, <code>min_max_scale</code>, <code>robust_scale</code>, <code>quantile_transform</code></td></tr>
+<tr><td>Power</td><td><code>box_cox</code>, <code>inv_box_cox</code>, <code>yeo_johnson</code>, <code>inv_yeo_johnson</code></td></tr>
+<tr><td>Smoothing</td><td><code>sma</code>, <code>ewma</code></td></tr>
+<tr><td>Trend and season</td><td><code>detrend</code>, <code>deseasonalize</code></td></tr>
+<tr><td>Gap filling</td><td><code>forward_fill</code>, <code>backward_fill</code>, <code>linear_interpolate</code></td></tr>
+</tbody></table>
+</div>
+<div data-example="transforms">
+<pre><code class="language-rust">use gannet::polars_compat;
+use gannet::{DecomposeMode, Lambda};
+use polars::prelude::*;
+
+let y: Series = /* ... */;
+
+let z = polars_compat::standardize(&amp;y)?;
+let smooth = polars_compat::ewma(&amp;y, 0.3)?;
+let adjusted = polars_compat::deseasonalize(&amp;y, 12, DecomposeMode::Additive)?;
+
+// Power transforms return the values and the lambda they used.
+let bc = polars_compat::box_cox(&amp;y, Lambda::Mle)?;
+let back = polars_compat::inv_box_cox(&amp;bc.transformed, bc.lambda)?;
+</code></pre>
+</div>
+<p>A single-chunk <code>Series</code> with no nulls is read in place, and the output
+buffer goes to Polars without a copy.</p>
+<p>A null is an error here too, except in the three fills. They treat
+nulls and <code>NaN</code> alike as gaps. A row a fill can't reach keeps what it
+had, so a leading null stays null after <code>forward_fill</code>.</p>
+<p><code>sma</code> marks the ends it can't average with <code>NaN</code>, as the core function
+does. Differencing isn't here because it returns a shorter series. Call
+<code>gannet::difference</code> on the values.</p>
+<h2 id="whats-not-in-the-adapter"><a class="header" href="#whats-not-in-the-adapter">Models and diagnostics in Polars</a></h2>
+<p>Fit an ARIMA model directly in a Polars query. The forecast returns one row per future step.</p>
+<div data-example="whats-not-in-the-adapter">
+<pre><code class="language-rust" data-include="polars_forecast.rs"></code></pre>
+</div>
+<p>For grouped data, sort each series by time before fitting. Rust exposes additional tests and catch22 features in <code>gannet::polars_compat::analysis</code>. Python exposes them in <code>gannet_ts.polars</code>.</p>
+<h2 id="errors"><a class="header" href="#errors">Errors</a></h2>
+<p><code>PolarsCompatError</code> covers <code>NotFloat64(col)</code>, <code>NotFloat64List(col)</code>,
+<code>HasNulls { col, nulls }</code>, and transparent forwards from the core
+errors (<code>LoessError</code>, <code>StlError</code>, <code>SeasonalDecomposeError</code>,
+<code>BoxCoxError</code>, <code>YeoJohnsonError</code>, <code>DetrendError</code>, <code>ClusteringError</code>,
+<code>DistanceError</code>) and from <code>PolarsError</code>.</p>

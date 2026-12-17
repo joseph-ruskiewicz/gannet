@@ -1,0 +1,68 @@
+.tb-tabs {
+  color: #162f34;
+  font: 15px/1.45 system-ui;
+  font-variant-numeric: tabular-nums;
+  background: white;
+  border: 1px solid #d6e1dd;
+  border-radius: 0 0 12px 12px;
+  overflow: hidden;
+  min-width: 0;
+}
+.tb-tabs [hidden] {
+  display: none !important;
+}
+.tb-tabs .tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px;
+  background: #eaf3f1;
+}
+.tb-tabs .tools strong {
+  margin-right: auto;
+}
+.tb-tabs button,
+.tb-tabs select {
+  font: inherit;
+  background: white;
+  padding: 6px 11px;
+  border: 1px solid #b3c8c5;
+  border-radius: 6px;
+  color: #123e40;
+  cursor: pointer;
+}
+.tb-tabs button:hover {
+  background: #dcf5ee;
+}
+.tb-tabs button.primary {
+  background: #07574f;
+  color: white;
+}
+.tb-tabs table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.tb-tabs :is(th, td) {
+  text-align: right;
+  padding: 10px;
+  border-bottom: 1px solid #dde8e4;
+}
+.tb-tabs tr > :first-child {
+  text-align: left;
+}
+.tb-tabs th {
+  font-weight: 600;
+}
+.tb-tabs .scroll {
+  overflow: auto;
+}
+.tb-tabs article {
+  padding: 30px;
+  min-height: 150px;
+  font-size: 20px;
+}
+.tb-tabs [aria-selected="true"] {
+  background: #094e49;
+  color: white;
+}

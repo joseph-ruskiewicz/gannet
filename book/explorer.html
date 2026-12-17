@@ -1,0 +1,25 @@
+<section id="explorer" aria-label="Interactive example">
+  <div class="chart-box">
+    <div class="chart-top">
+      <label class="tb-native-select" id="dataset-field">
+        <span>Dataset</span>
+        <select data-slot="select" id="dataset" aria-label="Choose dataset"></select>
+      </label>
+      <label class="tb-native-select">
+        <span>Example</span>
+        <select data-slot="select" aria-label="Choose example" id="method">$options</select>
+      </label>
+    </div>
+    <small id="units"></small>
+    <small id="attribution" hidden>Daily totals from <a href="https://doi.org/10.24432/C5W894">Bike Sharing, H. Fanaee-T (2013), UCI</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></small>
+    <small id="dataset-status" role="status"></small>
+    $graphs
+    <div id="plots"></div>
+    <div id="score" aria-live="polite"></div>
+    <div id="annotation"></div>
+    <details class="tf-collapsible"><summary>View data</summary><div id="data-table"></div></details>
+  </div>
+  <h2>Code example</h2>
+  $tabs
+  <small id="requirements"></small>
+</section>

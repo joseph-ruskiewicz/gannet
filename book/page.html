@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en" class="light" data-chapter="$key">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title · Gannet</title>
+<link rel="icon" href="theme/gannet.svg">
+$styles
+$scripts
+<noscript><style>
+  .interactive, .examples, #explorer { display: none !important }
+  #chapters { position: static; width: 100%; max-height: 15rem; display: block }
+  .content { margin: 0 }
+</style></noscript>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header id="menu-bar">
+  <button class="launch interactive" id="toggle" aria-controls="chapters" aria-label="Toggle chapters">
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M1 4h18M1 10h18M1 16h18" stroke="currentColor" stroke-width="2"/></svg>
+  </button>
+  <a class="brand" href="introduction.html"><img width="37" height="30" src="theme/gannet.svg" alt="">gannet</a>
+  <span class="docs">Documentation</span>
+  <section class="tcp interactive" aria-label="Search documentation">
+    <button class="tcp-launch" aria-expanded="false"><span>Search</span><kbd>Ctrl / ⌘ K</kbd></button>
+    <div class="tcp-panel" hidden>
+      <label>
+        <input role="combobox" aria-expanded="true" aria-label="Search guide" autocomplete="off" placeholder="Search chapters and examples" spellcheck="false">
+        <button data-close aria-label="Close search"><kbd>Esc</kbd></button>
+      </label>
+      <div class="tcp-results" role="listbox" aria-label="Sections"></div>
+      <div class="tf-empty" hidden><strong>No matching sections</strong><p>Try a shorter term or a function name.</p></div>
+      <div class="tcp-foot"><span role="status"></span><span>↑ ↓ Move　Enter to open</span></div>
+    </div>
+  </section>
+  <div class="tf-menubar interactive" role="menubar" aria-label="Guide actions">
+    <div>
+      <button type="button" role="menuitem" tabindex="0" aria-haspopup="menu" aria-expanded="false">Guide</button>
+      <div role="menu" aria-label="Guide" popover="auto">
+        <button type="button" role="menuitem" tabindex="-1">API reference</button>
+        <button type="button" role="menuitem" tabindex="-1">Save HTML</button>
+        <button type="button" role="menuitem" tabindex="-1">Print guide</button>
+        <button type="button" role="menuitem" tabindex="-1">Edit on GitHub</button>
+      </div>
+    </div>
+    <div>
+      <button type="button" role="menuitem" tabindex="-1" aria-haspopup="menu" aria-expanded="false">Theme</button>
+      <div role="menu" aria-label="Theme" popover="auto">
+        <button type="button" role="menuitemradio" tabindex="-1" data-action="system">System</button>
+        <button type="button" role="menuitemradio" tabindex="-1" data-action="light">Light</button>
+        <button type="button" role="menuitemradio" tabindex="-1" data-action="dark">Dark</button>
+      </div>
+    </div>
+  </div>
+</header>
+<div class="tf-toast" data-duration="2200">
+  <div role="status" aria-atomic="true"><div hidden><span></span><button type="button" aria-label="Dismiss">×</button></div></div>
+</div>
+<div class="tb-drawer">
+  <dialog class="panel" id="mobile-chapters" aria-label="Chapters">
+    <div class="drawer-head"><h2>Chapters</h2><button type="button" class="cancel">Close</button></div>
+  </dialog>
+</div>
+<aside class="tb-sidebar" id="chapters">
+  <nav aria-label="Chapters">$sidebar</nav>
+</aside>
+<div class="content">
+  <div class="tb-breadcrumbs"><nav aria-label="Breadcrumb">
+    <a href="introduction.html">User guide</a> / <span>$group</span> / <span aria-current="page">$label</span>
+  </nav></div>
+  <main class="tb-markdown" id="main">
+    <div class="reading">
+      <article class="chapter tf-typography">$body</article>
+      <nav aria-label="Article outline">
+        $outline
+        <div class="resources">
+          <a href="https://docs.rs/gannet">API reference</a>
+          <a href="src/$key.html" download>Save HTML</a>
+          <a href="print.html#$key">Print guide</a>
+          <a href="https://github.com/joseph-ruskiewicz/gannet/edit/main/book/src/$key.html">Edit on GitHub</a>
+        </div>
+      </nav>
+    </div>
+  </main>
+  <footer>$pager</footer>
+</div>
+</body>
+</html>

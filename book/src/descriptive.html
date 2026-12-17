@@ -1,0 +1,63 @@
+<h1 id="descriptive-statistics"><a class="header" href="#descriptive-statistics">Descriptive statistics</a></h1>
+<p class="intro">Summarize the full series or follow a statistic through a moving window.</p>
+<p><code>gannet::stats</code> has the usual summary numbers, for a whole series or
+over a rolling window. They're always built, with no Cargo features
+needed.</p>
+<h2 id="moments"><a class="header" href="#moments">Moments</a></h2>
+<div data-example="moments">
+<pre><code class="language-rust">use gannet::stats::{kurtosis, mean, skewness, std_dev, variance};
+
+let m = mean(&amp;y);
+let v = variance(&amp;y, 1);   // sample variance, divides by n - 1
+let s = std_dev(&amp;y, 1);
+let g1 = skewness(&amp;y);
+let g2 = kurtosis(&amp;y);     // excess: 0 for a normal distribution</code></pre>
+</div>
+<p><code>variance</code> and <code>std_dev</code> take <code>ddof</code>, the number subtracted from <code>n</code>
+in the divisor. Pass <code>1</code> for the sample variance (R's <code>var</code>, pandas'
+default) and <code>0</code> for the population variance (NumPy's default).</p>
+<p><code>skewness</code> and <code>kurtosis</code> are the plain moment estimators with no
+small-sample correction, the defaults of <code>scipy.stats.skew</code> and
+<code>scipy.stats.kurtosis</code>. <code>kurtosis</code> is the excess kind. Add <code>3</code> for
+Pearson's.</p>
+<h2 id="quantiles"><a class="header" href="#quantiles">Quantiles</a></h2>
+<div data-example="quantiles">
+<pre><code class="language-rust">use gannet::stats::{median, quantile, quantiles};
+
+let med = median(&amp;y);
+let p90 = quantile(&amp;y, 0.9);
+let quartiles = quantiles(&amp;y, &amp;[0.25, 0.5, 0.75]);   // one sort</code></pre>
+</div>
+<p>Quantiles interpolate linearly between order statistics, which is
+NumPy's default and R's <code>type = 7</code>. Each <code>quantile</code> call sorts a copy
+of the series, so reach for <code>quantiles</code> when you want several.</p>
+<h2 id="rolling-windows"><a class="header" href="#rolling-windows">Rolling windows</a></h2>
+<div data-example="rolling-windows">
+<pre><code class="language-rust">use gannet::stats::{rolling_max, rolling_mean, rolling_min, rolling_std};
+
+let ma = rolling_mean(&amp;y, 12);
+let vol = rolling_std(&amp;y, 12, 1);
+let (lo, hi) = (rolling_min(&amp;y, 12), rolling_max(&amp;y, 12));</code></pre>
+</div>
+<p>The rolling functions include <code>rolling_sum</code>, <code>rolling_mean</code>, <code>rolling_var</code>,
+<code>rolling_std</code>, <code>rolling_min</code>, <code>rolling_max</code>, <code>rolling_median</code>, and <code>rolling_quantile</code>. Each uses a trailing
+window, so entry <code>i</code> covers <code>y[i + 1 - window ..= i]</code>. The output is as
+long as the input, and the first <code>window - 1</code> entries are <code>NaN</code>. That
+lines up with pandas' <code>Series.rolling(window)</code>.</p>
+<p>Sums, means, variances, standard deviations, and extrema run in linear time.
+Rolling medians and quantiles keep a sorted window. For example,
+<code>rolling_quantile(&amp;y, 12, 0.9)</code> returns the linearly interpolated 90th
+percentile of each 12-point window.</p>
+<h2 id="undefined-results"><a class="header" href="#undefined-results">Undefined results</a></h2>
+<p>Nothing here returns a <code>Result</code>. When the answer doesn't exist, you
+get <code>NaN</code>:</p>
+<ul>
+<li>an empty series, for every whole-series function;</li>
+<li><code>variance</code> with <code>ddof</code> points or fewer;</li>
+<li><code>skewness</code> and <code>kurtosis</code> of a constant series;</li>
+<li>a quantile outside <code>[0, 1]</code>;</li>
+<li>a rolling window of zero, or one longer than the series.</li>
+</ul>
+<p>A <code>NaN</code> in the input gives a <code>NaN</code> result for the whole-series
+functions. For the rolling ones it spoils only the windows that hold
+it.</p>

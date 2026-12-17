@@ -1,6 +1,6 @@
 [package]
 name = "gannet"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Fast time-series analysis and feature extraction in pure Rust: LOESS, STL, seasonal_decompose, ARIMA, Holt-Winters, catch22"
 keywords = ["time-series", "statistics", "arima", "forecasting", "catch22"]
 categories = ["science", "mathematics"]
-exclude = ["/book", "/benchmarks", "/.github", "/.vscode", "/gannet-py"]
+exclude = ["/book", "/benchmarks", "/.github", "/.vscode", "/gannet-py", "/skills"]
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -35,7 +35,7 @@ models  = []
 catch22 = ["dep:realfft"]
 # Periodogram, Welch PSD, and FFT helpers in `gannet::stats`.
 spectral = ["dep:realfft"]
-# Small classic series and a labeled generator for examples and tests,
+# Bundled time series, sensor windows and seeded generators,
 # as `gannet::datasets`. Off by default.
 datasets = []
 # Apache Arrow and Polars adapters. Both wrap `models` routines.

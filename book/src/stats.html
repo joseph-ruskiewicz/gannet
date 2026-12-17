@@ -1,0 +1,62 @@
+<h1 id="correlation-functions"><a class="header" href="#correlation-functions">Correlation functions</a></h1>
+<p class="intro">See how observations relate to values at earlier lags.</p>
+<p><code>gannet::stats</code> holds the sample correlation functions. They're always
+built, with no Cargo features needed.</p>
+<h2 id="acf-and-pacf"><a class="header" href="#acf-and-pacf">ACF and PACF</a></h2>
+<p><code>acf</code> returns the sample autocorrelations at lags <code>0..=nlags</code>, and
+<code>pacf</code> the partial autocorrelations. Both return <code>nlags + 1</code> values
+with a leading <code>1.0</code> for lag 0. <code>acovf</code> returns the autocovariances
+they're built from, with the series variance at lag 0.</p>
+<div data-example="acf-and-pacf">
+<pre><code class="language-rust">use gannet::stats::{acf, acovf, pacf};
+
+let g = acovf(&amp;y, 20);
+let r = acf(&amp;y, 20);
+let p = pacf(&amp;y, 20);
+
+// Lags outside the 95% white-noise band.
+let band = 1.96 / (y.len() as f64).sqrt();
+let spikes: Vec&lt;usize&gt; = (1..r.len()).filter(|&amp;k| r[k].abs() &gt; band).collect();</code></pre>
+</div>
+<p>Read them the Box-Jenkins way. An AR(<code>p</code>) series has a PACF that cuts
+off after lag <code>p</code> and an ACF that decays. An MA(<code>q</code>) series is the
+mirror image: the ACF cuts off after lag <code>q</code>. A spike at lag <code>m</code>, <code>2m</code>,
+... points at a seasonal period of <code>m</code>.</p>
+<p><code>acovf</code> and <code>acf</code> use the biased estimator (divide by <code>n</code> at every
+lag), the default in R and statsmodels.
+<code>pacf</code> runs the Durbin-Levinson recursion on it, which matches R's
+<code>pacf</code> and statsmodels' <code>pacf(method="ldbiased")</code>. statsmodels'
+default method, <code>"ywadjusted"</code>, gives slightly different numbers. A
+constant series has no autocorrelation, so <code>acf</code> and <code>pacf</code> return <code>NaN</code>.</p>
+<h2 id="confidence-intervals"><a class="header" href="#confidence-intervals">Confidence intervals</a></h2>
+<p><code>acf_confint(y, nlags, alpha)</code> returns a <code>(lower, upper)</code> pair per lag,
+centred on the <code>acf</code> value. Pass <code>0.05</code> for 95% intervals.</p>
+<div data-example="confidence-intervals">
+<pre><code class="language-rust">use gannet::stats::acf_confint;
+
+let ci = acf_confint(&amp;y, 20, 0.05);
+let significant: Vec&lt;usize&gt; = (1..ci.len())
+    .filter(|&amp;k| ci[k].0 &gt; 0.0 || ci[k].1 &lt; 0.0)
+    .collect();</code></pre>
+</div>
+<p>The widths come from Bartlett's formula, so they grow with the lag:
+the interval at lag <code>k</code> assumes the lags below it are real. This is
+what statsmodels' <code>acf(alpha=0.05)</code> returns. Lag 0 is always <code>(1, 1)</code>.</p>
+<h2 id="cross-correlation"><a class="header" href="#cross-correlation">Cross-correlation</a></h2>
+<p><code>ccf(x, y, nlags)</code> correlates <code>x</code> at time <code>t + k</code> with <code>y</code> at time <code>t</code>
+for <code>k</code> in <code>0..=nlags</code>. Lag 0 is the ordinary Pearson correlation.</p>
+<div data-example="cross-correlation">
+<pre><code class="language-rust">use gannet::stats::ccf;
+
+let c = ccf(&amp;sales, &amp;ad_spend, 12);
+let lead = (0..c.len()).max_by(|&amp;a, &amp;b| c[a].total_cmp(&amp;c[b])).unwrap();
+println!("ad spend leads sales by {lead} steps");</code></pre>
+</div>
+<p>A peak at lag <code>k</code> means <code>y</code> leads <code>x</code> by <code>k</code> steps. For the negative
+lags, swap the arguments: <code>ccf(&amp;y, &amp;x, nlags)</code>. The two series must be
+the same length, or <code>ccf</code> panics.</p>
+<p><code>ccf</code> divides by <code>n</code> at every lag, like <code>acf</code>. That matches R's <code>ccf</code>
+and statsmodels' <code>ccf(x, y, adjusted=False)</code>. statsmodels' default,
+<code>adjusted=True</code>, divides by <code>n − k</code>.</p>
+<p>Raw cross-correlations between two trending or autocorrelated series
+are often large for no real reason. Difference or prewhiten both first.</p>

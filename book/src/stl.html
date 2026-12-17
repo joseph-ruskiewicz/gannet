@@ -1,0 +1,200 @@
+<h1 id="stl-cleveland-1990"><a class="header" href="#stl-cleveland-1990">STL decomposition</a></h1>
+<p class="intro">Separate trend, seasonal patterns and residuals from monthly observations.</p>
+<p>Seasonal-Trend decomposition by LOESS. Splits a series <code>y</code> into three
+components:</p>
+<pre><code class="language-text">additive:        y[i] = trend[i] + seasonal[i] + residual[i]
+multiplicative:  y[i] = trend[i] * seasonal[i] * residual[i]
+</code></pre>
+<p>The decomposition is exact (the reconstruction identity holds to
+floating-point precision) and finite everywhere — no NaN edges, unlike
+the <a href="./seasonal_decompose.html">classical centered-MA decomposition</a>.</p>
+<h2 id="minimal-example"><a class="header" href="#minimal-example">Minimal example</a></h2>
+<div data-example="minimal-example">
+<strong>Rust</strong>
+<pre><code class="language-rust">use gannet::{stl, StlOpts};
+
+let y: Vec&lt;f64&gt; = monthly_observations();
+let d = stl(&amp;y, StlOpts::new(12))?;
+
+// d.trend, d.seasonal, d.residual each have length y.len()
+let trend_now = *d.trend.last().unwrap();
+let december_pattern = d.seasonal[11];
+</code></pre>
+<strong>Rust + Polars</strong>
+<pre><code class="language-rust">use gannet::polars_compat;
+use gannet::StlOpts;
+use polars::prelude::*;
+
+let y: Series = /* ... */;
+let d = polars_compat::stl(&amp;y, StlOpts::new(12))?;
+// d.trend, d.seasonal, d.residual are Series of length y.len()
+
+// Every column of a DataFrame, in parallel:
+let parts = polars_compat::stl_batch(&amp;df, StlOpts::new(12))?;
+// parts.trend, parts.seasonal, parts.residual share df's schema
+</code></pre>
+<p>Needs the <code>polars</code> feature. See the <a href="./polars.html">Polars adapter</a>.</p>
+<strong>Rust + Arrow</strong>
+<pre><code class="language-rust">use gannet::arrow_compat;
+use gannet::StlOpts;
+
+// y: a Float64Array
+let d = arrow_compat::stl(&amp;y, StlOpts::new(12))?;
+// d is a RecordBatch with columns trend, seasonal, residual
+
+// Every column of a RecordBatch, in parallel:
+let parts = arrow_compat::stl_batch(&amp;batch, StlOpts::new(12))?;
+// parts.trend, parts.seasonal, parts.residual share batch's schema
+</code></pre>
+<p>Needs the <code>arrow</code> feature. See the <a href="./arrow.html">Arrow adapter</a>.</p>
+<strong>Python</strong>
+<pre><code class="language-python">import gannet_ts as gt
+
+d = gt.stl(y, 12)
+
+# d.trend, d.seasonal, d.residual are arrays of length len(y)
+trend_now = d.trend[-1]
+december_pattern = d.seasonal[11]
+</code></pre>
+<strong>Python + Polars</strong>
+<pre><code class="language-python">import polars as pl
+import gannet_ts.polars as gp
+
+df.with_columns(
+    gp.stl("sales", by="month", every="1mo", period=12).over("store").alias("stl")
+).unnest("stl")
+# adds trend | seasonal | residual, one decomposition per store
+</code></pre>
+</div>
+<h2 id="options"><a class="header" href="#options">Options</a></h2>
+<p>The options are set from Rust. The Python <code>stl</code> takes the period and
+uses the defaults.</p>
+<p><code>StlOpts::new(period)</code> gives Cleveland's defaults. Change individual
+settings with the <code>with_*</code> methods:</p>
+<div data-example="options">
+<pre><code class="language-rust">use gannet::{stl, StlOpts, SeasonalWindow, DecomposeMode, Missing};
+
+let d = stl(
+    &amp;y,
+    StlOpts::new(12)
+        .with_seasonal_window(SeasonalWindow::Periodic) // exact-repeat seasonal pattern
+        .with_outer_iters(15) // robust outer loop (R's default)
+        .with_mode(DecomposeMode::Additive)
+        .with_missing(Missing::Interpolate),
+)?;
+</code></pre>
+</div>
+<h3 id="period"><a class="header" href="#period"><code>period</code></a></h3>
+<p>Length of one seasonal cycle. Monthly data with annual seasonality is
+<code>12</code>; daily data with weekly seasonality is <code>7</code>; sub-daily data with a
+24-hour cycle is the number of samples in a day.</p>
+<h3 id="seasonal_window"><a class="header" href="#seasonal_window"><code>seasonal_window</code></a></h3>
+<p>How the cycle-subseries are smoothed:</p>
+<ul>
+<li><code>SeasonalWindow::Window(n)</code> — LOESS span <code>n</code> (odd, <code>≥ 7</code>) within each
+phase's subseries. Lets the seasonal pattern <em>evolve</em> across cycles.</li>
+<li><code>SeasonalWindow::Periodic</code> — each phase's seasonal value is the mean
+of that phase's observations, repeated for every cycle. Equivalent to
+R's <code>stl(s.window = "periodic")</code>. Use when seasonality is known to be
+stationary.</li>
+</ul>
+<h3 id="trend_window"><a class="header" href="#trend_window"><code>trend_window</code></a></h3>
+<p>LOESS span for the trend smoother. <code>None</code> (default) uses Cleveland's
+formula:</p>
+<pre><code class="language-text">smallest odd ≥ 1.5 × period / (1 − 1.5 / seasonal_window)
+</code></pre>
+<h3 id="inner_iters--outer_iters"><a class="header" href="#inner_iters--outer_iters"><code>inner_iters</code> / <code>outer_iters</code></a></h3>
+<ul>
+<li><code>inner_iters</code> (default <code>2</code>) — Cleveland's recommendation for the
+inner-loop iterations.</li>
+<li><code>outer_iters</code> (default <code>0</code>) — the robust outer loop. Set to <code>15</code>
+to match R's <code>stl(robust = TRUE)</code> / statsmodels' <code>STL(robust = True)</code>.
+Each outer iteration recomputes per-point bisquare weights from the
+previous residuals and re-runs the inner loop.</li>
+</ul>
+<p>Use <code>outer_iters &gt; 0</code> when the series has outliers you don't want the
+trend to chase.</p>
+<h3 id="mode"><a class="header" href="#mode"><code>mode</code></a></h3>
+<ul>
+<li><code>DecomposeMode::Additive</code> — seasonal amplitude independent of level.</li>
+<li><code>DecomposeMode::Multiplicative</code> — seasonal amplitude proportional to
+level. Internally <code>log → additive STL → exp</code>. Requires strictly
+positive <code>y</code>; <code>trend</code> is the geometric trend in original units;
+<code>seasonal</code> and <code>residual</code> are dimensionless ratios centred around 1.</li>
+</ul>
+<h3 id="seasonal_jump--trend_jump--low_pass_jump"><a class="header" href="#seasonal_jump--trend_jump--low_pass_jump"><code>seasonal_jump</code> / <code>trend_jump</code> / <code>low_pass_jump</code></a></h3>
+<p>Cleveland's "jump" parameters. Fit LOESS at every <code>jump</code>-th point and
+linearly interpolate between fits. <code>1</code> (default) is exact. Cleveland
+recommends <code>round(period / 10)</code> for typical workloads — typically
+~3× speedup with imperceptible error.</p>
+<h3 id="missing"><a class="header" href="#missing"><code>missing</code></a></h3>
+<ul>
+<li><code>Missing::Error</code> (default) — fail fast on <code>NaN</code> or <code>±Inf</code>.</li>
+<li><code>Missing::Interpolate</code> — linearly fill non-finite entries before the
+decomposition runs. <code>trend</code> and <code>seasonal</code> come back finite
+everywhere (they're the model's estimate at the imputed points);
+<code>residual</code> is <code>NaN</code> at the originally-missing positions so callers
+can still see which rows were imputed.</li>
+</ul>
+<h2 id="when-to-use-stl-over-seasonal_decompose"><a class="header" href="#when-to-use-stl-over-seasonal_decompose">When to use STL over <code>seasonal_decompose</code></a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Concern</th><th>STL</th><th>seasonal_decompose</th></tr></thead><tbody>
+<tr><td>Evolving seasonality</td><td>yes (default)</td><td>no</td></tr>
+<tr><td>Robustness to outliers</td><td>yes (<code>outer_iters &gt; 0</code>)</td><td>no</td></tr>
+<tr><td>Finite at edges</td><td>yes</td><td>no (<code>period/2</code> NaNs each end)</td></tr>
+<tr><td>Speed</td><td>~10× faster than statsmodels</td><td>faster than STL</td></tr>
+</tbody></table>
+</div>
+<p>STL is the modern default. Reach for <code>seasonal_decompose</code> only when you
+specifically want classical-centered-MA semantics or want to compare
+against Python notebooks that use it.</p>
+<h2 id="errors"><a class="header" href="#errors">Errors</a></h2>
+<p><code>StlError</code> covers <code>InvalidPeriod</code>, <code>SeriesTooShort</code>, <code>NonFinite</code>,
+<code>InvalidSeasonalWindow</code>, <code>NonPositiveForMultiplicative</code>, and
+internal LOESS errors.</p>
+<h2 id="parity"><a class="header" href="#parity">Parity</a></h2>
+<p>Reconstruction (<code>y = T + S + R</code> or <code>y = T·S·R</code>) is checked to <code>1e-10</code>.
+Component-wise drift vs <code>statsmodels.STL(robust=False)</code> is on the order
+of a few units on AirPassengers — STL shares Cleveland's algorithm with
+statsmodels but differs in low-level LOESS internals.</p>
+<h2 id="mstl-more-than-one-seasonal-period"><a class="header" href="#mstl-more-than-one-seasonal-period">MSTL: more than one seasonal period</a></h2>
+<p><code>mstl</code> decomposes a series with several seasonal cycles, such as
+hourly data with daily and weekly patterns. It follows Bandara, Hyndman
+&amp; Bergmeir (2021): each seasonal component is fitted with STL on the
+series with the other seasonal components removed, shortest period
+first, and the cycle repeats to refine them.</p>
+<div data-example="mstl-more-than-one-seasonal-period">
+<strong>Rust</strong>
+<pre><code class="language-rust">use gannet::{mstl, MstlOpts};
+
+let d = mstl(&amp;y, MstlOpts::new(&amp;[24, 168]))?;
+let daily = &amp;d.seasonal[0];    // d.periods == [24, 168]
+let weekly = &amp;d.seasonal[1];
+</code></pre>
+<strong>Python</strong>
+<pre><code class="language-python">d = gt.mstl(y, [24, 168])
+daily, weekly = d.seasonal      # one row per period, d.periods == (24, 168)
+</code></pre>
+<strong>Python + Polars</strong>
+<pre><code class="language-python">df.with_columns(
+    gp.mstl("load", periods=[24, 168], by="hour").alias("parts")
+).unnest("parts")
+# adds trend | seasonal_24 | seasonal_168 | residual
+</code></pre>
+</div>
+<p><code>MstlDecomposition</code> carries <code>trend</code>, <code>periods</code> (ascending), one
+<code>seasonal</code> series per period, and <code>residual</code>. The components sum (or,
+in multiplicative mode, multiply) back to <code>y</code>.</p>
+<div class="table-wrapper"><table><thead><tr><th>Option</th><th>Default</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>with_windows</code></td><td><code>11, 15, 19, …</code></td><td>STL seasonal window per period, in the order the periods were given.</td></tr>
+<tr><td><code>with_iterations</code></td><td><code>2</code></td><td>Passes over the periods. One pass is used when there is a single period.</td></tr>
+<tr><td><code>with_inner_iters</code></td><td><code>2</code></td><td>Inner iterations of each STL fit.</td></tr>
+<tr><td><code>with_outer_iters</code></td><td><code>0</code></td><td>Robust iterations of each STL fit.</td></tr>
+<tr><td><code>with_mode</code></td><td><code>Additive</code></td><td><code>Multiplicative</code> works on <code>ln(y)</code>.</td></tr>
+<tr><td><code>with_missing</code></td><td><code>Error</code></td><td><code>Interpolate</code> fills gaps before fitting.</td></tr>
+</tbody></table>
+</div>
+<p>The algorithm matches <code>statsmodels.tsa.seasonal.MSTL</code> and R
+<code>forecast::mstl</code>. Component values differ from statsmodels by about 1%
+of the seasonal amplitude, the same gap as single-period STL. A period
+too long for the series (<code>2·period &gt; n</code>) is an error here; statsmodels
+and R drop it and carry on.</p>

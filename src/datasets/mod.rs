@@ -1,4 +1,4 @@
-//! Small classic time series and a labeled generator, for examples, docs
+//! Real and synthetic time series, for examples, docs
 //! and tests.
 //!
 //! Each series is compiled into the crate, so loading one needs no file
@@ -13,6 +13,8 @@
 //! | [`sunspots`] | Yearly sunspot numbers, 1700–2008 | 309 | – |
 //! | [`lynx`] | Yearly Canadian lynx trappings, 1821–1934 | 114 | – |
 //! | [`nile`] | Yearly flow of the Nile at Aswan, 1871–1970 | 100 | – |
+//! | [`ausbeer`] | Quarterly Australian beer production, 1956–2010 | 218 | 4 |
+//! | [`bike_sharing`] | Daily Capital Bikeshare rentals, 2011–2012 | 731 | 7 |
 //!
 //! [`cbf`] generates the Cylinder-Bell-Funnel set, three labeled classes
 //! of series, for clustering and distances.
@@ -23,7 +25,18 @@
 //! assert_eq!(air.period, Some(12));
 //! ```
 
+mod activity;
 mod cbf;
+mod rng;
+mod synthetic;
+
+pub use activity::{ActivityDataset, Split, human_activity, human_activity_from};
+pub use synthetic::{
+    Anomalies, Changes, Sales, anomalies, change_points, hierarchical_sales, intermittent_demand,
+};
+
+/// Attribution and preparation notes for the two UCI datasets.
+pub const UCI_ATTRIBUTION: &str = include_str!("data/UCI.md");
 
 pub use cbf::{LabeledDataset, cbf};
 
@@ -33,8 +46,12 @@ pub use cbf::{LabeledDataset, cbf};
 pub enum Frequency {
     /// One observation a year.
     Yearly,
+    /// One observation a quarter.
+    Quarterly,
     /// One observation a month.
     Monthly,
+    /// One observation a day.
+    Daily,
 }
 
 /// A bundled series and its details.
@@ -46,13 +63,17 @@ pub struct Dataset {
     pub description: &'static str,
     /// The observations, oldest first.
     pub values: Vec<f64>,
+    /// One predictor row per observation, empty for univariate datasets.
+    pub predictors: Vec<Vec<f64>>,
+    /// Predictor columns in their original order.
+    pub predictor_names: &'static [&'static str],
     /// The seasonal period in observations, if the series has a fixed
     /// one. Sunspots and lynx cycle, but not on a fixed period.
     pub period: Option<usize>,
     /// How often the series is observed.
     pub frequency: Frequency,
-    /// When the first observation falls: `YYYY` for a yearly series and
-    /// `YYYY-MM` for a monthly one.
+    /// When the first observation falls: `YYYY` for yearly, `YYYY-Qn` for quarterly,
+    /// `YYYY-MM` for monthly or `YYYY-MM-DD` for daily.
     pub start: &'static str,
     /// Where the series was published.
     pub source: &'static str,
@@ -69,7 +90,7 @@ struct Spec {
     source: &'static str,
 }
 
-const SPECS: [Spec; 5] = [
+const SPECS: [Spec; 7] = [
     Spec {
         name: "air_passengers",
         description: "Monthly international airline passengers, in thousands",
@@ -117,24 +138,67 @@ const SPECS: [Spec; 5] = [
         start: "1871",
         source: "Cobb (1978), Biometrika 65, 243-251",
     },
+    Spec {
+        name: "bike_sharing",
+        description: "Daily Capital Bikeshare rental count",
+        csv: include_str!("data/bike_sharing.csv"),
+        period: Some(7),
+        frequency: Frequency::Daily,
+        start: "2011-01-01",
+        source: "H. Fanaee-T (2013), Bike Sharing, UCI, https://doi.org/10.24432/C5W894 (CC BY 4.0)",
+    },
+    Spec {
+        name: "ausbeer",
+        description: "Quarterly Australian beer production in megalitres",
+        csv: include_str!("data/ausbeer.csv"),
+        period: Some(4),
+        frequency: Frequency::Quarterly,
+        start: "1956-Q1",
+        source: "Australian Bureau of Statistics, 8301.0.55.001, via fpp2::ausbeer",
+    },
 ];
 
 impl Spec {
     fn dataset(&self) -> Dataset {
-        let values = self
+        let predictor_names: &[&str] = if self.name == "bike_sharing" {
+            &[
+                "season",
+                "yr",
+                "mnth",
+                "holiday",
+                "weekday",
+                "workingday",
+                "weathersit",
+                "temp",
+                "atemp",
+                "hum",
+                "windspeed",
+            ]
+        } else {
+            &[]
+        };
+        let mut values = Vec::new();
+        let mut predictors = Vec::new();
+        for line in self
             .csv
             .lines()
             .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .map(|line| {
-                line.parse()
-                    .unwrap_or_else(|_| panic!("{}: bad value {line:?}", self.name))
-            })
-            .collect();
+            .filter(|s| !s.is_empty() && !s.starts_with('#'))
+        {
+            let mut fields = line
+                .split(',')
+                .map(|v| v.parse::<f64>().expect("numeric bundled data"));
+            values.push(fields.next().expect("target column"));
+            if !predictor_names.is_empty() {
+                predictors.push(fields.collect());
+            }
+        }
         Dataset {
             name: self.name,
             description: self.description,
             values,
+            predictors,
+            predictor_names,
             period: self.period,
             frequency: self.frequency,
             start: self.start,
@@ -193,4 +257,16 @@ pub fn lynx() -> Dataset {
 /// 1970. No trend or season, with a drop in level near 1898.
 pub fn nile() -> Dataset {
     bundled("nile")
+}
+
+/// Daily Capital Bikeshare demand and calendar and weather predictors.
+/// Observed weather is not known at forecast time. See [`UCI_ATTRIBUTION`].
+pub fn bike_sharing() -> Dataset {
+    bundled("bike_sharing")
+}
+
+/// Quarterly Australian beer production in megalitres, 1956 Q1 to 2010 Q2,
+/// from the second edition of *Forecasting: Principles and Practice*.
+pub fn ausbeer() -> Dataset {
+    bundled("ausbeer")
 }

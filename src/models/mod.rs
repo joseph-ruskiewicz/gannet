@@ -25,6 +25,8 @@
 //!   decomposition with any [`Forecaster`].
 //! - [`mod@backtest`] — [`fn@backtest`], which refits a model on
 //!   each cross-validation fold and scores the forecasts.
+//! - [`workflow`] — cross-validated selection, parameter grids, ensembles,
+//!   conformal intervals and target transformation pipelines.
 //! - [`baselines`] — the baselines [`fn@naive`],
 //!   [`fn@seasonal_naive`], [`fn@drift`], and [`fn@historic_average`].
 //! - [`regressors`] — [`fn@linear_regression`] (OLS),
@@ -39,13 +41,16 @@
 pub mod arima;
 pub mod backtest;
 pub mod baselines;
+pub mod classification;
 pub mod clustering;
 pub mod composite;
 pub mod croston;
 pub mod forecaster;
 pub mod holt_winters;
+pub mod multi_step;
 pub mod regressors;
 pub mod theta;
+pub mod workflow;
 
 /// Seasonal mode for [`HoltWintersOpts`], re-exported from
 /// [`transforms`](crate::transforms).
@@ -60,6 +65,7 @@ pub use backtest::{
     backtest_with_predictors,
 };
 pub use baselines::{Baseline, BaselineFit, drift, historic_average, naive, seasonal_naive};
+pub use classification::DtwKnn;
 pub use clustering::{
     KMeansFit, KMeansOpts, KMedoidsFit, KMedoidsInit, KMedoidsOpts, KShapeFit, KShapeOpts, kmeans,
     kmedoids, kshape,
@@ -67,9 +73,11 @@ pub use clustering::{
 pub use composite::{StlForecast, stl_forecast};
 pub use croston::{CrostonFit, CrostonOpts, CrostonVariant, croston};
 pub use forecaster::{ForecastInputError, ForecastResult, Forecaster};
+pub use holt_winters::ets::{EtsFit, auto_ets};
 pub use holt_winters::{
     AutoHoltWintersOpts, HoltWintersFit, HoltWintersOpts, auto_holt_winters, holt_winters,
 };
+pub use multi_step::{MultiStepFit, Strategy, multi_step};
 #[allow(deprecated)]
 pub use regressors::lag_regression_with_exog;
 pub use regressors::{
@@ -77,3 +85,7 @@ pub use regressors::{
     lag_regression_with_predictors, lasso, linear_regression, ridge,
 };
 pub use theta::{ThetaFit, ThetaOpts, dynamic_theta, theta};
+pub use workflow::{
+    Aggregation, Calibration, Comparison, Pipeline, Transform, WorkflowFit, compare_models,
+    conformal_radii, parameter_grid,
+};

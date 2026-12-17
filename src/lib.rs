@@ -91,6 +91,8 @@
 #[cfg(feature = "datasets")]
 #[cfg_attr(docsrs, doc(cfg(feature = "datasets")))]
 pub mod datasets;
+pub mod detection;
+pub use detection::{AnomalyMethod, ChangeMethod, anomaly_scores, change_points, detect_anomalies};
 pub mod diagnostics;
 pub mod error;
 pub mod metrics;
@@ -120,15 +122,17 @@ pub use error::{
 };
 #[cfg(feature = "models")]
 pub use models::{
-    ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts, AutoHoltWintersOpts, Backtest, BacktestError,
-    BacktestFold, Baseline, BaselineFit, CrostonFit, CrostonOpts, CrostonVariant,
-    ForecastInputError, ForecastResult, Forecaster, HoltWintersFit, HoltWintersOpts, KMeansFit,
-    KMeansOpts, KMedoidsFit, KMedoidsInit, KMedoidsOpts, KShapeFit, KShapeOpts, LagRegressionFit,
-    LagRegressionOpts, Penalty, RegressionFit, RegressionOpts, StlForecast, ThetaFit, ThetaOpts,
-    arima, arima_with_predictors, auto_arima, auto_holt_winters, backtest, backtest_with_intervals,
-    backtest_with_predictors, croston, drift, dynamic_theta, historic_average, holt_winters,
-    kmeans, kmedoids, kshape, lag_regression, lag_regression_with_predictors, lasso,
-    linear_regression, naive, ridge, seasonal_naive, stl_forecast, theta,
+    Aggregation, ArimaFit, ArimaMethod, ArimaOpts, AutoArimaOpts, AutoHoltWintersOpts, Backtest,
+    BacktestError, BacktestFold, Baseline, BaselineFit, Calibration, Comparison, CrostonFit,
+    CrostonOpts, CrostonVariant, DtwKnn, EtsFit, ForecastInputError, ForecastResult, Forecaster,
+    HoltWintersFit, HoltWintersOpts, KMeansFit, KMeansOpts, KMedoidsFit, KMedoidsInit,
+    KMedoidsOpts, KShapeFit, KShapeOpts, LagRegressionFit, LagRegressionOpts, MultiStepFit,
+    Penalty, Pipeline, RegressionFit, RegressionOpts, StlForecast, Strategy, ThetaFit, ThetaOpts,
+    Transform, WorkflowFit, arima, arima_with_predictors, auto_arima, auto_ets, auto_holt_winters,
+    backtest, backtest_with_intervals, backtest_with_predictors, compare_models, conformal_radii,
+    croston, drift, dynamic_theta, historic_average, holt_winters, kmeans, kmedoids, kshape,
+    lag_regression, lag_regression_with_predictors, lasso, linear_regression, multi_step, naive,
+    parameter_grid, ridge, seasonal_naive, stl_forecast, theta,
 };
 #[cfg(feature = "models")]
 #[allow(deprecated)]

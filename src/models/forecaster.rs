@@ -9,6 +9,9 @@ use crate::models::theta::ThetaFit;
 /// Invalid inputs for a forecast or backtest.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ForecastInputError {
+    /// A composed model could not produce the requested forecast.
+    #[error("{0}")]
+    Workflow(String),
     /// The tail probability must be strictly between zero and one.
     #[error("alpha must be strictly between 0 and 1")]
     InvalidAlpha,

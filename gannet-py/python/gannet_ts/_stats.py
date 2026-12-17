@@ -149,7 +149,7 @@ class MstlDecomposition:
     residual: np.ndarray
 
 
-def seasonal_decompose(y: ArrayLike, period: int, *, mode: str = "additive") -> Decomposition:
+def seasonal_decompose(y: ArrayLike, period: int, *, mode: str = "additive", missing: str = "error") -> Decomposition:
     """Classical decomposition by moving averages. Matches statsmodels'
     ``seasonal_decompose``.
 
@@ -157,7 +157,7 @@ def seasonal_decompose(y: ArrayLike, period: int, *, mode: str = "additive") -> 
     ``period // 2`` values, where the moving average has no full
     window. ``mode`` is ``"additive"`` or ``"multiplicative"``.
     """
-    return Decomposition(*_internal.seasonal_decompose(_series(y), period, mode))
+    return Decomposition(*_internal.seasonal_decompose(_series(y), period, mode, missing))
 
 
 def mstl(

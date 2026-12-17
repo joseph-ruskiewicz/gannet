@@ -1,0 +1,122 @@
+:where(.tf-toast,.tf-button_group,.tf-context_menu,.tf-menubar,.tf-carousel,.tf-item,.tf-empty,.tf-input_group,.tf-otp,.tf-input_otp,.tf-scroll_area,.tf-collapsible,.tf-typography) {
+  --tf-line:color-mix(in srgb,currentColor 22%,transparent);
+  --tf-soft:color-mix(in srgb,currentColor 7%,transparent);
+  --tf-bg:var(--background,Canvas);
+  box-sizing:border-box;
+}
+:is(.tf-toast,.tf-context_menu,.tf-carousel [data-controls],.tf-input_group) button {
+  font:inherit; color:inherit; cursor:pointer; background:transparent;
+  border:1px solid var(--tf-line); border-radius:.5rem; padding:.45rem .8rem;
+}
+:is(.tf-toast,.tf-context_menu,.tf-carousel [data-controls],.tf-input_group) button:is(:hover,:focus-visible,[aria-pressed=true],[aria-expanded=true]) {background:var(--tf-soft)}
+.tf-toast [role=status]>div:not([hidden]) {
+  position:fixed; inset:auto 1rem 1rem auto; z-index:100;
+  background:var(--tf-bg); border:1px solid var(--tf-line); border-radius:.75rem;
+  padding:.8rem; display:flex; align-items:center; gap:1rem; box-shadow:0 6px 30px #0002;
+  max-width:calc(100vw - 2rem);
+}
+.tf-slider {display:grid; grid-template-columns:1fr auto; gap:.6rem; width:100%}
+.tf-range {grid-column:1/-1; width:100%; margin:0; accent-color:currentColor}
+.tf-slider .tf-slider-labels {
+  grid-column:1/-1; position:relative; height:1rem; margin:-.35rem .5rem 0;
+  font-size:.75rem; line-height:1rem; font-variant-numeric:tabular-nums;
+  color:var(--muted-foreground, currentColor);
+}
+.tf-slider .tf-slider-labels > span {position:absolute; transform:translateX(-50%)}
+.tf-slider .tf-slider-labels:dir(rtl) > span {transform:translateX(50%)}
+.tf-otp {display:inline-grid; position:relative; min-width:0; max-width:100%}
+.tf-input_otp {
+  max-width:100%; font:1.2rem monospace; letter-spacing:.5em; text-align:center;
+  border:1px solid var(--tf-line); padding:.6rem; border-radius:.5rem; background:transparent; color:inherit;
+}
+.tf-otp-boxes:not([hidden]) {
+  display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0, 2.75rem);
+  gap:clamp(3px, 1.7vw, 8px); font:500 1.25rem/1 ui-monospace, monospace;
+}
+.tf-otp-boxes > span {
+  display:grid; place-items:center; height:3rem; box-sizing:border-box;
+  border:1px solid var(--tf-line); border-radius:.5rem; background:var(--tf-bg);
+}
+.tf-otp-boxes > span[data-empty] {color:color-mix(in srgb,currentColor 30%,transparent)}
+.tf-otp[data-ready] .tf-input_otp {
+  position:absolute; inset:0; z-index:1; width:100%; height:100%;
+  padding:0; margin:0; cursor:text; opacity:0;
+}
+.tf-range:focus-visible {
+  border-radius:.5rem; outline:1px solid var(--ring,currentColor); outline-offset:-1px;
+  box-shadow:0 0 0 2px color-mix(in srgb,var(--ring,currentColor) 15%,transparent);
+}
+.tf-input_otp:focus + .tf-otp-boxes > span[data-selected] {background:var(--tf-soft)}
+.tf-input_otp:disabled + .tf-otp-boxes {opacity:.5}
+.tf-otp[data-ready] .tf-input_otp:disabled {cursor:not-allowed}
+.tf-button_group {
+  display:inline-flex; align-items:stretch; border:1px solid var(--tf-line); border-radius:.55rem;
+  max-width:100%;
+}
+.tf-button_group {display:inline-grid; grid-auto-flow:column; grid-auto-columns:1fr; overflow:hidden}
+.tf-button_group > button {
+  font:inherit; color:inherit; cursor:pointer; background:transparent;
+  border:0; border-radius:0; padding:.45rem .8rem; min-height:2.25rem;
+}
+.tf-button_group > button+button {border-inline-start:1px solid var(--tf-line)}
+.tf-button_group > button:hover {background:var(--tf-soft)}
+.tf-button_group > button[aria-pressed=true] {background:var(--foreground,CanvasText); color:var(--tf-bg)}
+.tf-button_group > button:focus-visible {outline:2px solid currentColor; outline-offset:-4px}
+.tf-input_group {
+  display:inline-flex; align-items:center; gap:.375rem; min-width:0; max-width:100%;
+  padding-inline:.75rem; border:1px solid var(--border,var(--tf-line)); border-radius:.5rem;
+}
+.tf-input_group > span {
+  color:var(--muted-foreground,color-mix(in srgb,currentColor 70%,transparent));
+  white-space:nowrap;
+}
+.tf-input_group > input {
+  flex:1; min-width:0; min-height:calc(2.25rem - 2px); box-sizing:border-box;
+  padding:0; border:0; background:transparent; font:inherit; color:inherit;
+}
+.tf-input_otp:focus + .tf-otp-boxes > span[data-active],
+.tf-otp:not([data-ready]) .tf-input_otp:focus,
+.tf-input_group:focus-within {
+  border-color:var(--ring,currentColor);
+  outline:2px solid color-mix(in srgb,var(--ring,currentColor) 15%,transparent); outline-offset:0;
+}
+.tf-input_group > input:focus {outline:none; box-shadow:none}
+.tf-empty,.tf-item,.tf-scroll_area {width:100%; padding:1rem; border:1px solid var(--tf-line); border-radius:.7rem}
+.tf-empty {text-align:center; border-style:dashed}
+.tf-item {display:flex; justify-content:space-between; align-items:center; gap:1rem}
+:is(.tf-empty,.tf-item) p {margin:.2rem 0; font-size:.92em; opacity:.8}
+.tf-scroll_area {max-height:var(--scroll-height,10rem); overflow:auto; scrollbar-width:thin; scrollbar-color:currentColor transparent}
+.tf-collapsible {width:100%; border-block-end:1px solid var(--tf-line); padding-block:.6rem}
+.tf-collapsible summary {cursor:pointer; font-weight:600}
+.tf-collapsible[open] summary {margin-block-end:.75rem}
+.tf-aspect_ratio {width:100%; overflow:hidden}
+.tf-aspect_ratio > :is(img,video,iframe) {width:100%; height:100%; object-fit:cover}
+.tf-direction {width:100%; text-align:start}
+.tf-typography {line-height:1.65; max-width:65ch}
+.tf-typography :is(h1,h2,h3,h4) {font-weight:650; line-height:1.2; margin-block:0 .5em; letter-spacing:-.025em}
+.tf-typography h1 {font-size:2em}
+.tf-typography h2 {font-size:1.6em}
+.tf-typography h3 {font-size:1.25em}
+.tf-typography code {background:var(--tf-soft); padding:.15em .35em; border-radius:.25em}
+.tf-typography a {text-decoration:underline}
+.tf-typography blockquote {padding-inline-start:1em; border-inline-start:3px solid var(--tf-line)}
+.tf-carousel {width:100%}
+.tf-carousel [data-slides] > [hidden] {display:none!important}
+.tf-carousel [data-controls]:not([hidden]) {display:flex; align-items:center; justify-content:space-between; margin-top:.75rem}
+.tf-menubar {
+  display:inline-flex; flex-wrap:wrap; max-width:100%; gap:.125rem; padding:.25rem;
+  border:1px solid var(--tf-line); border-radius:.65rem; background:var(--tf-bg);
+}
+.tf-menubar button {
+  display:block; cursor:pointer; font:inherit; color:inherit; background:transparent;
+  border:0; border-radius:.375rem; padding:.375rem .75rem;
+}
+.tf-menubar [aria-haspopup=menu] {font-weight:500}
+.tf-menubar button:is(:hover,:focus-visible,[aria-expanded=true]) {background:var(--tf-soft)}
+.tf-menubar button:focus-visible {outline:2px solid currentColor; outline-offset:-2px}
+:is(.tf-menubar,.tf-context_menu) [role=menu] {
+  position:fixed; inset:auto; margin:0; color:inherit; background:var(--tf-bg);
+  max-height:min(70vh,25rem); overflow:auto; min-width:9rem; padding:.25rem;
+  border:1px solid var(--tf-line); border-radius:.6rem; box-shadow:0 5px 24px #0002;
+}
+:is(.tf-menubar,.tf-context_menu) [role=menu] button {display:block; width:100%; text-align:start; border:0; border-radius:.35rem}

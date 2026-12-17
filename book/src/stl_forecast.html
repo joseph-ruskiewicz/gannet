@@ -1,0 +1,51 @@
+<h1 id="stl-forecasting"><a class="header" href="#stl-forecasting">STL forecasting</a></h1>
+<p class="intro">Remove the seasonal pattern, forecast the adjusted series and restore the annual cycle.</p>
+<p><code>stl_forecast</code> pairs an STL decomposition with a forecaster of your
+choice. STL removes the seasonal pattern, the forecaster projects the
+seasonally adjusted series, and the last seasonal cycle is put back on
+top.</p>
+<div data-example="stl-forecasting">
+<pre><code class="language-rust">use gannet::{arima, stl_forecast, ArimaOpts, StlOpts};
+
+let fit = stl_forecast(&amp;y, StlOpts::new(12), |adjusted| {
+    arima(adjusted, ArimaOpts::new(1, 1, 0))
+})?;
+let next_year = fit.forecast(12);
+let with_bands = fit.forecast_with_intervals(12, 0.05);
+</code></pre>
+</div>
+<p>It lives in <code>gannet::models::composite</code> and needs the <code>models</code> feature.
+It is the counterpart of statsmodels' <code>STLForecast</code> and R's
+<code>forecast::stlm</code>.</p>
+<p>Use it when a series has a seasonal pattern that a non-seasonal model
+would miss, or one that drifts over time, which STL tracks and a fixed
+seasonal term does not.</p>
+<h2 id="choosing-the-forecaster"><a class="header" href="#choosing-the-forecaster">Choosing the forecaster</a></h2>
+<p>The third argument is any function from the adjusted series to a fitted
+model:</p>
+<div class="table-wrapper"><table><thead><tr><th>Forecaster</th><th>Call</th></tr></thead><tbody>
+<tr><td>ARIMA</td><td><code>|a| arima(a, ArimaOpts::new(p, d, q))</code></td></tr>
+<tr><td>auto ARIMA</td><td><code>|a| auto_arima(a, AutoArimaOpts::default())</code></td></tr>
+<tr><td>Exponential smoothing (ETS)</td><td><code>|a| auto_holt_winters(a, AutoHoltWintersOpts::holt())</code></td></tr>
+<tr><td>Theta</td><td><code>|a| theta(a, ThetaOpts::new())</code></td></tr>
+<tr><td>Random walk with drift</td><td><code>drift</code></td></tr>
+</tbody></table>
+</div>
+<p>The fitted model must implement the <code>Forecaster</code> trait
+(<code>gannet::models::Forecaster</code>), which <code>ArimaFit</code>, <code>HoltWintersFit</code>,
+<code>BaselineFit</code>, and <code>ThetaFit</code> do. Implement it for your own type to
+plug in another model. <code>StlForecast</code> implements it too, so a composite
+can stand in wherever a forecaster is expected.</p>
+<h2 id="what-comes-back"><a class="header" href="#what-comes-back">What comes back</a></h2>
+<p><code>StlForecast</code> holds the <code>decomposition</code>, the <code>adjusted</code> series, the
+fitted <code>model</code>, and the <code>mode</code>. <code>seasonal_forecast(steps)</code> returns the
+seasonal part of the forecast on its own.</p>
+<p>In multiplicative mode (<code>StlOpts::with_mode</code>) the adjusted series is
+<code>y / seasonal</code> and the forecast is multiplied by the seasonal pattern.</p>
+<h2 id="prediction-intervals"><a class="header" href="#prediction-intervals">Prediction intervals</a></h2>
+<p>The intervals are the model's, shifted or scaled by the seasonal
+pattern. They treat that pattern as known, so they understate the
+uncertainty a little. statsmodels makes the same simplification.</p>
+<h2 id="errors"><a class="header" href="#errors">Errors</a></h2>
+<p><code>StlForecastError::Stl</code> wraps a failed decomposition, and
+<code>StlForecastError::Model</code> wraps whatever error the forecaster returned.</p>

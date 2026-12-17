@@ -5,6 +5,7 @@
 //! - functions on NumPy arrays, wrapped by `gannet_ts/__init__.py`;
 //! - Polars expression plugins, wrapped by `gannet_ts/polars.py`.
 
+mod arrow;
 mod clustering;
 mod core;
 mod datasets;
@@ -18,6 +19,7 @@ mod expressions;
 // the system allocator is used; buffers handed to Polars carry their
 // own release callbacks, so that is safe.
 
+use crate::core::TransformBinding;
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -27,26 +29,6 @@ type Array<'py> = Bound<'py, PyArray1<f64>>;
 
 fn value_error(message: String) -> PyErr {
     PyValueError::new_err(message)
-}
-
-/// `(mean, lower, upper)` forecasts from a model chosen by `auto_arima`.
-#[pyfunction]
-fn auto_arima_forecast<'py>(
-    py: Python<'py>,
-    y: PyReadonlyArray1<'py, f64>,
-    period: u32,
-    steps: usize,
-    level: f64,
-) -> PyResult<(Array<'py>, Array<'py>, Array<'py>)> {
-    let y = y.as_slice()?;
-    let f = py
-        .detach(|| core::auto_arima_forecast(y, period, steps, level))
-        .map_err(value_error)?;
-    Ok((
-        f.mean.into_pyarray(py),
-        f.lower.into_pyarray(py),
-        f.upper.into_pyarray(py),
-    ))
 }
 
 /// `(mean, lower, upper)` forecasts that repeat the last season.
@@ -73,9 +55,13 @@ fn stl<'py>(
     py: Python<'py>,
     y: PyReadonlyArray1<'py, f64>,
     period: u32,
+    options: &str,
 ) -> PyResult<(Array<'py>, Array<'py>, Array<'py>)> {
     let y = y.as_slice()?;
-    let d = py.detach(|| core::stl(y, period)).map_err(value_error)?;
+    let opts = spec(options)?;
+    let d = py
+        .detach(|| core::stl(y, period, &opts))
+        .map_err(value_error)?;
     Ok((
         d.trend.into_pyarray(py),
         d.seasonal.into_pyarray(py),
@@ -86,8 +72,11 @@ fn stl<'py>(
 /// `(statistic, p_value, lags_used, n_obs, critical values, reject)`
 /// from an augmented Dickey-Fuller test.
 #[pyfunction]
-fn adf(y: PyReadonlyArray1<'_, f64>) -> PyResult<(f64, f64, usize, usize, [f64; 3], bool)> {
-    let r = core::adf(y.as_slice()?);
+fn adf(
+    y: PyReadonlyArray1<'_, f64>,
+    options: &str,
+) -> PyResult<(f64, f64, usize, usize, [f64; 3], bool)> {
+    let r = core::adf(y.as_slice()?, &spec(options)?).map_err(value_error)?;
     Ok((
         r.statistic,
         r.p_value,
@@ -323,6 +312,14 @@ struct FittedModel {
 
 #[pymethods]
 impl FittedModel {
+    fn ljung_box(&self, lags: usize) -> PyResult<(f64, f64, usize)> {
+        let core::Fit::Arima(fit) = &self.fit else {
+            return Err(value_error("ljung_box requires an ARIMA fit".into()));
+        };
+        let lb = fit.ljung_box(lags);
+        Ok((lb.q, lb.p_value, lb.df))
+    }
+
     /// What was estimated, by name.
     fn details<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         to_dict(py, self.fit.details())
@@ -345,9 +342,12 @@ impl FittedModel {
         py: Python<'py>,
         steps: usize,
         level: f64,
+        future_predictors: PyReadonlyArray1<'py, f64>,
+        n_predictors: usize,
     ) -> PyResult<(Array<'py>, Array<'py>, Array<'py>)> {
+        let future = columns(future_predictors.as_slice()?, n_predictors)?;
         let f = py
-            .detach(|| self.fit.forecast_at(steps, level))
+            .detach(|| self.fit.forecast_at(steps, level, &future))
             .map_err(value_error)?;
         Ok((
             f.mean.into_pyarray(py),
@@ -359,11 +359,18 @@ impl FittedModel {
 
 /// Fit the model a JSON spec names.
 #[pyfunction]
-fn fit_model(py: Python<'_>, y: PyReadonlyArray1<'_, f64>, model: &str) -> PyResult<FittedModel> {
+fn fit_model(
+    py: Python<'_>,
+    y: PyReadonlyArray1<'_, f64>,
+    model: &str,
+    predictors: PyReadonlyArray1<'_, f64>,
+    n_predictors: usize,
+) -> PyResult<FittedModel> {
     let model: core::ModelSpec = spec(model)?;
     let y = y.as_slice()?;
+    let predictors = columns(predictors.as_slice()?, n_predictors)?;
     py.detach(|| {
-        let fit = model.fit(y)?;
+        let fit = model.fit_with_predictors(y, &predictors)?;
         let fitted = fit.fitted(y.len());
         let residuals = fit.residuals(y);
         Ok(FittedModel {
@@ -487,6 +494,19 @@ fn backtest<'py>(
     ))
 }
 
+#[pyfunction]
+fn change_points(
+    py: Python<'_>,
+    y: PyReadonlyArray1<'_, f64>,
+    method: &str,
+    penalty: f64,
+    min_size: usize,
+) -> PyResult<Vec<usize>> {
+    let y = y.as_slice()?;
+    py.detach(|| core::change_points(y, method, penalty, min_size))
+        .map_err(value_error)
+}
+
 /// Apply the transform a JSON spec names. Returns the result and the
 /// lambda used (NaN when the transform has none).
 #[pyfunction]
@@ -578,10 +598,11 @@ fn seasonal_decompose<'py>(
     y: PyReadonlyArray1<'py, f64>,
     period: u32,
     mode: &str,
+    missing: &str,
 ) -> PyResult<(Array<'py>, Array<'py>, Array<'py>)> {
     let y = y.as_slice()?;
     let d = py
-        .detach(|| core::seasonal_decompose(y, period, mode))
+        .detach(|| core::seasonal_decompose(y, period, mode, missing))
         .map_err(value_error)?;
     Ok((
         d.trend.into_pyarray(py),
@@ -693,7 +714,10 @@ fn catch_batch<'py>(
 
 #[pymodule]
 fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(auto_arima_forecast, m)?)?;
+    m.add_function(wrap_pyfunction!(numeric, m)?)?;
+    m.add_function(wrap_pyfunction!(frequencies, m)?)?;
+    m.add_class::<CatchWorkspace>()?;
+    arrow::register(m)?;
     m.add_function(wrap_pyfunction!(seasonal_naive_forecast, m)?)?;
     m.add_function(wrap_pyfunction!(stl, m)?)?;
     m.add_function(wrap_pyfunction!(adf, m)?)?;
@@ -711,6 +735,7 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lag_matrix, m)?)?;
     m.add_function(wrap_pyfunction!(splits, m)?)?;
     m.add_function(wrap_pyfunction!(backtest, m)?)?;
+    m.add_function(wrap_pyfunction!(change_points, m)?)?;
     m.add_function(wrap_pyfunction!(transform, m)?)?;
     m.add_function(wrap_pyfunction!(fit_transformer, m)?)?;
     m.add_class::<Transformer>()?;
@@ -724,4 +749,52 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     datasets::register(m)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
+}
+
+#[pyfunction]
+fn numeric<'py>(
+    py: Python<'py>,
+    y: PyReadonlyArray1<'py, f64>,
+    settings: &str,
+) -> PyResult<Array<'py>> {
+    let op: core::numeric::Numeric = spec(settings)?;
+    let y = y.as_slice()?;
+    let values = py.detach(|| op.run(y)).map_err(value_error)?;
+    Ok(values.into_pyarray(py))
+}
+
+use gannet::transforms::features::catch22::{Catch22, Workspace};
+#[pyclass]
+struct CatchWorkspace(Workspace);
+#[pymethods]
+impl CatchWorkspace {
+    #[new]
+    fn new() -> Self {
+        Self(Workspace::new())
+    }
+    #[pyo3(signature=(y,extended=false,parallel=false))]
+    fn compute<'py>(
+        &mut self,
+        py: Python<'py>,
+        y: PyReadonlyArray1<'py, f64>,
+        extended: bool,
+        parallel: bool,
+    ) -> PyResult<Array<'py>> {
+        let y = y.as_slice()?;
+        let result = py.detach(|| {
+            let mut state = Catch22::with_workspace(y, &mut self.0);
+            match (extended, parallel) {
+                (true, true) => state.par_catch24().to_vec(),
+                (true, false) => state.catch24().to_vec(),
+                (false, true) => state.par_catch22().to_vec(),
+                (false, false) => state.catch22().to_vec(),
+            }
+        });
+        Ok(result.into_pyarray(py))
+    }
+}
+
+#[pyfunction]
+fn frequencies(py: Python<'_>, n: usize, fs: f64) -> Array<'_> {
+    gannet::stats::rfftfreq(n, fs).into_pyarray(py)
 }
