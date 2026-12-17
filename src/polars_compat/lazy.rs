@@ -1,4 +1,5 @@
 use super::expressions::{require_numeric, scalar};
+use super::time::{Axis, TimeExpr};
 use super::transforms::{self, Transform, transform};
 use super::{ArimaExpr, series_to_vec, values};
 use crate::{ArimaOpts, Decomposition, Missing, MstlOpts, SeasonalDecomposeOpts, StlOpts};
@@ -6,8 +7,8 @@ use crate::{DecomposeMode, Lambda, OutputDistribution, metrics};
 use polars::prelude::*;
 use std::borrow::Cow;
 
-/// Time-series operations for Polars expressions. Supply numeric observations
-/// in chronological order within each series. Periods count rows.
+/// Time-series operations for Polars expressions. Use `by` to sort observations within
+/// each series or supply them in chronological order. Periods count rows.
 ///
 /// Decompositions return a struct per observation. Use `.over([col("store")])?`
 /// to retain the original rows, or `.group_by(...).agg(...)` for a list of
@@ -39,6 +40,10 @@ use std::borrow::Cow;
 /// # Ok(()) }
 /// ```
 pub trait GannetExpr {
+    /// Order observations by a non-null key before computation. Use
+    /// `.by(col("date")).every("1d")` to check spacing as well.
+    fn by(self, key: Expr) -> TimeExpr;
+
     /// Configure an ARIMA model fitted separately to each group.
     fn arima(self, opts: ArimaOpts) -> ArimaExpr;
 
@@ -161,66 +166,58 @@ pub trait GannetExpr {
 }
 
 impl GannetExpr for Expr {
+    fn by(self, key: Expr) -> TimeExpr {
+        TimeExpr {
+            input: self,
+            axis: Some(Axis {
+                by: key,
+                every: None,
+            }),
+        }
+    }
+
     fn arima(self, opts: ArimaOpts) -> ArimaExpr {
-        ArimaExpr::new(self, opts)
+        TimeExpr::plain(self).arima(opts)
     }
 
     fn stl(self, opts: StlOpts) -> Expr {
-        decompose(self, "stl", opts.missing(), None, move |y| {
-            crate::stl(y, opts.clone()).map(components)
-        })
+        TimeExpr::plain(self).stl(opts)
     }
 
     fn mstl(self, opts: MstlOpts) -> Expr {
-        let mut periods = opts.periods().to_vec();
-        periods.sort_unstable();
-        decompose(self, "mstl", opts.missing(), Some(periods), move |y| {
-            let d = crate::mstl(y, opts.clone())?;
-            let mut columns = Vec::with_capacity(d.seasonal.len() + 2);
-            columns.push(d.trend);
-            columns.extend(d.seasonal);
-            columns.push(d.residual);
-            Ok::<_, crate::MstlError>(columns)
-        })
+        TimeExpr::plain(self).mstl(opts)
     }
 
     fn seasonal_decompose(self, opts: SeasonalDecomposeOpts) -> Expr {
-        decompose(self, "seasonal_decompose", opts.missing(), None, move |y| {
-            crate::seasonal_decompose(y, opts.clone()).map(components)
-        })
+        TimeExpr::plain(self).seasonal_decompose(opts)
     }
 
     fn center(self) -> Expr {
-        transform(self, "center", super::center)
+        TimeExpr::plain(self).center()
     }
 
     fn standardize(self) -> Expr {
-        transform(self, "standardize", super::standardize)
+        TimeExpr::plain(self).standardize()
     }
 
     fn min_max_scale(self) -> Expr {
-        transform(self, "min_max_scale", super::min_max_scale)
+        TimeExpr::plain(self).min_max_scale()
     }
 
     fn robust_scale(self) -> Expr {
-        transform(self, "robust_scale", super::robust_scale)
+        TimeExpr::plain(self).robust_scale()
     }
 
     fn quantile_transform(self, output: OutputDistribution) -> Expr {
-        transform(self, "quantile_transform", move |s| {
-            super::quantile_transform(s, output)
-        })
+        TimeExpr::plain(self).quantile_transform(output)
     }
 
     fn box_cox(self, lambda: impl Into<Lambda>) -> Expr {
-        let lambda = lambda.into();
-        transform(self, "box_cox", move |s| {
-            Ok(super::box_cox(s, lambda)?.transformed)
-        })
+        TimeExpr::plain(self).box_cox(lambda)
     }
 
     fn inv_box_cox(self, lambda: f64) -> Expr {
-        transform(self, "inv_box_cox", move |s| super::inv_box_cox(s, lambda))
+        TimeExpr::plain(self).inv_box_cox(lambda)
     }
 
     fn box_cox_lambda(self, lambda: Lambda) -> Expr {
@@ -230,16 +227,11 @@ impl GannetExpr for Expr {
     }
 
     fn yeo_johnson(self, lambda: impl Into<Lambda>) -> Expr {
-        let lambda = lambda.into();
-        transform(self, "yeo_johnson", move |s| {
-            Ok(super::yeo_johnson(s, lambda)?.transformed)
-        })
+        TimeExpr::plain(self).yeo_johnson(lambda)
     }
 
     fn inv_yeo_johnson(self, lambda: f64) -> Expr {
-        transform(self, "inv_yeo_johnson", move |s| {
-            super::inv_yeo_johnson(s, lambda)
-        })
+        TimeExpr::plain(self).inv_yeo_johnson(lambda)
     }
 
     fn yeo_johnson_lambda(self, lambda: Lambda) -> Expr {
@@ -249,60 +241,51 @@ impl GannetExpr for Expr {
     }
 
     fn transform_on(self, method: Transform, train: Expr) -> Expr {
-        method.fitted(self, train, false)
+        TimeExpr::plain(self).transform_on(method, train)
     }
 
     fn inverse_transform(self, method: Transform, reference: Expr) -> Expr {
-        method.fitted(self, reference, true)
+        TimeExpr::plain(self).inverse_transform(method, reference)
     }
 
     fn difference(self, order: usize) -> Expr {
-        transforms::difference(self, 1, order)
+        TimeExpr::plain(self).difference(order)
     }
 
     fn seasonal_difference(self, period: usize, order: usize) -> Expr {
-        transforms::difference(self, period, order)
+        TimeExpr::plain(self).seasonal_difference(period, order)
     }
 
     fn forward_fill(self) -> Expr {
-        transform(self, "forward_fill", super::forward_fill)
+        TimeExpr::plain(self).forward_fill()
     }
 
     fn backward_fill(self) -> Expr {
-        transform(self, "backward_fill", super::backward_fill)
+        TimeExpr::plain(self).backward_fill()
     }
 
     fn linear_interpolate(self) -> Expr {
-        transform(self, "linear_interpolate", super::linear_interpolate)
+        TimeExpr::plain(self).linear_interpolate()
     }
 
     fn sma(self, window: usize) -> Expr {
-        transforms::sma(self, window)
+        TimeExpr::plain(self).sma(window)
     }
 
     fn ewma(self, alpha: f64) -> Expr {
-        transform(self, "ewma", move |s| {
-            if !(alpha > 0.0 && alpha <= 1.0) {
-                return Err(polars_err!(ComputeError: "alpha must be in (0, 1]").into());
-            }
-            super::ewma(s, alpha)
-        })
+        TimeExpr::plain(self).ewma(alpha)
     }
 
     fn loess(self, span: f64, degree: u8) -> Expr {
-        transform(self, "loess", move |s| {
-            super::loess(s, span, degree, Missing::Error)
-        })
+        TimeExpr::plain(self).loess(span, degree)
     }
 
     fn detrend(self, degree: usize) -> Expr {
-        transform(self, "detrend", move |s| super::detrend(s, degree))
+        TimeExpr::plain(self).detrend(degree)
     }
 
     fn deseasonalize(self, period: u32, mode: DecomposeMode) -> Expr {
-        transform(self, "deseasonalize", move |s| {
-            super::deseasonalize(s, period, mode)
-        })
+        TimeExpr::plain(self).deseasonalize(period, mode)
     }
 
     fn mae(self, forecast: Expr) -> Expr {
@@ -395,6 +378,169 @@ impl GannetExpr for Expr {
     }
 }
 
+impl TimeExpr {
+    /// Configure an ARIMA model. A dated forecast requires `every`.
+    pub fn arima(self, opts: ArimaOpts) -> ArimaExpr {
+        ArimaExpr::new(self, opts)
+    }
+
+    /// Return `trend`, `seasonal` and `residual` as Float64 fields.
+    pub fn stl(self, opts: StlOpts) -> Expr {
+        decompose(self, "stl", opts.missing(), None, move |y| {
+            crate::stl(y, opts.clone()).map(components)
+        })
+    }
+
+    /// Return `trend`, one `seasonal_<period>` per period in ascending
+    /// order, and `residual`. Periods must be distinct.
+    pub fn mstl(self, opts: MstlOpts) -> Expr {
+        let mut periods = opts.periods().to_vec();
+        periods.sort_unstable();
+        decompose(self, "mstl", opts.missing(), Some(periods), move |y| {
+            let d = crate::mstl(y, opts.clone())?;
+            let mut columns = Vec::with_capacity(d.seasonal.len() + 2);
+            columns.push(d.trend);
+            columns.extend(d.seasonal);
+            columns.push(d.residual);
+            Ok::<_, crate::MstlError>(columns)
+        })
+    }
+
+    /// Classical decomposition. Trend and residual are NaN at the edges
+    /// where the centered moving average cannot be computed.
+    pub fn seasonal_decompose(self, opts: SeasonalDecomposeOpts) -> Expr {
+        decompose(self, "seasonal_decompose", opts.missing(), None, move |y| {
+            crate::seasonal_decompose(y, opts.clone()).map(components)
+        })
+    }
+
+    /// Subtract the group mean.
+    pub fn center(self) -> Expr {
+        transform(self, "center", super::center)
+    }
+
+    /// Subtract the mean and divide by the sample standard deviation.
+    pub fn standardize(self) -> Expr {
+        transform(self, "standardize", super::standardize)
+    }
+
+    /// Scale each group into the unit interval.
+    pub fn min_max_scale(self) -> Expr {
+        transform(self, "min_max_scale", super::min_max_scale)
+    }
+
+    /// Subtract the median and divide by the interquartile range.
+    pub fn robust_scale(self) -> Expr {
+        transform(self, "robust_scale", super::robust_scale)
+    }
+
+    /// Map empirical quantiles to a uniform or normal distribution.
+    pub fn quantile_transform(self, output: OutputDistribution) -> Expr {
+        transform(self, "quantile_transform", move |s| {
+            super::quantile_transform(s, output)
+        })
+    }
+
+    /// Apply Box-Cox with a fixed or estimated power.
+    pub fn box_cox(self, lambda: impl Into<Lambda>) -> Expr {
+        let lambda = lambda.into();
+        transform(self, "box_cox", move |s| {
+            Ok(super::box_cox(s, lambda)?.transformed)
+        })
+    }
+
+    /// Undo Box-Cox with a known power.
+    pub fn inv_box_cox(self, lambda: f64) -> Expr {
+        transform(self, "inv_box_cox", move |s| super::inv_box_cox(s, lambda))
+    }
+
+    /// Apply Yeo-Johnson with a fixed or estimated power.
+    pub fn yeo_johnson(self, lambda: impl Into<Lambda>) -> Expr {
+        let lambda = lambda.into();
+        transform(self, "yeo_johnson", move |s| {
+            Ok(super::yeo_johnson(s, lambda)?.transformed)
+        })
+    }
+
+    /// Undo Yeo-Johnson with a known power.
+    pub fn inv_yeo_johnson(self, lambda: f64) -> Expr {
+        transform(self, "inv_yeo_johnson", move |s| {
+            super::inv_yeo_johnson(s, lambda)
+        })
+    }
+
+    /// Fit on rows selected by a Boolean mask, then transform every row.
+    /// Null mask entries are false. Trend and seasonal fits require a leading block.
+    pub fn transform_on(self, method: Transform, train: Expr) -> Expr {
+        method.fitted(self, train, false)
+    }
+
+    /// Undo a transform using a reference aligned one-to-one with the time key.
+    /// The reference and values are sorted together before fitting.
+    pub fn inverse_transform(self, method: Transform, reference: Expr) -> Expr {
+        method.fitted(self, reference, true)
+    }
+
+    /// Difference at lag one, padding the first order rows with nulls.
+    pub fn difference(self, order: usize) -> Expr {
+        transforms::difference(self, 1, order)
+    }
+
+    /// Difference at the given period, padding unavailable leading values with nulls.
+    pub fn seasonal_difference(self, period: usize, order: usize) -> Expr {
+        transforms::difference(self, period, order)
+    }
+
+    /// Fill gaps from the last finite value. Leading gaps remain unchanged.
+    pub fn forward_fill(self) -> Expr {
+        transform(self, "forward_fill", super::forward_fill)
+    }
+
+    /// Fill gaps from the next finite value. Trailing gaps remain unchanged.
+    pub fn backward_fill(self) -> Expr {
+        transform(self, "backward_fill", super::backward_fill)
+    }
+
+    /// Interpolate gaps linearly, extending the nearest finite value at either end.
+    pub fn linear_interpolate(self) -> Expr {
+        transform(self, "linear_interpolate", super::linear_interpolate)
+    }
+
+    /// Centered moving average. Positions without a full window are null.
+    pub fn sma(self, window: usize) -> Expr {
+        transforms::sma(self, window)
+    }
+
+    /// Exponentially weighted moving average with smoothing factor in (0, 1].
+    pub fn ewma(self, alpha: f64) -> Expr {
+        transform(self, "ewma", move |s| {
+            if !(alpha > 0.0 && alpha <= 1.0) {
+                return Err(polars_err!(ComputeError: "alpha must be in (0, 1]").into());
+            }
+            super::ewma(s, alpha)
+        })
+    }
+
+    /// Local polynomial smoothing with degree 0, 1 or 2.
+    pub fn loess(self, span: f64, degree: u8) -> Expr {
+        transform(self, "loess", move |s| {
+            super::loess(s, span, degree, Missing::Error)
+        })
+    }
+
+    /// Remove a least-squares polynomial trend.
+    pub fn detrend(self, degree: usize) -> Expr {
+        transform(self, "detrend", move |s| super::detrend(s, degree))
+    }
+
+    /// Remove a repeating seasonal pattern.
+    pub fn deseasonalize(self, period: u32, mode: DecomposeMode) -> Expr {
+        transform(self, "deseasonalize", move |s| {
+            super::deseasonalize(s, period, mode)
+        })
+    }
+}
+
 fn components(d: Decomposition) -> Vec<Vec<f64>> {
     vec![d.trend, d.seasonal, d.residual]
 }
@@ -402,7 +548,7 @@ fn components(d: Decomposition) -> Vec<Vec<f64>> {
 // Share the field order between schema inference and execution. Polars needs
 // the schema before it has any groups, including for an empty input.
 fn decompose<E: std::fmt::Display>(
-    input: Expr,
+    input: TimeExpr,
     operation: &'static str,
     missing: Missing,
     periods: Option<Vec<u32>>,

@@ -1,4 +1,5 @@
 use super::expressions::{numeric, slices};
+use super::time::{Axis, TimeExpr, check_frequency, order_inputs};
 use crate::{ArimaOpts, arima_with_predictors};
 use polars::prelude::*;
 use std::collections::HashMap;
@@ -7,6 +8,7 @@ use std::collections::HashMap;
 #[must_use]
 pub struct ArimaExpr {
     inputs: Vec<Expr>,
+    axis: Option<Axis>,
     opts: ArimaOpts,
     future: DataFrame,
     group: Option<PlSmallStr>,
@@ -54,9 +56,10 @@ impl Schedules {
 }
 
 impl ArimaExpr {
-    pub(super) fn new(input: Expr, opts: ArimaOpts) -> Self {
+    pub(super) fn new(input: TimeExpr, opts: ArimaOpts) -> Self {
         Self {
-            inputs: vec![input],
+            inputs: vec![input.input],
+            axis: input.axis,
             opts,
             future: DataFrame::default(),
             group: None,
@@ -84,6 +87,9 @@ impl ArimaExpr {
     }
 
     /// Return a struct with step (one-based), mean, lower and upper.
+    /// With `by` and `every` the future time column replaces `step`.
+    /// History and historical predictors are sorted together. Supply future
+    /// predictors in forecast order.
     /// In a grouped aggregation each group returns a list of structs.
     pub fn forecast(self, steps: usize) -> Expr {
         let opts = self.opts;
@@ -107,9 +113,32 @@ impl ArimaExpr {
             }
             Schedules::new(self.future.column(&key)?, steps)
         });
+        // Polars can strip column names from group slices. Capture the field
+        // name before execution so the runtime struct matches its lazy schema.
+        let index_name = self.axis.as_ref().map(|axis| match &axis.by {
+            Expr::Column(name) | Expr::Alias(_, name) => name.clone(),
+            _ => "time".into(),
+        });
+        let schema_name = index_name.clone();
+        let every = self.axis.and_then(|axis| {
+            inputs.push(axis.by);
+            axis.every
+        });
         apply_multiple(
             move |columns| {
                 let future = future.as_ref().map_err(Clone::clone)?;
+                let (columns, dates) = if let Some(name) = &index_name {
+                    let (key, data) = columns.split_last_mut().unwrap();
+                    let every = every.as_deref().ok_or_else(
+                        || polars_err!(InvalidOperation: "a forecast with by requires every"),
+                    )?;
+                    order_inputs(key, data)?;
+                    let dates = check_frequency(key, every, Some(steps))?
+                        .map(|s| s.with_name(name.clone()));
+                    (data, dates)
+                } else {
+                    (columns, None)
+                };
                 let selected;
                 let (columns, future) = if let Some(index) = &schedules {
                     let (keys, history) = columns
@@ -132,7 +161,9 @@ impl ArimaExpr {
                     .try_forecast_with_intervals(steps, &slices(future)?, 0.05)
                     .map_err(|e| polars_err!(ComputeError: "{}", e))?;
                 let fields = [
-                    Series::new("step".into(), (1..=steps as u64).collect::<Vec<_>>()),
+                    dates.unwrap_or_else(|| {
+                        Series::new("step".into(), (1..=steps as u64).collect::<Vec<_>>())
+                    }),
                     Series::new("mean".into(), fc.mean),
                     Series::new("lower".into(), fc.lower),
                     Series::new("upper".into(), fc.upper),
@@ -143,11 +174,17 @@ impl ArimaExpr {
                 )
             },
             inputs,
-            |_, fields| {
+            move |_, fields| {
                 Ok(Field::new(
                     fields[0].name().clone(),
                     DataType::Struct(vec![
-                        Field::new("step".into(), DataType::UInt64),
+                        if let Some(name) = &schema_name {
+                            polars_ensure!(!matches!(name.as_str(), "mean" | "lower" | "upper"),
+                                InvalidOperation: "alias the time key to avoid a forecast field name");
+                            Field::new(name.clone(), fields.last().unwrap().dtype().clone())
+                        } else {
+                            Field::new("step".into(), DataType::UInt64)
+                        },
                         Field::new("mean".into(), DataType::Float64),
                         Field::new("lower".into(), DataType::Float64),
                         Field::new("upper".into(), DataType::Float64),

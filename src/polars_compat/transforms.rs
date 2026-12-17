@@ -1,5 +1,6 @@
 //! Whole-series operations for Polars lazy queries.
 
+use super::TimeExpr;
 use super::expressions::{numeric, require_numeric};
 use super::{PolarsCompatError, same_name, values};
 use crate::{
@@ -11,7 +12,7 @@ use polars::prelude::*;
 // These operations need an entire group, even when input and output lengths
 // match. An elementwise map could split a time series at a chunk boundary.
 pub(super) fn transform(
-    input: Expr,
+    input: TimeExpr,
     name: &'static str,
     run: impl Fn(&Series) -> Result<Series, PolarsCompatError> + Send + Sync + 'static,
 ) -> Expr {
@@ -30,7 +31,7 @@ pub(super) fn transform(
     )
 }
 
-pub(super) fn difference(input: Expr, period: usize, order: usize) -> Expr {
+pub(super) fn difference(input: TimeExpr, period: usize, order: usize) -> Expr {
     transform(input, "difference", move |s| {
         let diff = crate::seasonal_difference(&values(s)?, period, order)
             .map_err(|e| polars_err!(ComputeError: "{e}"))?;
@@ -42,7 +43,7 @@ pub(super) fn difference(input: Expr, period: usize, order: usize) -> Expr {
     })
 }
 
-pub(super) fn sma(input: Expr, window: usize) -> Expr {
+pub(super) fn sma(input: TimeExpr, window: usize) -> Expr {
     transform(input, "sma", move |s| {
         if window == 0 {
             return Err(polars_err!(ComputeError: "window must be positive").into());
@@ -112,8 +113,8 @@ impl Transform {
         })
     }
 
-    pub(super) fn fitted(self, input: Expr, reference: Expr, inverse: bool) -> Expr {
-        apply_multiple(
+    pub(super) fn fitted(self, input: TimeExpr, reference: Expr, inverse: bool) -> Expr {
+        input.apply_rows(Some(reference),
             move |columns| {
                 let s = numeric(&columns[0])?;
                 let y = s.f64()?.cont_slice()?;
@@ -136,7 +137,6 @@ impl Transform {
                     .map_err(|e| polars_err!(ComputeError: "{self:?}: {e}"))?;
                 Ok(same_name(&s, out).into_column())
             },
-            [input, reference],
             move |_, fields| {
                 require_numeric("transform", &fields[0])?;
                 if inverse {
@@ -146,7 +146,6 @@ impl Transform {
                 }
                 Ok(Field::new(fields[0].name().clone(), DataType::Float64))
             },
-            false,
         )
     }
 }

@@ -20,10 +20,42 @@ with 20 keeps all four hours in the series before exponential smoothing.
 {{#include ../../examples/polars_gaps.rs}}
 ```
 
+## Time ordering and frequency
+
+Enable `polars-lazy` and import `gannet::polars_compat::GannetExpr`.
+Call `by` before a transform, smoother, fill, decomposition or ARIMA fit.
+It orders the observations within each group and moves training masks
+and historical predictors with them. Row-wise results go back to the
+original rows. Without `by`, the expression uses the input order.
+
+```rust
+{{#include ../../examples/polars_time.rs}}
+```
+
+The first row is store A's latest day. Its change is 19 minus 13, even
+though the previous day's sale appears later in the table. Each store's
+earliest day has a null change.
+
+`by` accepts a non-null sort key. Ties keep their relative input order.
+Add `every` to check a regular Date or Datetime series. Examples include
+`15m` for fifteen minutes, `1d` for a calendar day and `1mo` for a
+calendar month. For a timezone-aware Datetime, `1d` follows local time
+across daylight saving changes, while `24h` counts elapsed hours.
+
+The interval must be positive and representable at the key's precision.
+Duplicate or missing timestamps fail the check. Insert missing rows before
+running the query if you need a regular grid. A fill expression only fills
+values on existing rows. Periods and lags still count observations.
+
+Each operation returns a regular Polars expression. For a chain on
+shuffled rows, repeat `by` for each order-sensitive operation, or sort
+the frame once. For an ordered inverse transform, supply a reference
+aligned with the same rows and time key.
+
 ## Lazy transforms and smoothing
 
 Enable `polars-lazy` and import `gannet::polars_compat::GannetExpr`.
-Put rows in time order within each series before running the query.
+Use `by` or keep rows in time order within each series.
 `.over([col("store")])?` keeps each store separate and returns values
 in the original rows. Windows and lags count rows, including gaps.
 
@@ -88,7 +120,7 @@ gannet = { version = "0.1", default-features = false, features = ["polars-lazy"]
 polars = { version = "0.54", default-features = false, features = ["lazy", "dtype-struct"] }
 ```
 
-Sort each series by time first. Periods count observations, so fill in
+Supply a time key with `by` or sort each series first. Periods count observations, so fill in
 missing timestamps before fitting. For hourly data, each site needs at
 least 336 observations to fit a weekly period of 168.
 
@@ -119,12 +151,28 @@ imputed position. A group that is too short fails the query.
 
 ## Lazy ARIMA forecasts
 
-Enable Gannet's `polars-lazy` feature and import `GannetExpr`. Sort the
-history by time before fitting. The following query returns one
+Enable Gannet's `polars-lazy` feature and import `GannetExpr`.
+The following query uses history already in time order and returns one
 row for each of the next three days.
 
 ```rust
 {{#include ../../examples/polars_forecast.rs}}
+```
+
+A forecast with `by` requires `every`. The first struct field then
+contains future timestamps in place of `step`. It uses the column name
+or alias. An unaliased computed key uses `time`.
+Each group starts one interval after its last observation. The type,
+precision and time zone match the history. Supply future predictors in
+forecast order.
+
+```rust,no_run
+let forecast = col("sales")
+    .by(col("day"))
+    .every("1d")
+    .arima(ArimaOpts::new(1, 1, 0))
+    .forecast(3);
+let out = history.lazy().group_by([col("store")]).agg([forecast]).collect()?;
 ```
 
 ### Adding predictors

@@ -2,7 +2,7 @@
 //!
 //! Enable `polars-lazy` and import `gannet::polars_compat::GannetExpr`
 //! for scaling, smoothing, gap filling, decomposition, forecasting and metrics.
-//! Sort each series by time before fitting.
+//! Use `by` to order each series and `every` to validate timestamp spacing.
 //!
 //! Thin wrappers that pull a `Series`' contiguous `f64` buffer, run the
 //! core algorithm on it, and pack the result back as a `Series` or
@@ -663,6 +663,8 @@ mod expressions;
 #[cfg(feature = "polars-lazy")]
 mod lazy;
 #[cfg(feature = "polars-lazy")]
+mod time;
+#[cfg(feature = "polars-lazy")]
 mod transforms;
 #[cfg(feature = "polars-lazy")]
 #[cfg_attr(docsrs, doc(cfg(feature = "polars-lazy")))]
@@ -670,6 +672,9 @@ pub use arima::ArimaExpr;
 #[cfg(feature = "polars-lazy")]
 #[cfg_attr(docsrs, doc(cfg(feature = "polars-lazy")))]
 pub use lazy::GannetExpr;
+#[cfg(feature = "polars-lazy")]
+#[cfg_attr(docsrs, doc(cfg(feature = "polars-lazy")))]
+pub use time::TimeExpr;
 #[cfg(feature = "polars-lazy")]
 #[cfg_attr(docsrs, doc(cfg(feature = "polars-lazy")))]
 pub use transforms::Transform;

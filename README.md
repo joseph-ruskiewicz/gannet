@@ -162,6 +162,7 @@ cargo run --no-default-features --features polars-lazy --example polars_decompos
 cargo run --no-default-features --features polars-lazy --example polars_forecast
 cargo run --no-default-features --features polars-lazy --example polars_metrics
 cargo run --no-default-features --features polars-lazy --example polars_transforms
+cargo run --no-default-features --features polars-lazy --example polars_time
 ```
 
 | Required features | [Examples](examples) | What to look for |
@@ -178,6 +179,7 @@ cargo run --no-default-features --features polars-lazy --example polars_transfor
 | `polars-lazy` | [`polars_decomposition`](examples/polars_decomposition.rs) | Separate daily and weekly demand at each site |
 | `polars-lazy` | [`polars_metrics`](examples/polars_metrics.rs) | Score forecasts per store using separate training and test rows |
 | `polars-lazy` | [`polars_transforms`](examples/polars_transforms.rs) | Fill gaps, smooth sales and fit a scaler on training rows per store |
+| `polars-lazy` | [`polars_time`](examples/polars_time.rs) | Compute daily changes for each store from shuffled observations |
 | `polars-lazy` | [`polars_forecast`](examples/polars_forecast.rs) | Forecast three days of demand and read the mean from a struct column |
 
 With default features enabled, `cargo run --features datasets --example holt_winters`
@@ -442,7 +444,12 @@ The `parts` struct contains `trend`, `seasonal_24`, `seasonal_168` and
 `.group_by([col("site")]).agg(...)` and omit `.over(...)`.
 
 For a lazy query, enable `polars-lazy` and import `gannet::polars_compat::GannetExpr`.
-Keep rows in time order within each series. The [forecast example](examples/polars_forecast.rs)
+Use `col("sales").by(col("day")).every("1d").difference(1)` to
+compute daily changes in time order and return them on the original rows.
+`by` sorts within groups. `every` checks Date or Datetime spacing and
+rejects duplicate or missing timestamps. See the [grouped example](examples/polars_time.rs).
+
+The [forecast example](examples/polars_forecast.rs)
 uses `select` to produce one row per forecast step. Each struct contains
 `step`, `mean`, `lower` and `upper`.
 

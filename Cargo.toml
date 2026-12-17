@@ -24,6 +24,7 @@ rayon = "1.12"
 realfft = { version = "3.5", optional = true }
 arrow   = { version = "59", optional = true, default-features = false }
 polars  = { version = "0.54", optional = true, default-features = false }
+polars-time = { version = "0.54", optional = true, default-features = false, features = ["timezones", "dtype-date", "dtype-datetime"] }
 
 [features]
 default = ["models", "catch22", "spectral"]
@@ -40,7 +41,7 @@ datasets = []
 # Apache Arrow and Polars adapters. Both wrap `models` routines.
 arrow   = ["models", "dep:arrow"]
 polars  = ["models", "dep:polars"]
-polars-lazy = ["polars", "polars/lazy", "polars/dtype-struct"]
+polars-lazy = ["polars", "polars/lazy", "polars/dtype-struct", "dep:polars-time"]
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -135,6 +136,10 @@ required-features = ["polars-lazy"]
 
 [[example]]
 name = "polars_transforms"
+required-features = ["polars-lazy"]
+
+[[example]]
+name = "polars_time"
 required-features = ["polars-lazy"]
 
 [[example]]

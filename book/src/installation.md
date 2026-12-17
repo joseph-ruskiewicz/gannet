@@ -24,7 +24,7 @@ functions in `gannet::stats`, the forecast metrics in
 | `catch22` | yes | `realfft` | `gannet::transforms::features::catch22`: the [catch22 / catch24](./catch22.md) feature set. |
 | `spectral` | yes | `realfft` | The [periodogram, Welch PSD, and FFT helpers](./spectral.md) in `gannet::stats`. |
 | `arrow` | no | `arrow ^59` | The [`arrow_compat`](./arrow.md) adapters (`Float64Array` / `RecordBatch` in, same out) and the SIMD batched-LOESS kernel used by `loess_batch`. Turns on `models`. |
-| `polars-lazy` | no | `polars ^0.54` | [Lazy transforms and smoothing](./polars.md#lazy-transforms-and-smoothing), [grouped decomposition](./polars.md#lazy-decomposition), [ARIMA forecasts](./polars.md#lazy-arima-forecasts) and [forecast metrics](./polars.md#forecast-metrics). Enables `polars`. |
+| `polars-lazy` | no | `polars ^0.54` | [Time ordering](./polars.md#time-ordering-and-frequency), [lazy transforms and smoothing](./polars.md#lazy-transforms-and-smoothing), [grouped decomposition](./polars.md#lazy-decomposition), [ARIMA forecasts](./polars.md#lazy-arima-forecasts) and [forecast metrics](./polars.md#forecast-metrics). Enables `polars`. |
 | `polars` | no | `polars ^0.54` | The [`polars_compat`](./polars.md) adapters (`Series` / `DataFrame` in, same out). Turns on `models`. |
 | `datasets` | no | nothing | [`gannet::datasets`](./datasets.md): small classic series and a labeled generator, compiled into the crate. |
 
@@ -64,6 +64,7 @@ cargo run --no-default-features --features polars-lazy --example polars_decompos
 cargo run --no-default-features --features polars-lazy --example polars_forecast
 cargo run --no-default-features --features polars-lazy --example polars_metrics
 cargo run --no-default-features --features polars-lazy --example polars_transforms
+cargo run --no-default-features --features polars-lazy --example polars_time
 ```
 
 For the [Holt-Winters example](https://github.com/joseph-ruskiewicz/gannet/blob/main/examples/holt_winters.rs),
