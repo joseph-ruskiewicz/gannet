@@ -1,19 +1,38 @@
 # Polars adapter
 
-Enable the `polars` feature:
+Enable `polars` and add the matching crate to use its types directly.
 
 ```toml
 gannet = { version = "0.1", features = ["polars"] }
+polars = { version = "0.54", default-features = false }
 ```
 
 Same shape as the [Arrow adapter](./arrow.md), but the input is a
 Polars `Series` or `DataFrame` and the output is too. Cost: one
 `rechunk` per call (free for single-chunk, no-null `Series`).
 
+## Fill a gap before smoothing
+
+The missing second reading falls halfway between 18 and 22. Filling it
+with 20 keeps all four hours in the series before exponential smoothing.
+
+```rust
+{{#include ../../examples/polars_gaps.rs}}
+```
+
 ## Lazy ARIMA forecasts
 
 Enable Gannet's `polars-lazy` feature and import `GannetExpr`. Sort the
-history by time before fitting. Here `history` contains weekly sales and
+history by time before fitting. The following query returns one
+row for each of the next three days.
+
+```rust
+{{#include ../../examples/polars_forecast.rs}}
+```
+
+### Adding predictors
+
+Here `history` contains weekly sales and
 two predictors. Each row of `future` gives the holiday and promotion flags
 for one upcoming week, in order.
 

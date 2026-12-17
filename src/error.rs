@@ -282,7 +282,7 @@ pub enum HoltWintersError {
     NonFinite,
 }
 
-/// Errors returned by the baseline forecasts in [`crate::models::baselines`].
+/// Errors returned by the baseline forecasts in `gannet::models::baselines`.
 #[derive(Debug, Error, PartialEq)]
 pub enum BaselineError {
     /// The series had too few samples for the method.
@@ -409,7 +409,7 @@ pub enum DescriptiveError {
     NonFiniteResult,
 }
 
-/// Errors returned by the regressions in [`crate::models::regressors`].
+/// Errors returned by the regressions in `gannet::models::regressors`.
 #[derive(Debug, Error, PartialEq)]
 pub enum RegressionError {
     /// A regressor column's length differed from the others.
@@ -489,7 +489,7 @@ pub enum DistanceError {
     InvalidGamma(f64),
 }
 
-/// Errors returned by the models in [`crate::models::clustering`].
+/// Errors returned by the models in `gannet::models::clustering`.
 #[derive(Debug, Error, PartialEq)]
 pub enum ClusteringError {
     /// A series was empty, non-finite, or the wrong length, or the

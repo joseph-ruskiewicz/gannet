@@ -1,5 +1,9 @@
 //! Polars adapters for gannet. Enabled with the `polars` feature.
 //!
+//! Enable `polars-lazy` and import `gannet::polars_compat::GannetExpr`
+//! to call `col("sales").arima(opts).forecast(steps)` in a lazy query.
+//! Sort each series by time before fitting.
+//!
 //! Thin wrappers that pull a `Series`' contiguous `f64` buffer, run the
 //! core algorithm on it, and pack the result back as a `Series` or
 //! `DataFrame`. The cost is at most one contiguous-slice extraction per
@@ -655,4 +659,5 @@ pub fn centroids_frame(centroids: &[Vec<f64>]) -> Result<DataFrame, PolarsCompat
 #[cfg(feature = "polars-lazy")]
 mod arima;
 #[cfg(feature = "polars-lazy")]
+#[cfg_attr(docsrs, doc(cfg(feature = "polars-lazy")))]
 pub use arima::{ArimaExpr, GannetExpr};

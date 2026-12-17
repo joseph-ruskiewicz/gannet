@@ -45,6 +45,7 @@ Everything ships in one crate, and Cargo features choose the parts:
 | `spectral` | yes | `gannet::stats` | Periodogram, Welch PSD, and FFT helpers. Pulls in `realfft`. |
 | `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `models`. |
 | `polars` | no | `gannet::polars_compat` | Polars adapters. Turns on `models`. |
+| `polars-lazy` | no | `gannet::polars_compat::GannetExpr` | Lazy ARIMA forecasts in Polars queries. Enables `polars` and `models`. |
 | `datasets` | no | `gannet::datasets` | Small classic series (AirPassengers, CO2, sunspots, lynx, Nile) and a labeled generator, compiled into the crate. |
 
 `gannet::transforms` (scalers, power transforms, differencing, LOESS,
@@ -69,7 +70,7 @@ use gannet::{stl, StlOpts};
 
 fn main() {
     // 12 years of monthly data (n = 144, period = 12).
-    let y: Vec<f64> = monthly_series();
+    let y: Vec<_> = (0..144).map(|i| 10.0 + i as f64 * 0.2 + (i % 12) as f64).collect();
 
     let d = stl(&y, StlOpts::new(12)).unwrap();
     // d.trend, d.seasonal, d.residual each have length n=144.
@@ -78,7 +79,6 @@ fn main() {
     println!("first trend value: {:.2}", d.trend[0]);
     println!("january seasonality: {:.2}", d.seasonal[0]);
 }
-# fn monthly_series() -> Vec<f64> { vec![0.0; 144] }
 ```
 
 Common options are set with `with_*` builder methods. For example, robust STL on
@@ -146,29 +146,37 @@ let labels = fit.predict(&new_series)?;
 
 ## Examples
 
-Runnable examples live in [`examples/`](examples). Three of them use
-the bundled series and need the `datasets` feature:
+Run these commands from the repository root. Each command disables the
+default features to show the smallest build for that example. Cargo
+enables dependencies of the selected feature automatically.
 
 ```sh
-cargo run --release --features datasets --example decomposition
-cargo run --release --example arima_workflow
+cargo run --no-default-features --example stationarity
+cargo run --no-default-features --features models --example arima_workflow
+cargo run --no-default-features --features catch22 --example catch22_features
+cargo run --no-default-features --features spectral --example spectral_cycle
+cargo run --no-default-features --features datasets --example decomposition
+cargo run --no-default-features --features arrow --example arrow_loess
+cargo run --no-default-features --features polars --example polars_gaps
+cargo run --no-default-features --features polars-lazy --example polars_forecast
 ```
 
-| Example | Shows | Data |
+| Required features | [Examples](examples) | What to look for |
 | --- | --- | --- |
-| `decomposition` | `seasonal_decompose` and STL, additive and multiplicative | CO2, AirPassengers |
-| `holt_winters` | Simple, Holt, and seasonal exponential smoothing | AirPassengers |
-| `box_cox_workflow` | Choosing λ, a SARIMA fit, and back-transformed intervals | AirPassengers |
-| `arima_workflow` | Fit, diagnose, forecast, then `auto_arima` | simulated |
-| `arimax` | ARIMA with outside predictors | simulated |
-| `stationarity` | KPSS, `ndiffs`, and `nsdiffs` | simulated |
-| `loess_smoothing` | LOESS spans and degrees against a known curve | simulated |
-| `catch22_features` | catch22 fingerprints of four kinds of signal | simulated |
-| `distances` | DTW, soft-DTW, SBD, and LB_Keogh | simulated |
-| `clustering` | k-means, k-Shape, k-medoids, silhouette, DBA | simulated |
-| `standard_scaler`, `min_max_scaler` | Fit, transform, and invert a scaler | small arrays |
+| None | `stationarity`, `loess_smoothing`, `distances` | Differencing decisions, smoother settings and distances between signals |
+| None | `standard_scaler`, `min_max_scaler` | Fit a scaler and invert the transformation |
+| `models` | `arima_workflow`, `arimax`, `clustering` | Model diagnostics, external predictors and clustering by shape |
+| `catch22` | `catch22_features` | Compare fingerprints of four simulated signals |
+| `spectral` | [`spectral_cycle`](examples/spectral_cycle.rs) | Recover a 24-hour cycle and check the inverse FFT |
+| `datasets` | `decomposition` | Compare classical decomposition and STL on CO2 and AirPassengers |
+| `models,datasets` | `holt_winters`, `box_cox_workflow` | Forecast AirPassengers and back-transform prediction intervals |
+| `arrow` | [`arrow_loess`](examples/arrow_loess.rs) | Smooth two sensor columns while preserving the record batch schema |
+| `polars` | [`polars_gaps`](examples/polars_gaps.rs) | Interpolate a missing reading before exponential smoothing |
+| `polars-lazy` | [`polars_forecast`](examples/polars_forecast.rs) | Forecast three days of demand and read the mean from a struct column |
 
-The `bench_*` examples are the benchmarks behind the tables below.
+With default features enabled, `cargo run --features datasets --example holt_winters`
+includes both `models` and `datasets`. The `bench_*` examples reproduce the
+benchmarks below.
 
 ### Datasets
 
@@ -282,13 +290,17 @@ Cylinder-Bell-Funnel set for clustering. See the
 Enable the `arrow` feature:
 
 ```toml
-gannet = { version = "...", features = ["arrow"] }
+gannet = { version = "0.1", features = ["arrow"] }
+arrow = { version = "59", default-features = false }
 ```
 
 ```rust
 use gannet::arrow_compat;
 use gannet::StlOpts;
 
+let series = arrow::array::Float64Array::from_iter_values(
+    (0..72).map(|i| 10.0 + (i % 12) as f64),
+);
 let smoothed = arrow_compat::loess(&series, 0.3, 1)?;
 let decomp   = arrow_compat::stl(&series, StlOpts::new(12))?;
 // decomp is a RecordBatch with `trend | seasonal | residual` columns —
@@ -330,7 +342,8 @@ compile time, binary size, or dependency graph.
 Enable the `polars` feature:
 
 ```toml
-gannet = { version = "...", features = ["polars"] }
+gannet = { version = "0.1", features = ["polars"] }
+polars = { version = "0.54", default-features = false }
 ```
 
 ```rust
@@ -338,12 +351,12 @@ use gannet::polars_compat;
 use gannet::{StlOpts, Missing};
 use polars::prelude::*;
 
-let y_series: Series = /* ... */;
+let y_series = Series::new("sales".into(), (0..72).map(|i| 10.0 + (i % 12) as f64).collect::<Vec<_>>());
 
 let smoothed: Series = polars_compat::loess(&y_series, 0.3, 1, Missing::Error)?;
 let decomp = polars_compat::stl(&y_series, StlOpts::new(12))?;
 // decomp.trend, decomp.seasonal, decomp.residual are each a Series of
-// length s.len() (PolarsDecomposition struct).
+// length y_series.len() (PolarsDecomposition struct).
 ```
 
 Multi-series workloads use `loess_batch` / `stl_batch` /
@@ -399,6 +412,19 @@ let decomp = polars_compat::stl_batch(
 When both `polars` and `arrow` features are on, `loess_batch` routes
 through the shared SIMD batched-LOESS kernel; with just `polars`, it
 falls back to rayon-over-columns scalar LOESS.
+
+### Lazy ARIMA forecasts
+
+For a lazy query, enable `polars-lazy` and import `gannet::polars_compat::GannetExpr`.
+Keep rows in time order within each series. The [forecast example](examples/polars_forecast.rs)
+uses `select` to produce one row per forecast step. Each struct contains
+`step`, `mean`, `lower` and `upper`.
+
+```toml
+[dependencies]
+gannet = { version = "0.1", default-features = false, features = ["polars-lazy"] }
+polars = { version = "0.54", default-features = false, features = ["lazy", "dtype-struct"] }
+```
 
 ## statsmodels parity
 

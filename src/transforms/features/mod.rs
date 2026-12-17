@@ -2,7 +2,7 @@
 //! set of numbers, for classification, clustering, or screening many
 //! series at once.
 //!
-//! - [`catch22`] computes the 22 canonical time-series features of Lubba
+//! - `catch22` computes the 22 canonical time-series features of Lubba
 //!   et al. 2019, plus the two catch24 extras. Needs the `catch22` Cargo
 //!   feature, which is on by default.
 //!

@@ -25,39 +25,13 @@
 //!     multi-seasonal [`fn@mstl`], the classical
 //!     [`fn@seasonal_decompose`], and the [`Deseasonalizer`] and
 //!     [`Detrender`] that remove one component and put it back.
-//!   - [`transforms::features`] — feature extraction:
-//!     [`transforms::features::catch22`], 22 canonical time-series
-//!     features (Lubba et al. 2019) verified against the canonical C
-//!     kernel, and builders for trend, seasonal-dummy, Fourier, and
-//!     lag ([`fn@lag_matrix`]) regressor columns.
-//! - [`models`] — forecasting models:
-//!   - [`mod@models::arima`] — [`fn@arima`], [`fn@arima_with_predictors`],
-//!     [`fn@auto_arima`], with
-//!     [`ArimaFit::forecast`](models::arima::ArimaFit::forecast) and
-//!     prediction intervals.
-//!   - [`mod@models::holt_winters`] — [`fn@holt_winters`] and
-//!     [`fn@auto_holt_winters`], which estimates the smoothing parameters, with multi-step
-//!     [`HoltWintersFit::forecast`](models::holt_winters::HoltWintersFit::forecast).
-//!   - [`mod@models::theta`] — [`fn@theta`] and [`fn@dynamic_theta`], the
-//!     Theta method and its dynamic variant.
-//!   - [`mod@models::croston`] — [`fn@croston`] for intermittent demand,
-//!     in the classic, SBA, and TSB forms.
-//!   - [`models::composite`] — [`fn@stl_forecast`], which pairs an STL
-//!     decomposition with any [`Forecaster`].
-//!   - [`mod@models::backtest`] — [`fn@backtest`], which refits a model on
-//!     each cross-validation fold and scores the forecasts.
-//!   - [`models::baselines`] — the baselines [`fn@naive`],
-//!     [`fn@seasonal_naive`], [`fn@drift`], and [`fn@historic_average`].
-//!   - [`models::regressors`] — [`fn@linear_regression`] (OLS),
-//!     [`fn@ridge`], and [`fn@lasso`], and [`fn@lag_regression`],
-//!     which regresses a series on its own lags, rolling means, and
-//!     seasonal terms and forecasts recursively.
-//!   - [`models::clustering`] — time-series clustering: [`fn@kmeans`]
-//!     under Euclidean, DTW (with DTW barycenter averaging), or
-//!     soft-DTW, [`fn@kshape`], and [`fn@kmedoids`], with silhouette
-//!     and adjusted Rand scores.
+//!   - [`transforms::features`] — trend, seasonal-dummy, Fourier, and
+//!     lag ([`fn@lag_matrix`]) regressor columns. The `catch22` feature
+//!     adds canonical catch22 and catch24 signal summaries.
+//! - `models` — forecasting, regression, backtesting and clustering.
+//!   Enable the `models` feature for these APIs.
 //! - [`stats`] — moments, quantiles, and rolling windows; `acf`, `pacf`,
-//!   and `ccf`; the periodogram and Welch PSD; and the elastic
+//!   and `ccf`; optional spectra (`spectral`); and the elastic
 //!   distances DTW, soft-DTW, and the shape-based distance.
 //! - [`metrics`] — forecast accuracy: MAE, RMSE, MAPE, sMAPE, MASE,
 //!   RMSSE, and pinball loss.
@@ -79,36 +53,33 @@
 //!
 //! | Feature | Default | Enables |
 //! | --- | --- | --- |
-//! | `models` | yes | [`models`] and its re-exports at the crate root |
-//! | `catch22` | yes | [`transforms::features::catch22`], and the `realfft` dependency |
-//! | `spectral` | yes | The periodogram, Welch PSD, and FFT helpers in [`stats`], and the `realfft` dependency |
-//! | `arrow` | no | [`arrow_compat`]: Apache Arrow `Float64Array` / `RecordBatch` in, same out. Turns on `models`. |
-//! | `polars` | no | [`polars_compat`]: Polars `Series` / `DataFrame` adapters. Turns on `models`. With `arrow`, batched LOESS routes through a shared SIMD kernel. |
+//! | `models` | yes | Forecasting and clustering in `gannet::models`, also re-exported at the crate root |
+//! | `catch22` | yes | `transforms::features::catch22` and the `realfft` dependency |
+//! | `spectral` | yes | Periodogram, Welch PSD and FFT helpers in [`stats`] via `realfft` and native kernels |
+//! | `datasets` | no | Classic series and a labeled generator in `gannet::datasets` |
+//! | `arrow` | no | `arrow_compat` for Arrow 59 arrays and record batches. Enables `models`. |
+//! | `polars` | no | `polars_compat` for Polars 0.54 series and frames. Enables `models`. |
+//! | `polars-lazy` | no | `polars_compat::GannetExpr` for lazy ARIMA forecasts. Enables `polars`. |
+//!
+//! To use only the core modules and spectrum analysis, add this dependency
+//! to your `Cargo.toml` under `[dependencies]`.
 //!
 //! ```toml
-//! gannet = { version = "0.1", default-features = false, features = ["catch22"] }
+//! gannet = { version = "0.1", default-features = false, features = ["spectral"] }
 //! ```
 //!
 //! # Quick start
 //!
-//! ```no_run
-//! # #[cfg(feature = "models")] {
+//! STL works with all default features disabled. This example decomposes
+//! six years of monthly observations and checks the first month.
+//!
+//! ```
 //! use gannet::{stl, StlOpts};
 //!
-//! let y: Vec<f64> = vec![/* monthly observations, period 12 */];
+//! let y: Vec<_> = (0..72).map(|i| 10.0 + i as f64 * 0.2 + (i % 12) as f64).collect();
 //! let d = stl(&y, StlOpts::new(12)).unwrap();
-//! // y[i] ≈ d.trend[i] + d.seasonal[i] + d.residual[i]
-//! # }
-//! ```
-//!
-//! ```no_run
-//! # #[cfg(feature = "models")] {
-//! use gannet::{arima, ArimaOpts};
-//!
-//! let y: Vec<f64> = vec![/* ... */];
-//! let fit = arima(&y, ArimaOpts::new(1, 1, 1)).unwrap();
-//! let forecast = fit.forecast(12);
-//! # }
+//! let first = d.trend[0] + d.seasonal[0] + d.residual[0];
+//! assert!((first - y[0]).abs() < 1e-10);
 //! ```
 //!
 //! See the [user guide](https://gannet-ts.dev/) for

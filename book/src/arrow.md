@@ -1,9 +1,10 @@
 # Apache Arrow adapter
 
-Enable the `arrow` feature:
+Enable `arrow` and add the matching crate to use its types directly.
 
 ```toml
 gannet = { version = "0.1", features = ["arrow"] }
+arrow = { version = "59", default-features = false }
 ```
 
 The adapter is a thin wrapper around the core routines: pulls the
@@ -29,6 +30,14 @@ let decomp   = arrow_compat::stl(&series, StlOpts::new(12))?;
 ```
 
 ## Batched (multi-column)
+
+A sensor reading jumps from 11 to 15 and back to 13. Smoothing the
+two columns together brings that reading down to about 13.01 while
+keeping the sensor names and row count.
+
+```rust
+{{#include ../../examples/arrow_loess.rs}}
+```
 
 `loess_batch`, `stl_batch`, and `seasonal_decompose_batch` apply the
 same operation to every column of a `RecordBatch` in parallel (rayon

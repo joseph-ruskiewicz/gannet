@@ -1065,7 +1065,7 @@ impl Xcorr {
 /// SBD does not remove a level offset. Standardise the series first
 /// (see [`standardize`](crate::transforms::standardize)) unless the
 /// level is part of what you want compared.
-/// [`kshape`](crate::models::clustering::kshape) does this itself.
+/// `kshape` does this itself.
 ///
 /// If either series is all zeros there is no shape to compare, and the
 /// distance is `1`.
@@ -1159,12 +1159,12 @@ fn max_len(a: &[&[f64]]) -> usize {
 ///
 /// Row `i`, column `j` is the distance between `series[i]` and
 /// `series[j]`. Each pair is computed once, in parallel. Pass the result
-/// to [`kmedoids_precomputed`](crate::models::clustering::kmedoids_precomputed)
-/// or [`silhouette_score`](crate::models::clustering::silhouette_score).
+/// to `kmedoids_precomputed`
+/// or `silhouette_score`.
 ///
 /// Under [`Metric::SoftDtw`] the diagonal holds `soft_dtw(x, x)`, which
 /// is not zero, and entries can be negative. Those two functions reject
-/// such a matrix. [`kmedoids`](crate::models::clustering::kmedoids)
+/// such a matrix. `kmedoids`
 /// handles soft-DTW itself.
 ///
 /// ```

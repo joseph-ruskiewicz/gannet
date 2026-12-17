@@ -361,7 +361,7 @@ pub fn try_pinball_loss(
 /// predicting the mean of `actual`, and it goes negative for anything
 /// worse than that. It has no units.
 ///
-/// On training data from [`linear_regression`](crate::linear_regression)
+/// On training data from `linear_regression`
 /// with an intercept, this equals the fit's `r_squared`. Use this
 /// function to score predictions on data the model hasn't seen.
 ///
@@ -422,7 +422,7 @@ fn check_interval(
 /// about width on its own, so read it next to [`winkler_score`].
 ///
 /// `lower` and `upper` are the fields of that name on a
-/// [`ForecastResult`](crate::models::ForecastResult).
+/// `ForecastResult`.
 ///
 /// # Panics
 ///

@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'book/**'
+      - 'examples/arrow_loess.rs'
+      - 'examples/polars_forecast.rs'
+      - 'examples/polars_gaps.rs'
+      - 'examples/spectral_cycle.rs'
       - '.github/workflows/book.yml'
   workflow_dispatch:
 

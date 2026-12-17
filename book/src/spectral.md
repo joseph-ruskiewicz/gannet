@@ -11,13 +11,12 @@ scaling, so the PSD integrates to the variance of the series.
 
 ## Periodogram
 
-```rust,no_run
-use gannet::stats::periodogram;
+A week of hourly readings contains seven daily cycles. The strongest
+peak should be at 1/24 cycles per hour. The inverse FFT check uses the
+original number of readings.
 
-let psd = periodogram(&y, 1.0);   // fs = 1: cycles per observation
-if let Some((freq, _power)) = psd.peak() {
-    println!("strongest cycle: every {:.1} observations", 1.0 / freq);
-}
+```rust
+{{#include ../../examples/spectral_cycle.rs}}
 ```
 
 `periodogram(y, fs)` removes the mean and runs one FFT. It returns a

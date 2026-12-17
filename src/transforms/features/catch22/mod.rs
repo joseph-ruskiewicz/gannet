@@ -6,7 +6,7 @@
 //! ([pycatch22](https://github.com/DynamicsAndNeuralSystems/pycatch22))
 //! to about `1e-6` relative tolerance on the committed reference inputs.
 //!
-//! ```ignore
+//! ```
 //! use gannet::transforms::features::catch22::catch22_named;
 //!
 //! let y: Vec<f64> = (0..200).map(|i| (i as f64).sin()).collect();

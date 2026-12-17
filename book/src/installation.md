@@ -45,6 +45,28 @@ gannet = { version = "0.1", features = ["arrow", "polars"] }
 When **both** are enabled, `polars_compat::loess_batch` routes through
 the shared SIMD kernel instead of the scalar rayon fallback.
 
+## Run one example per feature
+
+From a checkout of the [Gannet repository](https://github.com/joseph-ruskiewicz/gannet),
+run an example with only its required features. For example, `spectral_cycle`
+finds a daily cycle in hourly observations, and `polars_forecast` returns
+three rows of forecast values.
+
+```sh
+cargo run --no-default-features --example stationarity
+cargo run --no-default-features --features models --example arima_workflow
+cargo run --no-default-features --features catch22 --example catch22_features
+cargo run --no-default-features --features spectral --example spectral_cycle
+cargo run --no-default-features --features datasets --example decomposition
+cargo run --no-default-features --features arrow --example arrow_loess
+cargo run --no-default-features --features polars --example polars_gaps
+cargo run --no-default-features --features polars-lazy --example polars_forecast
+```
+
+For the [Holt-Winters example](https://github.com/joseph-ruskiewicz/gannet/blob/main/examples/holt_winters.rs),
+enable both `models` and `datasets` with
+`cargo run --no-default-features --features models,datasets --example holt_winters`.
+
 ## Toolchain
 
 The development version uses Rust 2024. The minimum supported Rust

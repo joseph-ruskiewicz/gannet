@@ -58,10 +58,6 @@ name = "arimax"
 required-features = ["models"]
 
 [[example]]
-name = "bench"
-required-features = ["models"]
-
-[[example]]
 name = "bench_arima"
 required-features = ["models"]
 
@@ -111,15 +107,27 @@ required-features = ["catch22"]
 
 [[example]]
 name = "decomposition"
-required-features = ["models", "datasets"]
+required-features = ["datasets"]
 
 [[example]]
 name = "holt_winters"
 required-features = ["models", "datasets"]
 
 [[example]]
-name = "stationarity"
-required-features = ["models"]
+name = "spectral_cycle"
+required-features = ["spectral"]
+
+[[example]]
+name = "arrow_loess"
+required-features = ["arrow"]
+
+[[example]]
+name = "polars_gaps"
+required-features = ["polars"]
+
+[[example]]
+name = "polars_forecast"
+required-features = ["polars-lazy"]
 
 [package.metadata.docs.rs]
 all-features = true

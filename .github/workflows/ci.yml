@@ -101,10 +101,22 @@ jobs:
       - name: Clippy, bindings
         working-directory: gannet-py
         run: cargo clippy --all-targets --all-features -- -D warnings
-      - name: Docs
+      - name: Check documentation and examples with isolated features
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --all-features
+        run: |
+          for features in "" models catch22 spectral datasets arrow polars polars-lazy; do
+            cargo doc --no-deps --no-default-features --features "$features"
+            cargo check --examples --no-default-features --features "$features"
+          done
+          cargo check --examples --no-default-features --features models,datasets
+          cargo check --examples --no-default-features --features models,spectral
+      - name: Check default and full documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --no-deps
+          cargo doc --no-deps --all-features
 
   fingerprint:
     name: fingerprint (${{ matrix.os }})
