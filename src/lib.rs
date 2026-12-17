@@ -59,7 +59,7 @@
 //! | `datasets` | no | Classic series and a labeled generator in `gannet::datasets` |
 //! | `arrow` | no | `arrow_compat` for Arrow 59 arrays and record batches. Enables `models`. |
 //! | `polars` | no | `polars_compat` for Polars 0.54 series and frames. Enables `models`. |
-//! | `polars-lazy` | no | `polars_compat::GannetExpr` for forecast metrics, lazy decomposition and ARIMA forecasts. Enables `polars`. |
+//! | `polars-lazy` | no | `polars_compat::GannetExpr` for transforms, smoothing, gap filling, forecast metrics, decomposition and ARIMA forecasts. Enables `polars`. |
 //!
 //! To use only the core modules and spectrum analysis, add this dependency
 //! to your `Cargo.toml` under `[dependencies]`.

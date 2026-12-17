@@ -50,7 +50,7 @@ impl Detrender {
     /// the fit to be solved in double precision.
     pub fn fit(y: &[f64], degree: usize) -> Result<Self, DetrendError> {
         let n = y.len();
-        let p = degree + 1;
+        let p = degree.saturating_add(1);
         let n_finite = y.iter().filter(|v| v.is_finite()).count();
         if n_finite < p {
             return Err(DetrendError::TooFewObservations {

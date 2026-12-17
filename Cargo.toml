@@ -134,6 +134,10 @@ name = "polars_metrics"
 required-features = ["polars-lazy"]
 
 [[example]]
+name = "polars_transforms"
+required-features = ["polars-lazy"]
+
+[[example]]
 name = "polars_forecast"
 required-features = ["polars-lazy"]
 

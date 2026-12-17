@@ -20,6 +20,63 @@ with 20 keeps all four hours in the series before exponential smoothing.
 {{#include ../../examples/polars_gaps.rs}}
 ```
 
+## Lazy transforms and smoothing
+
+Enable `polars-lazy` and import `gannet::polars_compat::GannetExpr`.
+Put rows in time order within each series before running the query.
+`.over([col("store")])?` keeps each store separate and returns values
+in the original rows. Windows and lags count rows, including gaps.
+
+```rust
+{{#include ../../examples/polars_transforms.rs}}
+```
+
+Store A has sales of 2, a gap, 4 and 8. Forward filling gives 2, 2, 4
+and 8. Exponential smoothing with `alpha = 0.5` gives 2, 2, 3 and 5.5.
+The scaler learns the range 2 to 4 from the first three rows, so the
+held-out 8 scales to 3. Values outside the training range can fall
+outside the unit interval.
+
+| Task | Methods |
+| --- | --- |
+| Fill nulls and non-finite values | `forward_fill`, `backward_fill`, `linear_interpolate` |
+| Smooth a series | `sma(window)`, `ewma(alpha)`, `loess(span, degree)` |
+| Change scale | `center`, `standardize`, `min_max_scale`, `robust_scale`, `quantile_transform` |
+| Apply or undo a power transform | `box_cox`, `inv_box_cox`, `yeo_johnson`, `inv_yeo_johnson` |
+| Remove a trend or seasonal pattern | `detrend(degree)`, `deseasonalize(period, mode)` |
+| Compute changes | `difference(order)`, `seasonal_difference(period, order)` |
+
+These methods return Float64 values and keep the input name unless you
+use `alias`. For one estimated power per group, use `box_cox_lambda`
+or `yeo_johnson_lambda` with `gannet::Lambda::Mle`.
+
+Fill nulls before other transforms. Forward fill leaves leading gaps
+and backward fill leaves trailing gaps. Linear interpolation extends
+the nearest finite value at each end. Backward filling, interpolation
+and centered smoothing can use future observations. Use forward fill
+and EWMA for one-sided smoothing. EWMA requires `0 < alpha <= 1`.
+`gannet::transforms::smoothing` provides `alpha_from_span` and
+`alpha_from_half_life`.
+
+Differencing pads unavailable leading rows with nulls. A centered SMA
+requires a positive window and leaves `window / 2` nulls at each end.
+A window wider than the group gives all nulls.
+
+### Fit on training rows
+
+`transform_on` treats null mask entries as false. Each group needs at
+least one training row. Detrending and deseasonalizing require a
+contiguous training prefix because they use row positions. To undo a
+fit, supply the same original training values as a reference. For
+time-dependent transforms, start the series at the same row as the fit.
+
+```rust,ignore
+let method = Transform::Standardize;
+let scaled = col("sales").transform_on(method, col("train"));
+let restored = scaled.inverse_transform(method, col("sales").filter(col("train")));
+let out = sales.lazy().select([restored.over([col("store")])?]).collect()?;
+```
+
 ## Lazy decomposition
 
 Enable `polars-lazy` for the `GannetExpr` methods. Each expression

@@ -10,6 +10,7 @@ on:
       - 'examples/polars_forecast.rs'
       - 'examples/polars_gaps.rs'
       - 'examples/polars_metrics.rs'
+      - 'examples/polars_transforms.rs'
       - 'examples/spectral_cycle.rs'
       - '.github/workflows/book.yml'
   workflow_dispatch:

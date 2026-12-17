@@ -1,7 +1,8 @@
 use super::expressions::{require_numeric, scalar};
+use super::transforms::{self, Transform, transform};
 use super::{ArimaExpr, series_to_vec, values};
-use crate::metrics;
 use crate::{ArimaOpts, Decomposition, Missing, MstlOpts, SeasonalDecomposeOpts, StlOpts};
+use crate::{DecomposeMode, Lambda, OutputDistribution, metrics};
 use polars::prelude::*;
 use std::borrow::Cow;
 
@@ -51,6 +52,77 @@ pub trait GannetExpr {
     /// Classical decomposition. Trend and residual are NaN at the edges
     /// where the centered moving average cannot be computed.
     fn seasonal_decompose(self, opts: SeasonalDecomposeOpts) -> Expr;
+
+    /// Subtract the group mean.
+    fn center(self) -> Expr;
+
+    /// Subtract the mean and divide by the sample standard deviation.
+    fn standardize(self) -> Expr;
+
+    /// Scale each group into the unit interval.
+    fn min_max_scale(self) -> Expr;
+
+    /// Subtract the median and divide by the interquartile range.
+    fn robust_scale(self) -> Expr;
+
+    /// Map empirical quantiles to a uniform or normal distribution.
+    fn quantile_transform(self, output: OutputDistribution) -> Expr;
+
+    /// Apply Box-Cox with a fixed or estimated power.
+    fn box_cox(self, lambda: impl Into<Lambda>) -> Expr;
+
+    /// Undo Box-Cox with a known power.
+    fn inv_box_cox(self, lambda: f64) -> Expr;
+
+    /// Return the fitted Box-Cox power as one Float64 per group.
+    fn box_cox_lambda(self, lambda: Lambda) -> Expr;
+
+    /// Apply Yeo-Johnson with a fixed or estimated power.
+    fn yeo_johnson(self, lambda: impl Into<Lambda>) -> Expr;
+
+    /// Undo Yeo-Johnson with a known power.
+    fn inv_yeo_johnson(self, lambda: f64) -> Expr;
+
+    /// Return the fitted Yeo-Johnson power as one Float64 per group.
+    fn yeo_johnson_lambda(self, lambda: Lambda) -> Expr;
+
+    /// Fit on rows selected by a Boolean mask, then transform every row.
+    /// Null mask entries are false. Trend and seasonal fits require a leading block.
+    fn transform_on(self, method: Transform, train: Expr) -> Expr;
+
+    /// Fit on the reference expression and undo the transform. Pass a filtered
+    /// reference to reuse training rows. Time-dependent transforms start at row zero.
+    fn inverse_transform(self, method: Transform, reference: Expr) -> Expr;
+
+    /// Difference at lag one, padding the first order rows with nulls.
+    fn difference(self, order: usize) -> Expr;
+
+    /// Difference at the given period, padding unavailable leading values with nulls.
+    fn seasonal_difference(self, period: usize, order: usize) -> Expr;
+
+    /// Fill gaps from the last finite value. Leading gaps remain unchanged.
+    fn forward_fill(self) -> Expr;
+
+    /// Fill gaps from the next finite value. Trailing gaps remain unchanged.
+    fn backward_fill(self) -> Expr;
+
+    /// Interpolate gaps linearly, extending the nearest finite value at either end.
+    fn linear_interpolate(self) -> Expr;
+
+    /// Centered moving average. Positions without a full window are null.
+    fn sma(self, window: usize) -> Expr;
+
+    /// Exponentially weighted moving average with smoothing factor in (0, 1].
+    fn ewma(self, alpha: f64) -> Expr;
+
+    /// Local polynomial smoothing with degree 0, 1 or 2.
+    fn loess(self, span: f64, degree: u8) -> Expr;
+
+    /// Remove a least-squares polynomial trend.
+    fn detrend(self, degree: usize) -> Expr;
+
+    /// Remove a repeating seasonal pattern.
+    fn deseasonalize(self, period: u32, mode: DecomposeMode) -> Expr;
 
     /// Mean absolute error in the units of the observations.
     fn mae(self, forecast: Expr) -> Expr;
@@ -115,6 +187,121 @@ impl GannetExpr for Expr {
     fn seasonal_decompose(self, opts: SeasonalDecomposeOpts) -> Expr {
         decompose(self, "seasonal_decompose", opts.missing(), None, move |y| {
             crate::seasonal_decompose(y, opts.clone()).map(components)
+        })
+    }
+
+    fn center(self) -> Expr {
+        transform(self, "center", super::center)
+    }
+
+    fn standardize(self) -> Expr {
+        transform(self, "standardize", super::standardize)
+    }
+
+    fn min_max_scale(self) -> Expr {
+        transform(self, "min_max_scale", super::min_max_scale)
+    }
+
+    fn robust_scale(self) -> Expr {
+        transform(self, "robust_scale", super::robust_scale)
+    }
+
+    fn quantile_transform(self, output: OutputDistribution) -> Expr {
+        transform(self, "quantile_transform", move |s| {
+            super::quantile_transform(s, output)
+        })
+    }
+
+    fn box_cox(self, lambda: impl Into<Lambda>) -> Expr {
+        let lambda = lambda.into();
+        transform(self, "box_cox", move |s| {
+            Ok(super::box_cox(s, lambda)?.transformed)
+        })
+    }
+
+    fn inv_box_cox(self, lambda: f64) -> Expr {
+        transform(self, "inv_box_cox", move |s| super::inv_box_cox(s, lambda))
+    }
+
+    fn box_cox_lambda(self, lambda: Lambda) -> Expr {
+        scalar("box_cox_lambda", [self], move |[y]| {
+            crate::BoxCox::fit(y, lambda).map(|fit| fit.lambda())
+        })
+    }
+
+    fn yeo_johnson(self, lambda: impl Into<Lambda>) -> Expr {
+        let lambda = lambda.into();
+        transform(self, "yeo_johnson", move |s| {
+            Ok(super::yeo_johnson(s, lambda)?.transformed)
+        })
+    }
+
+    fn inv_yeo_johnson(self, lambda: f64) -> Expr {
+        transform(self, "inv_yeo_johnson", move |s| {
+            super::inv_yeo_johnson(s, lambda)
+        })
+    }
+
+    fn yeo_johnson_lambda(self, lambda: Lambda) -> Expr {
+        scalar("yeo_johnson_lambda", [self], move |[y]| {
+            crate::YeoJohnson::fit(y, lambda).map(|fit| fit.lambda())
+        })
+    }
+
+    fn transform_on(self, method: Transform, train: Expr) -> Expr {
+        method.fitted(self, train, false)
+    }
+
+    fn inverse_transform(self, method: Transform, reference: Expr) -> Expr {
+        method.fitted(self, reference, true)
+    }
+
+    fn difference(self, order: usize) -> Expr {
+        transforms::difference(self, 1, order)
+    }
+
+    fn seasonal_difference(self, period: usize, order: usize) -> Expr {
+        transforms::difference(self, period, order)
+    }
+
+    fn forward_fill(self) -> Expr {
+        transform(self, "forward_fill", super::forward_fill)
+    }
+
+    fn backward_fill(self) -> Expr {
+        transform(self, "backward_fill", super::backward_fill)
+    }
+
+    fn linear_interpolate(self) -> Expr {
+        transform(self, "linear_interpolate", super::linear_interpolate)
+    }
+
+    fn sma(self, window: usize) -> Expr {
+        transforms::sma(self, window)
+    }
+
+    fn ewma(self, alpha: f64) -> Expr {
+        transform(self, "ewma", move |s| {
+            if !(alpha > 0.0 && alpha <= 1.0) {
+                return Err(polars_err!(ComputeError: "alpha must be in (0, 1]").into());
+            }
+            super::ewma(s, alpha)
+        })
+    }
+
+    fn loess(self, span: f64, degree: u8) -> Expr {
+        transform(self, "loess", move |s| {
+            super::loess(s, span, degree, Missing::Error)
+        })
+    }
+
+    fn detrend(self, degree: usize) -> Expr {
+        transform(self, "detrend", move |s| super::detrend(s, degree))
+    }
+
+    fn deseasonalize(self, period: u32, mode: DecomposeMode) -> Expr {
+        transform(self, "deseasonalize", move |s| {
+            super::deseasonalize(s, period, mode)
         })
     }
 
