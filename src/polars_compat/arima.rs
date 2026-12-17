@@ -1,3 +1,4 @@
+use super::expressions::{numeric, slices};
 use crate::{ArimaOpts, arima_with_predictors};
 use polars::prelude::*;
 use std::collections::HashMap;
@@ -9,19 +10,6 @@ pub struct ArimaExpr {
     opts: ArimaOpts,
     future: DataFrame,
     group: Option<PlSmallStr>,
-}
-
-fn numeric(column: &Column) -> PolarsResult<Series> {
-    let series = column
-        .strict_cast(&DataType::Float64)?
-        .as_materialized_series()
-        .rechunk();
-    polars_ensure!(series.null_count() == 0, ComputeError: "column {} has nulls", column.name());
-    Ok(series)
-}
-
-fn slices(columns: &[Series]) -> PolarsResult<Vec<&[f64]>> {
-    columns.iter().map(|s| s.f64()?.cont_slice()).collect()
 }
 
 // Index once when constructing the expression, preserving the input row

@@ -45,7 +45,7 @@ Everything ships in one crate, and Cargo features choose the parts:
 | `spectral` | yes | `gannet::stats` | Periodogram, Welch PSD, and FFT helpers. Pulls in `realfft`. |
 | `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `models`. |
 | `polars` | no | `gannet::polars_compat` | Polars adapters. Turns on `models`. |
-| `polars-lazy` | no | `gannet::polars_compat::GannetExpr` | Lazy STL, MSTL, classical decomposition and ARIMA forecasts. Enables `polars` and `models`. |
+| `polars-lazy` | no | `gannet::polars_compat::GannetExpr` | Lazy decomposition, ARIMA forecasts and forecast metrics. Enables `polars` and `models`. |
 | `datasets` | no | `gannet::datasets` | Small classic series (AirPassengers, CO2, sunspots, lynx, Nile) and a labeled generator, compiled into the crate. |
 
 `gannet::transforms` (scalers, power transforms, differencing, LOESS,
@@ -160,6 +160,7 @@ cargo run --no-default-features --features arrow --example arrow_loess
 cargo run --no-default-features --features polars --example polars_gaps
 cargo run --no-default-features --features polars-lazy --example polars_decomposition
 cargo run --no-default-features --features polars-lazy --example polars_forecast
+cargo run --no-default-features --features polars-lazy --example polars_metrics
 ```
 
 | Required features | [Examples](examples) | What to look for |
@@ -174,6 +175,7 @@ cargo run --no-default-features --features polars-lazy --example polars_forecast
 | `arrow` | [`arrow_loess`](examples/arrow_loess.rs) | Smooth two sensor columns while preserving the record batch schema |
 | `polars` | [`polars_gaps`](examples/polars_gaps.rs) | Interpolate a missing reading before exponential smoothing |
 | `polars-lazy` | [`polars_decomposition`](examples/polars_decomposition.rs) | Separate daily and weekly demand at each site |
+| `polars-lazy` | [`polars_metrics`](examples/polars_metrics.rs) | Score forecasts per store using separate training and test rows |
 | `polars-lazy` | [`polars_forecast`](examples/polars_forecast.rs) | Forecast three days of demand and read the mean from a struct column |
 
 With default features enabled, `cargo run --features datasets --example holt_winters`
@@ -447,6 +449,29 @@ uses `select` to produce one row per forecast step. Each struct contains
 gannet = { version = "0.1", default-features = false, features = ["polars-lazy"] }
 polars = { version = "0.54", default-features = false, features = ["lazy", "dtype-struct"] }
 ```
+
+### Forecast metrics in lazy queries
+
+With `polars-lazy`, call a metric on the actual observations. Each
+expression returns one Float64 per group. For example, given a frame
+of forecasts and their 95% prediction intervals, score each store with
+
+```rust
+use gannet::polars_compat::GannetExpr;
+use polars::prelude::*;
+
+let scores = forecasts.lazy().group_by([col("store")]).agg([
+    col("actual").rmse(col("forecast")),
+    col("actual").smape(col("forecast")),
+    col("actual").coverage(col("lower"), col("upper")),
+    col("actual").winkler_score(col("lower"), col("upper"), 95.0),
+]).collect()?;
+```
+
+Coverage is a fraction from 0 to 1. The lazy Winkler expression takes
+a percentage such as `95.0`. The [Polars guide](book/src/polars.md#forecast-metrics)
+lists all eleven metrics and shows how to use separate training rows for
+MASE and RMSSE.
 
 ## statsmodels parity
 

@@ -122,6 +122,55 @@ The outer `group_by` fits one model per store. The inner `group_by`
 selects that store's schedule. Each result row contains the store key
 and a list of forecasts. Missing schedules and null keys raise errors.
 
+## Forecast metrics
+
+Enable `polars-lazy` and import `gannet::polars_compat::GannetExpr`.
+Call each method on the expression for the actual values. Here `p` is
+a forecast expression, `train` is the training history in time order,
+and `lo` and `hi` are prediction bounds.
+
+| Method | Result |
+| --- | --- |
+| `mae(p)` | Mean absolute error in the original units |
+| `mse(p)` | Mean squared error |
+| `rmse(p)` | Root mean squared error in the original units |
+| `mape(p)` | Mean absolute percentage error. Actual zeros can produce infinity or NaN. |
+| `smape(p)` | Symmetric percentage error from 0 to 200. A pair of zeros contributes zero. |
+| `r2_score(p)` | Coefficient of determination. Constant actuals yield NaN. |
+| `pinball_loss(p, 0.9)` | Loss for a 90th percentile forecast. The quantile ranges from 0 to 1. |
+| `mase(p, train, 12)` | Absolute error scaled by the training series' lag-12 naive error |
+| `rmsse(p, train, 12)` | Root mean squared error scaled by the lag-12 naive RMSE |
+| `coverage(lo, hi)` | Fraction of observations inside the bounds, including both endpoints |
+| `winkler_score(lo, hi, 95.0)` | Width plus a penalty for observations outside a 95% interval |
+
+The lazy Winkler argument is a **coverage percentage** strictly between
+0 and 100, matching Python Polars. The Rust slice function takes the tail
+probability instead, so 95% corresponds to `alpha = 0.05`.
+
+Use `select` for one score over the frame, `group_by(...).agg(...)` for
+one score per group, or `.over([col("store")])?` to repeat the group score
+on each row. The default output name is the metric name. Use `.alias(...)`
+to distinguish two forecasts scored with the same metric.
+
+### Keep training and test rows separate
+
+Filter the actuals and forecasts with the same test mask. For MASE
+and RMSSE, use only training observations to compute the naive scale.
+The training length may differ from the test length and vary by group.
+A zero period or too little history for the lag yields NaN.
+
+```rust
+{{#include ../../examples/polars_metrics.rs}}
+```
+
+Store A has MAE 1.5 and MASE 1.0, so its errors match the training
+baseline on average. Store B has MAE 0.5 and MASE about 0.17.
+
+The expressions convert numeric columns to Float64. Nulls in selected
+rows and mismatched score lengths return errors. Use the same row filter
+on both sides to preserve alignment. The expressions use the supplied
+row order and do not join observations by timestamp.
+
 ## Single-series
 
 ```rust,no_run

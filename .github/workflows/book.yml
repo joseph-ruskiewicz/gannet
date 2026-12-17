@@ -9,6 +9,7 @@ on:
       - 'examples/polars_decomposition.rs'
       - 'examples/polars_forecast.rs'
       - 'examples/polars_gaps.rs'
+      - 'examples/polars_metrics.rs'
       - 'examples/spectral_cycle.rs'
       - '.github/workflows/book.yml'
   workflow_dispatch:
