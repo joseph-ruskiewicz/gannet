@@ -16,6 +16,11 @@ PUBLISHED = {
     "nile": (100, 1120.0, 740.0, 91935.0),
     "bike_sharing": (731, 985.0, 2729.0, 3292679.0),
     "ausbeer": (218, 284.0, 374.0, 90551.0),
+    "a10": (204, 3.526591, 19.43174, 2181.66363476),
+    "elecequip": (195, 79.35, 97.8, 18658.67),
+    "uschange": (187, 0.615986218, 0.729597795, 139.590038266),
+    "elecdemand": (17520, 3.9146471299999996, 4.21704656, 80766.27336145843),
+    "gasoline": (1355, 6.621, 8.039, 11589.727),
 }
 
 
@@ -153,3 +158,27 @@ def test_invalid_dataset_options():
     ]:
         with pytest.raises(ValueError):
             getattr(gd, name)(**kwargs)
+
+
+def test_fpp_predictors():
+    d = gd.uschange()
+    assert d.predictor_names == ("Income", "Production", "Savings", "Unemployment")
+    assert d.predictors.shape == (187, 4)
+    assert d.start == "1970-Q1" and d.period == 4
+    e = gd.elecdemand()
+    assert e.predictor_names == ("WorkDay", "Temperature")
+    assert e.frequency == "half_hourly" and e.period == 48
+    np.testing.assert_allclose(e.predictors.sum(axis=0), [12048, 289174.9])
+    assert gd.gasoline().frequency == "weekly" and gd.gasoline().period is None
+
+
+def test_tourism_panel():
+    t = gd.tourism()
+    assert t.values.shape == (304, 80)
+    assert (t.start, t.period) == ("1998-Q1", 4)
+    assert (
+        len(set(t.state)) == 8 and len(set(t.region)) == 76 and len(set(t.purpose)) == 4
+    )
+    assert len(set(zip(t.state, t.region, t.purpose))) == 304
+    assert t.values.sum() == pytest.approx(1724201.6179701, abs=1e-8)
+    assert t.values[0, 0] == pytest.approx(135.0777, abs=1e-4)

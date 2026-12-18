@@ -31,6 +31,57 @@ fn value_error(message: String) -> PyErr {
     PyValueError::new_err(message)
 }
 
+#[pyclass]
+struct OnlineBaseline(gannet::models::OnlineBaseline);
+
+#[pymethods]
+impl OnlineBaseline {
+    #[new]
+    fn new(name: &str, period: Option<u32>) -> PyResult<Self> {
+        use gannet::models::Baseline;
+        let method = match (name, period) {
+            ("naive", None) => Baseline::Naive,
+            ("drift", None) => Baseline::Drift,
+            ("historic_average", None) => Baseline::HistoricAverage,
+            ("seasonal_naive", Some(period)) => Baseline::SeasonalNaive { period },
+            _ => {
+                return Err(value_error(
+                    "choose naive, drift, historic_average or seasonal_naive with a period".into(),
+                ));
+            }
+        };
+        gannet::models::OnlineBaseline::new(method)
+            .map(Self)
+            .map_err(|e| value_error(e.to_string()))
+    }
+
+    #[getter]
+    fn count(&self) -> usize {
+        self.0.count()
+    }
+
+    fn update(&mut self, value: f64) -> PyResult<()> {
+        self.0.update(value).map_err(|e| value_error(e.to_string()))
+    }
+
+    fn forecast<'py>(
+        &self,
+        py: Python<'py>,
+        steps: usize,
+        alpha: f64,
+    ) -> PyResult<(Array<'py>, Array<'py>, Array<'py>)> {
+        let f = self
+            .0
+            .forecast(steps, alpha)
+            .map_err(|e| value_error(e.to_string()))?;
+        Ok((
+            f.mean.into_pyarray(py),
+            f.lower.into_pyarray(py),
+            f.upper.into_pyarray(py),
+        ))
+    }
+}
+
 #[pyfunction]
 #[pyo3(signature = (y, timestamps, span, degree, query=None))]
 fn loess_timed<'py>(
@@ -767,6 +818,7 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(catch_batch, m)?)?;
     m.add_function(wrap_pyfunction!(catch_names, m)?)?;
     clustering::register(m)?;
+    m.add_class::<OnlineBaseline>()?;
     datasets::register(m)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())

@@ -18,6 +18,9 @@ dependencies = ["numpy>=1.24"]
 dynamic = ["version"]
 
 [project.optional-dependencies]
+garch = ["scipy>=1.10"]
+tbats = ["tbats>=1.1.3"]
+chronos = ["chronos-forecasting>=2,<3"]
 polars = ["polars>=2.2"]
 
 [project.urls]

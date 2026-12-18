@@ -48,6 +48,7 @@ pub mod croston;
 pub mod forecaster;
 pub mod holt_winters;
 pub mod multi_step;
+pub mod patterns;
 pub mod regressors;
 pub mod theta;
 pub mod workflow;
@@ -64,7 +65,9 @@ pub use backtest::{
     Backtest, BacktestError, BacktestFold, backtest, backtest_with_intervals,
     backtest_with_predictors,
 };
-pub use baselines::{Baseline, BaselineFit, drift, historic_average, naive, seasonal_naive};
+pub use baselines::{
+    Baseline, BaselineFit, OnlineBaseline, drift, historic_average, naive, seasonal_naive,
+};
 pub use classification::DtwKnn;
 pub use clustering::{
     KMeansFit, KMeansOpts, KMedoidsFit, KMedoidsInit, KMedoidsOpts, KShapeFit, KShapeOpts, kmeans,

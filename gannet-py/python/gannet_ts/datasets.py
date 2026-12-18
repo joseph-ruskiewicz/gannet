@@ -17,10 +17,16 @@ Loader                     Series                                     Length  Pe
 :func:`sunspots`           Yearly sunspot numbers, 1700–2008          309     –
 :func:`lynx`               Yearly Canadian lynx trappings, 1821–1934  114     –
 :func:`nile`               Yearly flow of the Nile at Aswan           100     –
-:func:`ausbeer`            Quarterly Australian beer production       218     4
 :func:`bike_sharing`       Daily bike rentals, 2011–2012              731     7
+:func:`ausbeer`            Quarterly Australian beer production       218     4
+:func:`a10`                Australian drug subsidies                  204     12
+:func:`elecequip`          Electrical equipment index                 195     12
+:func:`uschange`           Consumption and economic indicators        187     4
+:func:`elecdemand`         Victorian electricity demand               17520   48
+:func:`gasoline`           Weekly US gasoline supply                  1355    –
 =========================  =========================================  ======  ======
 
+:func:`tourism` holds 304 quarterly series with 80 observations each.
 :func:`cbf` generates the Cylinder-Bell-Funnel set, three labeled classes
 of series, for clustering and distances.
 """
@@ -49,6 +55,13 @@ __all__ = [
     "Changes",
     "Demand",
     "Sales",
+    "a10",
+    "elecequip",
+    "uschange",
+    "elecdemand",
+    "gasoline",
+    "Tourism",
+    "tourism",
     "ausbeer",
     "bike_sharing",
     "human_activity",
@@ -82,10 +95,10 @@ class Dataset:
     #: The seasonal period in observations, or ``None`` if the series has
     #: no fixed one. Sunspots and lynx cycle, but not on a fixed period.
     period: int | None
-    #: Daily, monthly, quarterly or yearly.
+    #: Half-hourly (half_hourly), daily, weekly, monthly, quarterly or yearly.
     frequency: str
     #: When the first observation falls: ``YYYY`` for yearly, ``YYYY-Qn`` for quarterly,
-    #: ``YYYY-MM`` for monthly and ``YYYY-MM-DD`` for daily.
+    #: ``YYYY-MM`` for monthly and ``YYYY-MM-DD`` for daily or weekly. Half-hourly data include the time.
     start: str
     #: Where the series was published.
     source: str
@@ -107,7 +120,7 @@ class LabeledDataset:
 
 
 def list_datasets() -> list[Dataset]:
-    """Every regular series, in the order of the table above."""
+    """Every regular series in registry order. Panels use their own loaders."""
     return [
         Dataset(*fields[:-1], tuple(fields[-1])) for fields in _internal.dataset_list()
     ]
@@ -165,6 +178,51 @@ def cbf(n_per_class: int, *, seed: int = 0) -> LabeledDataset:
     """
     x, y, class_names = _internal.cbf(n_per_class, seed)
     return LabeledDataset(x, np.asarray(y, dtype=np.int64), tuple(class_names))
+
+
+def a10() -> Dataset:
+    """Australian anti-diabetic drug subsidies in millions of AUD, starting 1991-07."""
+    return load("a10")
+
+
+def elecequip() -> Dataset:
+    """Euro area electrical equipment index, 2005 = 100, starting 1996-01."""
+    return load("elecequip")
+
+
+def uschange() -> Dataset:
+    """US consumption growth in percent, starting 1970-Q1."""
+    return load("uschange")
+
+
+def elecdemand() -> Dataset:
+    """Victorian electricity demand in GW, starting 2014-01-01T00:00."""
+    return load("elecdemand")
+
+
+def gasoline() -> Dataset:
+    """US gasoline supplied in millions of barrels per day, starting 1991-02-02."""
+    return load("gasoline")
+
+
+@dataclass(frozen=True)
+class Tourism:
+    """Quarterly overnight trips in thousands, one row per region and purpose."""
+
+    state: tuple[str, ...]
+    region: tuple[str, ...]
+    purpose: tuple[str, ...]
+    values: np.ndarray
+    start: str = "1998-Q1"
+    period: int = 4
+    frequency: str = "quarterly"
+    source: str = "Tourism Research Australia, via tsibble::tourism"
+
+
+def tourism() -> Tourism:
+    """304 domestic tourism series, 1998 Q1 through 2017 Q4."""
+    state, region, purpose, values = _internal.tourism()
+    return Tourism(tuple(state), tuple(region), tuple(purpose), values)
 
 
 def ausbeer() -> Dataset:

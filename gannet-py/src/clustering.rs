@@ -591,6 +591,8 @@ fn adjusted_rand_index(
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<MiniRocket>()?;
+    m.add_function(wrap_pyfunction!(matrix_profile, m)?)?;
     m.add_class::<DtwClassifier>()?;
     m.add_function(wrap_pyfunction!(euclidean, m)?)?;
     m.add_function(wrap_pyfunction!(dtw, m)?)?;
@@ -654,4 +656,50 @@ impl DtwClassifier {
             .map_err(value_error)?;
         matrix(py, rows, self.0.classes().len())
     }
+}
+
+#[pyclass(frozen)]
+struct MiniRocket(gannet::models::patterns::MiniRocket);
+
+#[pymethods]
+impl MiniRocket {
+    #[new]
+    fn new(
+        py: Python<'_>,
+        x: PyReadonlyArray2<'_, f64>,
+        features: usize,
+        seed: u64,
+    ) -> PyResult<Self> {
+        let rows = rows_of(&x);
+        py.detach(|| gannet::models::patterns::MiniRocket::fit(&rows, features, seed))
+            .map(Self)
+            .map_err(value_error)
+    }
+
+    fn transform<'py>(
+        &self,
+        py: Python<'py>,
+        x: PyReadonlyArray2<'py, f64>,
+    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let rows = rows_of(&x);
+        let result = py.detach(|| self.0.transform(&rows)).map_err(value_error)?;
+        let width = result[0].len();
+        matrix(py, result, width)
+    }
+}
+
+#[pyfunction]
+fn matrix_profile<'py>(
+    py: Python<'py>,
+    y: PyReadonlyArray1<'py, f64>,
+    window: usize,
+) -> PyResult<(Array<'py>, Bound<'py, PyArray1<usize>>)> {
+    let y = y.as_slice()?;
+    let profile = py
+        .detach(|| gannet::models::patterns::matrix_profile(y, window))
+        .map_err(value_error)?;
+    Ok((
+        profile.distances.into_pyarray(py),
+        profile.indices.into_pyarray(py),
+    ))
 }

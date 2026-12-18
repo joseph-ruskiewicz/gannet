@@ -14,7 +14,15 @@ on with the <code>datasets</code> feature:</p>
 <tr><td><code>nile</code></td><td>Yearly flow of the Nile at Aswan, 10⁸ m³, 1871–1970</td><td>100</td><td>–</td><td>A level shift with no trend or season: baselines, structural-break tests</td></tr>
 <tr><td><code>ausbeer</code></td><td>Quarterly Australian beer production in megalitres, 1956 Q1–2010 Q2</td><td>218</td><td>4</td><td>Quarterly seasonal naïve forecasts and Holt-Winters</td></tr>
 <tr><td><code>bike_sharing</code></td><td>Daily Capital Bikeshare rentals, 2011–2012</td><td>731</td><td>7</td><td>Demand forecasting with calendar and weather features</td></tr>
+<tr><td><code>a10</code></td><td>Australian anti-diabetic drug subsidies in millions of AUD, from 1991-07</td><td>204</td><td>12</td><td>Box-Cox and ETS</td></tr>
+<tr><td><code>elecequip</code></td><td>Euro area electrical equipment index, 2005 = 100, from 1996-01</td><td>195</td><td>12</td><td>STL and structural breaks</td></tr>
+<tr><td><code>uschange</code></td><td>US consumption growth in percent, from 1970-Q1</td><td>187</td><td>4</td><td>Regression with four economic predictors</td></tr>
+<tr><td><code>elecdemand</code></td><td>Victorian electricity demand in GW, from 2014-01-01T00:00</td><td>17,520</td><td>48</td><td>Daily and weekly cycles with temperature and workday effects</td></tr>
+<tr><td><code>gasoline</code></td><td>US gasoline supplied in millions of barrels per day, from 1991-02-02</td><td>1,355</td><td>–</td><td>Weekly observations with a non-integer annual cycle</td></tr>
 </tbody></table>
+<h2 id="fpp">Forecasting: Principles and Practice</h2>
+<p>Use <code>gd.tourism()</code> in Python or <code>datasets::tourism()</code> in Rust for the <a href="https://otexts.com/fpp3/hierarchical.html">Australian tourism hierarchy</a>. Each of the 304 rows holds 80 quarters of overnight trips in thousands, from 1998 Q1 through 2017 Q4. Group by state, region or travel purpose. In Python, <code>gd.tourism().values.sum(axis=0)</code> gives national totals.</p>
+<p>The other five series follow <a href="https://pkg.robjhyndman.com/fpp2/reference/index.html">fpp2</a>. For <code>uschange</code> and <code>elecdemand</code>, read <code>predictor_names</code> for column order. Future economic indicators and temperatures require forecasts or scenarios. Using realized values in a backtest leaks information. For electricity, 48 steps make a day and 336 make a week. Gasoline has no exact integer annual period.</p>
 </div>
 <h2 id="elapsed-time"><a class="header" href="#elapsed-time">Observations at uneven intervals</a></h2>
 <p>The following loaders return a <code>TimedSeries</code> in Rust and Python. Pair

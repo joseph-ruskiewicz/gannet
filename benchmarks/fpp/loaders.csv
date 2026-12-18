@@ -1,0 +1,7 @@
+dataset,numeric_values,differences_from_R,gannet_ms,numpy_loadtxt_ms
+a10,204,0,0.00825,0.089958
+elecequip,195,0,0.008125,0.084666
+uschange,935,0,0.033542,0.195833
+elecdemand,52560,0,1.4785,5.506708
+gasoline,1355,0,0.037958,0.26
+tourism,24320,0,0.81225,3.507666

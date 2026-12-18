@@ -132,6 +132,117 @@ impl BaselineFit {
     }
 }
 
+/// Incremental point and interval forecasts with the same formulas as the
+/// batch baselines. Retains at most one season and no residual history.
+#[derive(Debug, Clone)]
+pub struct OnlineBaseline {
+    method: Baseline,
+    n: usize,
+    recent: Vec<f64>,
+    mean: f64,
+    sse: f64,
+}
+
+impl OnlineBaseline {
+    /// Set up an empty stream. Seasonal models need a nonzero period.
+    pub fn new(method: Baseline) -> Result<Self, BaselineError> {
+        if matches!(method, Baseline::SeasonalNaive { period: 0 }) {
+            return Err(BaselineError::InvalidPeriod);
+        }
+        Ok(Self {
+            method,
+            n: 0,
+            recent: Vec::new(),
+            mean: 0.,
+            sse: 0.,
+        })
+    }
+
+    /// Number of observations accepted so far.
+    pub fn count(&self) -> usize {
+        self.n
+    }
+
+    fn period(&self) -> usize {
+        match self.method {
+            Baseline::SeasonalNaive { period } => period as usize,
+            _ => 1,
+        }
+    }
+
+    /// Accept one observation in time order. Errors leave the state unchanged.
+    pub fn update(&mut self, value: f64) -> Result<(), BaselineError> {
+        if !value.is_finite() {
+            return Err(BaselineError::NonFinite);
+        }
+        let period = self.period();
+        let slot = self.n % period;
+        let mut mean = self.mean;
+        let mut sse = self.sse;
+        // Welford's recurrence on levels for the mean forecast, or
+        // on first differences for a random walk with estimated drift.
+        match self.method {
+            Baseline::HistoricAverage | Baseline::Drift => {
+                let (x, n) = if self.method == Baseline::HistoricAverage {
+                    (value, self.n + 1)
+                } else if self.n > 0 {
+                    (value - self.recent[0], self.n)
+                } else {
+                    (0., 1)
+                };
+                let delta = x - mean;
+                mean += delta / n as f64;
+                sse += delta * (x - mean);
+            }
+            _ if self.n >= period => sse += (value - self.recent[slot]).powi(2),
+            _ => {}
+        }
+        if !sse.is_finite() || !mean.is_finite() {
+            return Err(BaselineError::NonFinite);
+        }
+        if self.n < period {
+            self.recent.push(value)
+        } else {
+            self.recent[slot] = value
+        }
+        self.n += 1;
+        self.mean = mean;
+        self.sse = sse;
+        Ok(())
+    }
+
+    /// Forecast without consuming observations. As in the batch API, alpha
+    /// denotes tail mass. At least one residual is required.
+    pub fn forecast(&self, steps: usize, alpha: f64) -> Result<ForecastResult, BaselineError> {
+        let period = self.period();
+        if self.n <= period {
+            return Err(BaselineError::SeriesTooShort {
+                n: self.n,
+                min: period + 1,
+            });
+        }
+        let mut anchor = self.recent.clone();
+        anchor.rotate_left(self.n % period);
+        if self.method == Baseline::HistoricAverage {
+            anchor[0] = self.mean
+        }
+        let fit = BaselineFit {
+            method: self.method,
+            n: self.n,
+            anchor,
+            sigma: (self.sse / (self.n - period) as f64).sqrt(),
+            slope: if self.method == Baseline::Drift {
+                self.mean
+            } else {
+                0.
+            },
+            fitted: Vec::new(),
+            residuals: Vec::new(),
+        };
+        Ok(fit.forecast_with_intervals(steps, alpha))
+    }
+}
+
 fn check(y: &[f64], min: usize) -> Result<(), BaselineError> {
     if y.len() < min {
         return Err(BaselineError::SeriesTooShort { n: y.len(), min });

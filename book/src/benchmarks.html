@@ -269,6 +269,33 @@ nulls (<code>sma</code>, <code>difference</code>) pay for building the null mask
 <li><strong><code>by=</code></strong> checks that the time column is in order with one pass. Only
 a column that is out of order gets sorted.</li>
 </ul>
+<h2 id="forecast-comparisons"><a class="header" href="#forecast-comparisons">Forecasting and pattern comparisons</a></h2>
+<p>Median milliseconds per call on an Apple M2 Pro using one CPU thread and a release build. The last column shows maximum absolute difference unless marked MAE or accuracy. For those two metrics, the Gannet score comes first. Lower MAE and higher accuracy are better.</p>
+<p>AutoETS fit faster on this series, but sktime forecast the eight test quarters more accurately. Both MiniROCKET pipelines classified 29 of 30 test cases correctly. Small timing differences can vary between runs.</p>
+<div class="table-wrapper"><table><thead><tr><th>Feature</th><th>Reference</th><th>Gannet (ms)</th><th>Reference (ms)</th><th>Output comparison</th></tr></thead><tbody>
+<tr><td>leaderboard</td><td>NumPy rolling origins</td><td>0.05775</td><td>0.1435</td><td>1.42e-14</td></tr>
+<tr><td>ensemble</td><td>NumPy mean</td><td>0.008</td><td>0.006167</td><td>0</td></tr>
+<tr><td>conformal</td><td>NumPy order statistic</td><td>0.021</td><td>0.006167</td><td>0</td></tr>
+<tr><td>grid search</td><td>NumPy rolling origins</td><td>0.1208</td><td>0.3408</td><td>3.55e-15</td></tr>
+<tr><td>pipeline</td><td>sklearn + NumPy</td><td>0.009917</td><td>0.1524</td><td>0</td></tr>
+<tr><td>anomaly score</td><td>pandas rolling z</td><td>0.03525</td><td>0.1594</td><td>1.68e-12</td></tr>
+<tr><td>change points</td><td>ruptures PELT</td><td>0.023</td><td>17.59</td><td>0</td></tr>
+<tr><td>AutoETS</td><td>sktime AutoETS</td><td>14.37</td><td>296.4</td><td>MAE 13.69 vs 13.28</td></tr>
+<tr><td>direct</td><td>sklearn OLS</td><td>0.0405</td><td>0.8327</td><td>5.68e-14</td></tr>
+<tr><td>multi-output</td><td>sklearn OLS</td><td>0.03796</td><td>0.2412</td><td>1.14e-13</td></tr>
+<tr><td>DTW 1-NN</td><td>sktime DTW</td><td>6.228</td><td>44.55</td><td>Accuracy 100.0% vs 100.0%</td></tr>
+<tr><td>MiniROCKET + ridge</td><td>sktime + ridge</td><td>32.61</td><td>31.51</td><td>Accuracy 96.7% vs 96.7%</td></tr>
+<tr><td>matrix profile</td><td>STUMPY stump</td><td>4.543</td><td>4.398</td><td>3.81e-13</td></tr>
+<tr><td>reconciliation</td><td>SciPy pinv</td><td>0.2863</td><td>0.38</td><td>4e-11</td></tr>
+<tr><td>VAR</td><td>statsmodels VAR</td><td>0.1035</td><td>0.5034</td><td>1.55e-15</td></tr>
+<tr><td>VECM</td><td>statsmodels VECM</td><td>0.2165</td><td>0.2793</td><td>2.56e-13</td></tr>
+<tr><td>GARCH variance</td><td>arch GARCH</td><td>5.982</td><td>10.22</td><td>3.64e-06</td></tr>
+<tr><td>TBATS adapter</td><td>tbats direct</td><td>87.81</td><td>88.43</td><td>0</td></tr>
+<tr><td>online SES</td><td>statsmodels batch SES</td><td>0.241</td><td>1.269</td><td>0</td></tr>
+<tr><td>online seasonal naive</td><td>Gannet batch refits</td><td>0.3032</td><td>0.3634</td><td>0</td></tr>
+<tr><td>Chronos-Bolt-Tiny adapter</td><td>Chronos direct</td><td>3.769</td><td>3.433</td><td>0</td></tr>
+</tbody></table></div>
+<p>TBATS and Chronos use the same backend on both sides. These rows measure adapter overhead. The online seasonal naive comparison uses repeated batch fits as its reference. The <a href="https://github.com/joseph-ruskiewicz/gannet/tree/main/benchmarks/fpp">benchmark scripts and results</a> record inputs, package versions, run counts and validation against the original R datasets.</p>
 <h2 id="size"><a class="header" href="#size">Size</a></h2>
 <p>Installed sizes on macOS arm64.</p>
 <div class="table-wrapper"><table><thead><tr><th>Package</th><th style="text-align: right">Installed size</th></tr></thead><tbody>

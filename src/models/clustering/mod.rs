@@ -52,7 +52,7 @@ mod evaluation;
 mod kmeans;
 mod kmedoids;
 mod kshape;
-mod rng;
+pub(super) mod rng;
 
 pub use crate::error::ClusteringError;
 pub use barycenters::{

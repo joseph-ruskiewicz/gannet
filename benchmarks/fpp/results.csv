@@ -1,0 +1,22 @@
+feature,reference,runs,gannet_ms,reference_ms,metric,difference_or_gannet,reference_score
+leaderboard,NumPy rolling origins,7,0.05775,0.1435,max_abs_diff,1.42108547e-14,
+ensemble,NumPy mean,7,0.008,0.006167,max_abs_diff,0,
+conformal,NumPy order statistic,7,0.021,0.006167,max_abs_diff,0,
+grid search,NumPy rolling origins,7,0.120833,0.340791,max_abs_diff,3.55271368e-15,
+pipeline,sklearn + NumPy,7,0.009917,0.152417,max_abs_diff,0,
+anomaly score,pandas rolling z,7,0.03525,0.159375,max_abs_diff,1.68443037e-12,
+change points,ruptures PELT,7,0.023,17.589458,max_abs_diff,0,
+AutoETS,sktime AutoETS,3,14.370208,296.35525,MAE,13.6887264,13.2831658
+direct,sklearn OLS,7,0.0405,0.83275,max_abs_diff,5.68434189e-14,
+multi-output,sklearn OLS,7,0.037958,0.241208,max_abs_diff,1.13686838e-13,
+DTW 1-NN,sktime DTW,5,6.228167,44.547875,accuracy,1,1
+MiniROCKET + ridge,sktime + ridge,5,32.605584,31.507417,accuracy,0.966666667,0.966666667
+matrix profile,STUMPY stump,7,4.542875,4.398375,max_abs_diff,3.81028542e-13,
+reconciliation,SciPy pinv,7,0.286292,0.380041,max_abs_diff,4.00177669e-11,
+VAR,statsmodels VAR,7,0.1035,0.503375,max_abs_diff,1.55431223e-15,
+VECM,statsmodels VECM,7,0.216542,0.279292,max_abs_diff,2.55795385e-13,
+GARCH variance,arch GARCH,7,5.982334,10.220333,max_abs_diff,3.64411652e-06,
+TBATS adapter,tbats direct,3,87.808,88.428041,max_abs_diff,0,
+online SES,statsmodels batch SES,7,0.240958,1.269125,max_abs_diff,0,
+online seasonal naive,Gannet batch refits,7,0.303167,0.363417,max_abs_diff,0,
+Chronos-Bolt-Tiny adapter,Chronos direct,7,3.769166,3.432875,max_abs_diff,0,

@@ -38,3 +38,32 @@ to the first eruption. The second column gives duration in minutes.
 The observed CO₂ loader removes the three documented interpolations in 1964
 and keeps the original month offsets. See [UCI.md](UCI.md) for hourly
 bike rentals and retail quantities. Run prepare_timed.py to recreate the CSVs.
+
+## Forecasting: Principles and Practice
+
+These loaders use the original data objects from the CRAN mirrors of
+[fpp2](https://github.com/cran/fpp2/tree/master/data) and
+[tsibble](https://github.com/cran/tsibble/tree/master/data). The first column
+of each CSV is the target. Subsequent columns retain the source order.
+
+| File | Original measurement and source | Range |
+|---|---|---|
+| [a10](https://pkg.robjhyndman.com/fpp2/reference/a10.html) | Australian Health Insurance Commission, monthly anti-diabetic subsidies in millions of AUD | July 1991 to June 2008 |
+| [elecequip](https://pkg.robjhyndman.com/fpp2/reference/elecequip.html) | Eurostat, monthly working-day adjusted electrical equipment index, 2005 = 100 | January 1996 to March 2012 |
+| [uschange](https://pkg.robjhyndman.com/fpp2/reference/uschange.html) | Federal Reserve Bank of St. Louis, quarterly changes in consumption, disposable income, production, savings and unemployment | 1970 Q1 to 2016 Q3 in the serialized object |
+| [elecdemand](https://pkg.robjhyndman.com/fpp2/reference/elecdemand.html) | Australian Energy Market Operator and Australian Bureau of Meteorology, half-hourly demand in GW, workday indicator and temperature in °C | 2014, 48 readings per day |
+| [gasoline](https://pkg.robjhyndman.com/fpp2/reference/gasoline.html) | US Energy Information Administration, weekly gasoline supplied in millions of barrels per day | February 1991 to January 2017 |
+| [tourism](https://tsibble.tidyverts.org/reference/tourism.html) | Tourism Research Australia, quarterly overnight trips in thousands by state, region and purpose | 1998 Q1 to 2017 Q4 in the serialized object |
+
+The R series have regular indices. The half-hourly start is the first
+slot of 2014, with no timezone conversion. Gasoline uses 365.25 / 7 weeks
+per year in R, so no integer seasonal period is assigned. The tourism
+TSV groups 80 adjacent quarterly observations after three text fields.
+The export checks the keys and dates before reshaping.
+
+To regenerate, download the five named .rda files from fpp2 and tourism.rda
+from tsibble into one folder. Verify them against [fpp.sha256](fpp.sha256).
+From the repository root run
+`Rscript --vanilla src/datasets/data/prepare_fpp.R /path/to/folder`.
+The [loader benchmark](../../../benchmarks/fpp/datasets.py) compares all
+numeric values to independent binary exports from the R objects.

@@ -91,6 +91,11 @@ fn list_returns_every_series_with_its_details() {
             "nile",
             "bike_sharing",
             "ausbeer",
+            "a10",
+            "elecequip",
+            "uschange",
+            "elecdemand",
+            "gasoline",
         ]
     );
     for d in &all {
@@ -204,4 +209,37 @@ fn generated_ground_truth() {
         assert_eq!(h.values[0][i], h.values[1][i] + h.values[2][i]);
     }
     assert_eq!(datasets::intermittent_demand(5, 0., 0).unwrap(), [0.; 5]);
+}
+
+#[test]
+fn fpp_series_and_panel() {
+    assert_series(&datasets::a10(), 204, 3.526591, 19.43174, 2181.66363476);
+    assert_series(&datasets::elecequip(), 195, 79.35, 97.8, 18658.67);
+    assert_series(
+        &datasets::uschange(),
+        187,
+        0.615986218,
+        0.729597795,
+        139.590038266,
+    );
+    assert_series(
+        &datasets::elecdemand(),
+        17520,
+        3.9146471299999996,
+        4.21704656,
+        80766.27336145843,
+    );
+    assert_series(&datasets::gasoline(), 1355, 6.621, 8.039, 11589.727);
+    for d in [datasets::uschange(), datasets::elecdemand()] {
+        assert_eq!(d.predictors.len(), d.values.len());
+        assert!(
+            d.predictors
+                .iter()
+                .all(|row| row.len() == d.predictor_names.len())
+        );
+    }
+    let t = datasets::tourism();
+    assert_eq!(t.len(), 304);
+    assert!(t.iter().all(|row| row.values.len() == 80));
+    assert!((t.iter().flat_map(|r| &r.values).sum::<f64>() - 1724201.6179700894).abs() < 1e-7);
 }

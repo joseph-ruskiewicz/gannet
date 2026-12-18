@@ -189,9 +189,18 @@ With default features enabled, `cargo run --features datasets --example holt_win
 includes both `models` and `datasets`. The `bench_*` examples reproduce the
 benchmarks below.
 
+### Pattern matching and online forecasts
+
+With the default models feature, use `gannet::models::patterns::MiniRocket`
+for equal-length series and `gannet::models::patterns::matrix_profile` for
+subsequence searches. `gannet::models::OnlineBaseline` accepts one observation
+per update and produces point forecasts and intervals for naive, seasonal
+naive, drift and historic average models. See the [Python examples](gannet-py/README.md#pattern-discovery-reconciliation-and-forecasting)
+and [reference comparisons](benchmarks/fpp/README.md).
+
 ### Datasets
 
-With the `datasets` feature, `gannet::datasets` loads a few classic
+With the `datasets` feature, `gannet::datasets` loads 12 regular
 series with no file and no network. Each comes with its seasonal
 period, frequency, start date, and source:
 
@@ -203,7 +212,13 @@ let period = air.period.unwrap() as u32;        // 12
 let parts = stl(&air.values, StlOpts::new(period)).unwrap();
 ```
 
-`ausbeer`, `co2`, `sunspots`, `lynx`, and `nile` load the same way, and
+The *Forecasting: Principles and Practice* loaders include `ausbeer`,
+`a10`, `elecequip`, `gasoline`, `uschange` and `elecdemand`. The last two
+include predictor matrices. `datasets::tourism()` returns 304 series keyed by
+state, region and purpose. See [data sources](src/datasets/data/SOURCES.md).
+
+`co2`, `sunspots`, `lynx` and `nile` load the same way as `air_passengers`.
+
 `datasets::cbf(n_per_class, seed)` generates the labeled
 Cylinder-Bell-Funnel set for clustering.
 

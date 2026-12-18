@@ -26,7 +26,10 @@ fn series(py: Python<'_>, d: Dataset) -> Series<'_> {
         d.description,
         d.values.into_pyarray(py),
         d.period,
-        format!("{:?}", d.frequency).to_lowercase(),
+        match d.frequency {
+            datasets::Frequency::HalfHourly => "half_hourly".into(),
+            other => format!("{other:?}").to_lowercase(),
+        },
         d.start,
         d.source,
         (!d.predictors.is_empty()).then(|| matrix(py, d.predictors)),
@@ -47,6 +50,24 @@ fn dataset_list(py: Python<'_>) -> Vec<Series<'_>> {
         .into_iter()
         .map(|d| series(py, d))
         .collect()
+}
+
+type Tourism<'py> = (
+    Vec<&'static str>,
+    Vec<&'static str>,
+    Vec<&'static str>,
+    Bound<'py, PyArray2<f64>>,
+);
+
+#[pyfunction]
+fn tourism(py: Python<'_>) -> Tourism<'_> {
+    let panel = datasets::tourism();
+    (
+        panel.iter().map(|r| r.state).collect(),
+        panel.iter().map(|r| r.region).collect(),
+        panel.iter().map(|r| r.purpose).collect(),
+        matrix(py, panel.into_iter().map(|r| r.values).collect()),
+    )
 }
 
 /// Cylinder-Bell-Funnel series as one row each, their classes, and the
@@ -192,6 +213,7 @@ fn timed_dataset<'py>(py: Python<'py>, name: &str, n: usize, seed: u64) -> PyRes
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(timed_dataset, m)?)?;
+    m.add_function(wrap_pyfunction!(tourism, m)?)?;
     m.add_function(wrap_pyfunction!(dataset, m)?)?;
     m.add_function(wrap_pyfunction!(dataset_list, m)?)?;
     m.add_function(wrap_pyfunction!(cbf, m)?)?;

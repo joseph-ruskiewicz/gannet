@@ -13,9 +13,15 @@
 //! | [`sunspots`] | Yearly sunspot numbers, 1700–2008 | 309 | – |
 //! | [`lynx`] | Yearly Canadian lynx trappings, 1821–1934 | 114 | – |
 //! | [`nile`] | Yearly flow of the Nile at Aswan, 1871–1970 | 100 | – |
-//! | [`ausbeer`] | Quarterly Australian beer production, 1956–2010 | 218 | 4 |
 //! | [`bike_sharing`] | Daily Capital Bikeshare rentals, 2011–2012 | 731 | 7 |
+//! | [`ausbeer`] | Quarterly Australian beer production, 1956–2010 | 218 | 4 |
+//! | [`a10`] | Australian anti-diabetic drug subsidies in millions of AUD | 204 | 12 |
+//! | [`elecequip`] | Euro area electrical equipment index, 2005 = 100 | 195 | 12 |
+//! | [`uschange`] | US consumption growth in percent | 187 | 4 |
+//! | [`elecdemand`] | Victorian electricity demand in GW | 17520 | 48 |
+//! | [`gasoline`] | US gasoline supplied in millions of barrels per day | 1355 | – |
 //!
+//! [`tourism`] returns a separate panel of 304 quarterly series.
 //! For explicit elapsed times see [`old_faithful`], [`online_retail`],
 //! [`bike_sharing_hourly`], [`co2_observed`] and [`irregular_sampling`].
 //! These return a [`TimedSeries`] separately from the regular series in [`list`].
@@ -58,6 +64,10 @@ pub enum Frequency {
     Quarterly,
     /// One observation a month.
     Monthly,
+    /// One observation a week.
+    Weekly,
+    /// One observation every thirty minutes.
+    HalfHourly,
     /// One observation a day.
     Daily,
 }
@@ -81,7 +91,7 @@ pub struct Dataset {
     /// How often the series is observed.
     pub frequency: Frequency,
     /// When the first observation falls: `YYYY` for yearly, `YYYY-Qn` for quarterly,
-    /// `YYYY-MM` for monthly or `YYYY-MM-DD` for daily.
+    /// `YYYY-MM` for monthly or `YYYY-MM-DD` for daily or weekly. Half-hourly starts include the time.
     pub start: &'static str,
     /// Where the series was published.
     pub source: &'static str,
@@ -98,7 +108,7 @@ struct Spec {
     source: &'static str,
 }
 
-const SPECS: [Spec; 7] = [
+const SPECS: [Spec; 12] = [
     Spec {
         name: "air_passengers",
         description: "Monthly international airline passengers, in thousands",
@@ -164,12 +174,59 @@ const SPECS: [Spec; 7] = [
         start: "1956-Q1",
         source: "Australian Bureau of Statistics, 8301.0.55.001, via fpp2::ausbeer",
     },
+    Spec {
+        name: "a10",
+        description: "Australian anti-diabetic drug subsidies in millions of AUD",
+        csv: include_str!("data/a10.csv"),
+        period: Some(12),
+        frequency: Frequency::Monthly,
+        start: "1991-07",
+        source: "Australian Health Insurance Commission, via fpp2::a10",
+    },
+    Spec {
+        name: "elecequip",
+        description: "Euro area electrical equipment index, 2005 = 100",
+        csv: include_str!("data/elecequip.csv"),
+        period: Some(12),
+        frequency: Frequency::Monthly,
+        start: "1996-01",
+        source: "Eurostat, via fpp2::elecequip",
+    },
+    Spec {
+        name: "uschange",
+        description: "US consumption growth in percent",
+        csv: include_str!("data/uschange.csv"),
+        period: Some(4),
+        frequency: Frequency::Quarterly,
+        start: "1970-Q1",
+        source: "Federal Reserve Economic Data, via fpp2::uschange",
+    },
+    Spec {
+        name: "elecdemand",
+        description: "Victorian electricity demand in GW",
+        csv: include_str!("data/elecdemand.csv"),
+        period: Some(48),
+        frequency: Frequency::HalfHourly,
+        start: "2014-01-01T00:00",
+        source: "Australian Energy Market Operator and Bureau of Meteorology, via fpp2::elecdemand",
+    },
+    Spec {
+        name: "gasoline",
+        description: "US gasoline supplied in millions of barrels per day",
+        csv: include_str!("data/gasoline.csv"),
+        period: None,
+        frequency: Frequency::Weekly,
+        start: "1991-02-02",
+        source: "US Energy Information Administration, via fpp2::gasoline",
+    },
 ];
 
 impl Spec {
     fn dataset(&self) -> Dataset {
-        let predictor_names: &[&str] = if self.name == "bike_sharing" {
-            &[
+        let predictor_names: &[&str] = match self.name {
+            "uschange" => &["Income", "Production", "Savings", "Unemployment"],
+            "elecdemand" => &["WorkDay", "Temperature"],
+            "bike_sharing" => &[
                 "season",
                 "yr",
                 "mnth",
@@ -181,9 +238,8 @@ impl Spec {
                 "atemp",
                 "hum",
                 "windspeed",
-            ]
-        } else {
-            &[]
+            ],
+            _ => &[],
         };
         let mut values = Vec::new();
         let mut predictors = Vec::new();
@@ -271,6 +327,63 @@ pub fn nile() -> Dataset {
 /// Observed weather is not known at forecast time. See [`UCI_ATTRIBUTION`].
 pub fn bike_sharing() -> Dataset {
     bundled("bike_sharing")
+}
+
+/// Australian anti-diabetic drug subsidies in millions of AUD, starting 1991-07.
+pub fn a10() -> Dataset {
+    bundled("a10")
+}
+
+/// Euro area electrical equipment index, 2005 = 100, starting 1996-01.
+pub fn elecequip() -> Dataset {
+    bundled("elecequip")
+}
+
+/// US consumption growth in percent, starting 1970-Q1.
+pub fn uschange() -> Dataset {
+    bundled("uschange")
+}
+
+/// Victorian electricity demand in GW, starting 2014-01-01T00:00.
+pub fn elecdemand() -> Dataset {
+    bundled("elecdemand")
+}
+
+/// US gasoline supplied in millions of barrels per day, starting 1991-02-02.
+pub fn gasoline() -> Dataset {
+    bundled("gasoline")
+}
+
+/// A quarterly series from Tourism Research Australia, in thousands of
+/// overnight trips. Each row covers 1998 Q1 through 2017 Q4.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TourismSeries {
+    /// State or territory.
+    pub state: &'static str,
+    /// Tourism region.
+    pub region: &'static str,
+    /// Purpose of travel.
+    pub purpose: &'static str,
+    /// Trips by quarter, oldest first.
+    pub values: Vec<f64>,
+}
+
+/// All 304 region and travel purpose combinations in tsibble::tourism.
+pub fn tourism() -> Vec<TourismSeries> {
+    include_str!("data/tourism.tsv")
+        .lines()
+        .map(|row| {
+            let mut fields = row.split('\t');
+            TourismSeries {
+                state: fields.next().expect("state"),
+                region: fields.next().expect("region"),
+                purpose: fields.next().expect("purpose"),
+                values: fields
+                    .map(|x| x.parse().expect("numeric trip count"))
+                    .collect(),
+            }
+        })
+        .collect()
 }
 
 /// Quarterly Australian beer production in megalitres, 1956 Q1 to 2010 Q2,

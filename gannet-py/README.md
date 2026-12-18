@@ -559,6 +559,10 @@ gt.stl(air.values, air.period)
 gt.auto_arima_forecast(air.values, 12, period=air.period)
 
 gd.ausbeer(); gd.co2(); gd.sunspots(); gd.lynx(); gd.nile()
+gd.a10(); gd.elecequip(); gd.gasoline()
+gd.uschange().predictor_names     # Income, Production, Savings, Unemployment
+gd.elecdemand().predictor_names   # WorkDay, Temperature
+gd.tourism().values.shape         # (304, 80), thousands of overnight trips
 gd.load("nile")                  # by name
 [d.name for d in gd.list_datasets()]
 
@@ -597,7 +601,7 @@ sales = gd.hierarchical_sales(n=365, regions=3, stores_per_region=4, seed=7)
 assert (sales.values[0] == sales.values[sales.parents == 0].sum(axis=0)).all()
 ```
 
-`list_datasets()` lists the seven fixed series. `load("bike_sharing")`
+`list_datasets()` lists 12 regular series. The tourism panel has a separate loader. `load("bike_sharing")`
 includes the original predictor names and normalized weather readings.
 The calendar columns are available ahead of time. For future weather,
 use values that were available at the forecast cutoff.
@@ -624,6 +628,68 @@ components of total demand. J. Reyes-Ortiz, D. Anguita, A. Ghio, L. Oneto
 and X. Parra (2013), [Human Activity Recognition Using Smartphones](https://doi.org/10.24432/C54S4K),
 supplied the activity windows. Gannet selects a single channel and
 renumbers labels from zero. See `gd.UCI_ATTRIBUTION` for sampling details.
+
+### Pattern discovery, reconciliation and forecasting
+
+```python
+import numpy as np
+from gannet_ts import advanced as ga, datasets as gd
+
+profile = ga.matrix_profile(gd.gasoline().values, window=32)
+i = profile.distances.argmin()
+pair = (i, profile.indices[i])
+
+train, test = gd.cbf(20, seed=8), gd.cbf(10, seed=19)
+rocket = ga.MiniRocket(train.x, features=10000, seed=42)
+x_train, x_test = rocket.transform(train.x), rocket.transform(test.x)
+
+d = gd.uschange()
+y = np.column_stack([d.values, d.predictors])
+future = ga.var(y, lags=2).forecast(8)
+
+panel = gd.tourism()
+state = np.array(panel.state)
+summing = np.vstack([np.ones(len(state)), np.unique(state)[:, None] == state,
+                     np.eye(len(state))])
+# Seasonal naive forecasts at the bottom level. Rows are nodes.
+all_levels = ga.reconcile(panel.values[:, -4:], summing, method="bottom_up")
+```
+
+MiniROCKET returns 9,996 features at the default budget. Fit a linear
+classifier using only the training features and labels. Matrix profile
+computes an exact self-join with quadratic time and linear storage.
+The smallest distances identify similar windows. Large distances suggest
+unusual windows.
+
+For independently forecast nodes, pass an all-node matrix to
+`ga.reconcile(base, summing)` for least squares. Supply a positive definite
+forecast error covariance via `covariance=` for MinT. Estimate it on training
+data only. For cointegrated levels, `ga.vecm(levels, lags=2, rank=1)` fits
+one error-correction relation with an unrestricted intercept. Choose rank
+before fitting. Both vector models expect one observation per row.
+
+```python
+stream = ga.OnlineBaseline("seasonal_naive", period=4)
+for observation in gd.ausbeer().values:
+    stream.update(observation)
+next_year = stream.forecast(4, level=90)
+```
+
+The same interface supports `naive`, `drift` and `historic_average` without a
+period. These baselines retain at most one season. `ga.OnlineSES(alpha=0.2)`
+returns point forecasts after its first update.
+
+Optional dependencies are loaded on demand.
+
+- Install `gannet-ts[garch]` for `ga.garch(centered_returns)`. The Gaussian
+  GARCH(1,1) fit forecasts conditional variance. Use `.update(innovation)`
+  to advance the variance with fixed coefficients.
+- Install `gannet-ts[tbats]` for `ga.tbats_forecast(y, 24, periods=[24, 168])`.
+  The adapter fits the Python tbats backend on one CPU.
+- Install `gannet-ts[chronos]` and load a Chronos-Bolt pipeline separately.
+  `ga.chronos_forecast(y, 12, pipeline=model, level=80)` uses its trained
+  quantiles. The point forecast in `.mean` is Bolt's median.
+
 
 ## In Polars
 
