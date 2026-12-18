@@ -10,6 +10,7 @@ import tempfile
 from string import Template
 
 from smoothing_controls import adjust
+import transform_controls
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "book"
@@ -35,6 +36,7 @@ SCRIPTS = [
     "topcoat/foundations",
     "topcoat/prompt",
     "data/{chapter}",
+    "transforms",
     "guide",
     "topcoat/tabs",
 ]
@@ -49,6 +51,7 @@ def script_paths(chapter):
         if name.startswith("data/")
         else f"theme/{name}.js"
         for name in SCRIPTS
+        if name != "transforms" or chapter == "transforms"
     ]
 
 
@@ -148,7 +151,7 @@ def graph_templates(recipes, series, renderer):
     options = []
     for i, recipe in enumerate(recipes):
         axis = recipe.get("axis")
-        original = series[recipe["data"]]
+        original = recipe.get("before", series[recipe["data"]])
         if "gap" in recipe:
             start, end = recipe["gap"]
             original = original.copy()
@@ -314,6 +317,16 @@ def write_catalog(key, data, variants, renderer, highlighter):
     catalog = dict(
         recipes=recipes, series={r["data"]: data["series"][r["data"]] for r in defaults}
     )
+    if key == "transforms":
+        sources = variants["series"] | data["series"]
+        by_method = {r["label"]: i for i, r in enumerate(defaults)}
+        adjustable = set()
+        for name, label, rows, extra in transform_controls.payloads(data, variants):
+            i = by_method[label]
+            adjustable.add(i)
+            write_payload(directory, f"{key}-steps-{name}-{i}", rows, sources,
+                          renderer, highlighter, **extra)
+        catalog["adjustable"] = sorted(adjustable)
     if features:
         catalog.update(features[defaults[0]["data"]])
     (directory / f"{key}.js").write_text(
@@ -344,6 +357,11 @@ def interactive(key, source, data, explorer, renderer):
     chart = explorer.substitute(
         options=options, graphs=graphs, tabs=tabs("chart", recipes[0]["code"])
     )
+    if key == "transforms":
+        chart = chart.replace(
+            '<div id="plots">',
+            '<section id="transform-controls" aria-label="Transform parameters" hidden></section>\n    <div id="plots">',
+        )
     if key == "smoothing":
         chart = chart.replace(
             '<div id="plots">',

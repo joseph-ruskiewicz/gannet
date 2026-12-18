@@ -113,6 +113,7 @@ From the repository root, in a Python 3.12 virtual environment, run
 ```sh
 python -m pip install './gannet-py[polars]' pyarrow
 python book/examples.py
+python book/transform_controls.py
 python book/build.py
 python book/verify_topcoat.py /tmp/topcoat-results.csv
 ```
@@ -130,7 +131,17 @@ shapes and missing positions, with relative tolerance 1e-8 and absolute
 tolerance 1e-9. Pass a CSV path to save the results or omit it to print
 only the counts and any failures.
 
-## Interactive smoothing and clustering
+## Interactive transforms, smoothing and clustering
+
+Run `book/transform_controls.py` after changing the transform examples,
+datasets or parameter choices. Commit `book/transform_outputs.json` with
+those changes. The generator checks Python and Polars results for each
+valid setting and records an explanation for each unsupported combination.
+The builder creates a separate script for each example and dataset.
+Only the selected script loads. Links store the active parameters in
+the query string. Fitted examples reserve the final 12 observations.
+Inverse power transforms use a relative tolerance of 1e-7 in the generator
+because inversion can amplify small rounding differences.
 
 The smoothing controls load a script for the selected method and dataset.
 `smoothing_controls.py` runs both Python variants at each slider setting

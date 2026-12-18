@@ -1,6 +1,7 @@
 """Check the generated guide without requiring Rust or Python bindings."""
 
 import json
+from math import isclose
 import re
 from html import unescape
 from pathlib import Path
@@ -8,6 +9,7 @@ from urllib.parse import unquote, urlsplit
 
 from build import STYLES, script_paths, chart_data
 from smoothing_controls import adjust
+import transform_controls
 
 book = Path(__file__).resolve().parent
 output = book / "book"
@@ -282,6 +284,46 @@ for chapter in chapters:
             assert all(str(cycles) in code for code in mstl["code"])
         for name in ("nile", "lynx", "sunspots"):
             assert all("exploratory" in r["note"] for r in alternatives["pages"]["stl"][name])
+    if chapter == "transforms":
+        assert 'id="transform-controls"' in html
+        indices = {r["label"]: i for i, r in enumerate(items)}
+        covered = set()
+        for name, label, rows, extra in transform_controls.payloads(data, alternatives):
+            i = indices[label]
+            covered.add((i, name))
+            path = output / f"data/transforms-steps-{name}-{i}.js"
+            payload = json.loads(path.read_text().split(" = ", 1)[1].rstrip(";\n"))
+            assert all(payload[k] == v for k, v in extra.items())
+            assert payload["recipes"] == [chart_data(r) for r in rows]
+            assert programs(payload["markup"]) == [c for r in rows for c in r["code"]]
+            check_graphs(payload["markup"], rows, {name: payload["values"]})
+            defaults = {f["key"]: f["default"] for f in extra["fields"]}
+            initial = [s for s in extra["settings"] if s["params"].items() <= defaults.items()]
+            assert len(initial) == 1 and "index" in initial[0], (name, label)
+            source = items[i] if name == items[i]["data"] else next(
+                r for r in alternatives["pages"][chapter][name] if r["label"] == label
+            )
+            default_out = rows[initial[0]["index"]]["out"]
+            assert len(default_out) == len(source["out"])
+            assert all(
+                isclose(a, b, rel_tol=1e-6, abs_tol=1e-7)
+                for a, b in zip(default_out, source["out"])
+            ), (name, label)
+            for setting in extra["settings"]:
+                p = setting["params"]
+                reason = transform_controls.explain_invalid(
+                    p, payload["values"], label.startswith("Fit ")
+                )
+                assert setting.get("error") == reason
+                if not reason:
+                    row = rows[setting["index"]]
+                    lost = p.get("order", 0) * p.get("period", 1)
+                    assert len(row["out"]) == len(payload["values"]) - lost
+        assert len(catalog["adjustable"]) == 17
+        assert covered == {
+            (i, name) for i in catalog["adjustable"]
+            for name in [items[i]["data"], *choices[items[i]["label"]]]
+        }
     if chapter == "smoothing":
         assert 'id="strength"' in html
         for i, default in enumerate(items):

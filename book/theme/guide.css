@@ -1229,3 +1229,76 @@ body:has(dialog[open]) {
 #compatibility button:hover {
   text-decoration: underline;
 }
+
+#explorer[data-invalid-transform] > :not(.chart-box),
+#explorer[data-invalid-transform] #transform-controls ~ * {
+  display: none;
+}
+#transform-controls {
+  border-top: 1px solid var(--rule);
+  margin: 14px 0 18px;
+  padding-top: 14px;
+  font: 500 14px/1.4 system-ui;
+}
+.parameter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  align-items: end;
+}
+.parameter-row > div {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+.parameter-row label {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+.parameter-row output {
+  color: var(--teal);
+  font-variant-numeric: tabular-nums;
+}
+.parameter-row > div > div {
+  display: flex;
+  gap: 4px;
+}
+.parameter-row :is(select, button, input) {
+  font: inherit;
+  height: 36px;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  color: inherit;
+  background: var(--bg);
+  padding: 0 8px;
+  cursor: pointer;
+  min-width: 36px;
+}
+.parameter-row :is(select, input, [aria-pressed]) {
+  flex: 1;
+  width: 100%;
+  accent-color: var(--blue);
+  margin: 0;
+}
+.parameter-row button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.parameter-row button[aria-pressed="true"] {
+  color: var(--teal);
+  background: color-mix(in srgb, currentColor 8%, var(--bg));
+  border-color: currentColor;
+}
+.parameter-row > button {
+  border: none;
+  color: var(--blue);
+}
+.parameter-row button:hover:enabled {
+  text-decoration: underline;
+}
+#transform-controls [role="status"] {
+  margin-top: 16px;
+  padding: 6px 14px;
+  border-left: 3px solid var(--blue);
+  font: 400 15px/1.55 system-ui;
+}

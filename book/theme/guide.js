@@ -433,7 +433,7 @@
 
   function render(alternate, index) {
     const r = active;
-    const input = [...(alternate?.values ?? guideExamples.series[r.data])];
+    const input = [...(r.before ?? alternate?.values ?? guideExamples.series[r.data])];
     if (r.gap) input.fill(null, ...r.gap);
     const [, units, startYear] = metadata[r.data];
     $("#units").textContent = units;
@@ -501,7 +501,7 @@
       : holdout
         ? (i) => date(r.data, i + input.length - r.out.length)
         : inputTick;
-    const originalTitle = compare
+    const originalTitle = r.before ? "Transformed" : compare
       ? "First 12 observations"
       : holdout
         ? "Actual · final " + r.out.length + " observations"
@@ -703,9 +703,24 @@
     preferredDataset = localStorage.getItem(preferenceKey);
     if (!catalog) savedExample = localStorage.getItem(exampleKey);
   } catch {}
+  const transforms = $("#transform-controls");
+  function transformURL() {
+    const url = new URL(location.href);
+    for (const k of [...url.searchParams.keys()])
+      if (k.startsWith("transform.")) url.searchParams.delete(k);
+    return url;
+  }
   let latest = 0, syncSearch;
   async function choose(name, updateURL = true) {
     const request = ++latest;
+    if (transforms) {
+      transforms.hidden = true;
+      transforms.replaceChildren();
+      $("#explorer").removeAttribute("data-invalid-transform");
+      history.replaceState(history.state, "", transformURL());
+      // Only retain one parameter grid with its highlighted code and SVGs.
+      for (const k of cache.keys()) if (k.startsWith("steps-")) cache.delete(k);
+    }
     if (adjust) {
       adjust.hidden = true;
       $("#strength").oninput = null;
@@ -782,6 +797,45 @@
         }
       }
       return;
+    }
+    if (guideExamples.adjustable?.includes(method.selectedIndex)) {
+      const file = "steps-" + name + "-" + method.selectedIndex;
+      panel.hidden = true;
+      explorer.removeAttribute("data-incompatible");
+      explorer.setAttribute("data-invalid-transform", "");
+      status.textContent = "Loading parameters…";
+      let payload;
+      try {
+        payload = await loadDataset(file);
+      } catch {
+        if (request !== latest) return;
+        status.textContent = "Couldn’t load parameters. Showing the default setting.";
+        explorer.removeAttribute("data-invalid-transform");
+      }
+      if (request !== latest) return;
+      if (payload) {
+        status.textContent = "";
+        const initial = new URLSearchParams();
+        if (!updateURL)
+          for (const field of payload.fields)
+            if (params.has("transform." + field.key))
+              initial.set(field.key, params.get("transform." + field.key));
+        transformControls(transforms, payload, initial, (setting) => {
+          if (request !== latest) return;
+          explorer.toggleAttribute("data-invalid-transform", !!setting.error);
+          if (!setting.error) {
+            active = payload.recipes[setting.index];
+            render(payload, setting.index);
+          }
+          const url = transformURL();
+          url.searchParams.set("example", base.label);
+          url.searchParams.set("dataset", name);
+          for (const [k, v] of Object.entries(setting.params))
+            url.searchParams.set("transform." + k, v);
+          history.replaceState(history.state, "", url);
+        });
+        return;
+      }
     }
     let alternate;
     if (name !== base.data) {
