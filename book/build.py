@@ -171,12 +171,12 @@ def graph_templates(recipes, series, renderer):
         elif recipe.get("overlay"):
             ids = [graph("line", original, recipe["out"])]
         elif axis in ("compare", "holdout"):
-            sample = original[:12] if axis == "compare" else original[132:]
+            sample = original[:12] if axis == "compare" else original[-len(recipe["out"]):]
             ids = [graph("line", sample, recipe["out"])]
         else:
             ids = [graph("line", original)]
             if "out" in recipe:
-                kind = "bar" if axis in ("year", "feature", "fold") else "line"
+                kind = "bar" if axis in ("year", "block", "feature", "fold") else "line"
                 ids.append(graph(kind, recipe["out"]))
         refs = " ".join(map(str, ids))
         options.append(

@@ -79,7 +79,7 @@ def check_graphs(html, items, series):
     for refs, item in zip(references, items):
         markup = "".join(templates[key] for key in refs.split())
         paired = item.get("axis") in ("compare", "holdout")
-        counts = [12 if paired else len(series[item["data"]])]
+        counts = [len(item["out"]) if paired else len(series[item["data"]])]
         if "clusters" in item:
             groups = item["clusters"]
             rows = series[item["data"]]
@@ -111,7 +111,7 @@ def check_graphs(html, items, series):
         if paired or "times" in item:
             axes = re.findall(r'<div data-chart="value-axis".*?</div>', markup)
             assert len(axes) == 2 and axes[0] == axes[1]
-        if item.get("axis") in ("year", "feature", "fold"):
+        if item.get("axis") in ("year", "block", "feature", "fold"):
             assert markup.count('data-chart="bar"') == sum(bool(v) for v in item["out"])
         else:
             assert markup.count('data-chart="line"') == len(counts)
@@ -166,9 +166,50 @@ for chapter in chapters:
             choices[r["label"]].append(name)
             for snippet in r["code"][2:]:
                 compile(snippet, chapter, "exec")
+    if chapter == "datasets":
+        assert len({r["data"] for r in items}) == len(items)
+        assert {"a10", "elecdemand", "tourism", "gasoline", "uschange"} <= {
+            r["data"] for r in items
+        }
+    if chapter in ("baselines", "metrics", "seasonal_decompose", "transforms"):
+        periods = {
+            "co2": 12,
+            "co2_12": 12,
+            "a10": 12,
+            "elecequip": 12,
+            "ausbeer": 4,
+            "uschange": 4,
+            "tourism": 4,
+            "bike_sharing": 7,
+            "gasoline": 52,
+            "elecdemand_14": 48,
+            "lynx": 10,
+            "nile": 10,
+            "sunspots": 11,
+        }
+        for name, period in periods.items():
+            rows = {r["label"]: r for r in alternatives["pages"][chapter][name]}
+            y = alternatives["series"][name]
+            if chapter == "baselines":
+                assert rows["Seasonal naive"]["out"] == y[-period:]
+            elif chapter == "metrics":
+                assert rows.keys() == choices.keys()
+                assert all(r["out"] == y[-2 * period : -period] for r in rows.values())
+            elif chapter == "seasonal_decompose":
+                assert all(
+                    f"gt.seasonal_decompose(y, {period})" in r["code"][2]
+                    for r in rows.values()
+                )
+            else:
+                assert len(rows["Seasonal difference"]["out"]) == len(y) - period
+                for label in ("Box–Cox", "Fit BoxCox", "Inverse box_cox"):
+                    assert (label in rows) == (min(y) > 0)
     if chapter == "stl":
         series = data["series"] | alternatives["series"]
-        for name, rows in {"air_passengers": items, **alternatives["pages"]["stl"]}.items():
+        for name, rows in {
+            "air_passengers": items,
+            **alternatives["pages"]["stl"],
+        }.items():
             assert [r["label"] for r in rows] == ["Trend", "Seasonal", "Residual", "MSTL trend"]
             assert all(len(r["out"]) == len(series[name]) for r in rows)
             for i, value in enumerate(series[name]):

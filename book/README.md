@@ -62,12 +62,20 @@ They work over both HTTP and local file URLs. Repeat selections reuse the
 loaded data. Selecting a dataset saves it in local storage. An incompatible
 example uses its default until a compatible example is opened. Shared links
 can override the saved dataset for the current chapter without changing it.
-The full and 12-year CO₂ series count as the same preference.
+The selector retains the chosen CO₂ or electricity demand window where
+available and falls back to the other window for the same series.
 
-`choices()` in `examples.py` lists compatible inputs. Monthly exercises with
-fixed splits use the first 144 months of CO₂ measurements to match the length
-of the air passenger series. Other recipes can use longer or shorter series.
-Keep chart labels and units in `theme/guide.js` aligned with those inputs.
+`choices()` in `examples.py` lists compatible inputs. The regular series
+include national tourism totals and both CO₂ windows. STL and the dataset
+catalog use the full electricity series. Other examples use its first 14
+days to keep the interactive charts and slider downloads small.
+`adapt_programs()` adjusts the four code samples together before computing
+the outputs. Keep the dates and units in `theme/guide.js` aligned with them.
+
+Box–Cox and logarithms require positive values. Period detection needs a
+candidate to plot. Annual examples label assumed cycles as exploratory.
+Clustering, intermittent demand and elapsed-time examples use their own
+inputs. Rebuild `catch22.json` whenever the catch22 input list changes.
 
 ## Graphs
 

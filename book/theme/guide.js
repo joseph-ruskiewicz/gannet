@@ -46,6 +46,7 @@
     uschange: ["US consumption growth", "Quarterly change in US consumption (%)", 1970, 4],
     tourism: ["Australian tourism", "Quarterly overnight trips in thousands, all regions and purposes", 1998, 4],
     gasoline: ["US gasoline supply", "Weekly supply in millions of barrels per day", 1991, 52],
+    elecdemand_14: ["Victorian electricity demand · 14 days", "Half-hourly demand in GW, 1–14 Jan 2014", 2014, 48],
     elecdemand: ["Victorian electricity demand", "Half-hourly electricity demand in GW, 2014", 2014, 48],
     bike_sharing: ["Bike rentals", "Daily rentals, 2011–2012", 2011, 365],
     old_faithful: [
@@ -91,7 +92,9 @@
   const date = (data, i, short = false) => {
     const [, , start, freq, offset = 0] = metadata[data];
     i += offset;
-    if (data === "elecdemand")
+    if (data === "elecdemand_14" && short)
+      return new Date(Date.UTC(start, 0, 1, 0, i * 30)).toISOString().slice(5, 10);
+    if (data === "elecdemand" || data === "elecdemand_14")
       return (short ? demandMonth : demandTime).format(Date.UTC(start, 0, 1, 0, i * 30));
     if (data === "gasoline")
       return new Date(Date.UTC(start, 1, 2 + 7 * i)).toISOString().slice(0, short ? 4 : 10);
@@ -132,6 +135,7 @@
   const axes = {
     forecast: "Forecast",
     year: "Year",
+    block: "12-observation block",
     month: "Month",
     step: "Alignment step",
     bin: "Bin",
@@ -465,11 +469,13 @@
         case "compare":
           return date(r.data, i + 12);
         case "holdout":
-          return date(r.data, i + 132);
+          return date(r.data, i + input.length - r.out.length);
         case "frequency":
           return (i / (2 * (r.out.length - 1))).toFixed(3);
+        case "block":
+          return String(i + 1);
         case "year":
-          return String(startYear + i);
+          return String((r.firstYear ?? startYear) + i);
         case "feature":
           return short ? String(i + 1) : r.names[i];
         case "fold":
@@ -483,17 +489,17 @@
     const original = compare
       ? input.slice(0, 12)
       : holdout
-        ? input.slice(132)
+        ? input.slice(-r.out.length)
         : input;
     const originalTick = compare
       ? (i) => date(r.data, i)
       : holdout
-        ? (i) => date(r.data, i + 132)
+        ? (i) => date(r.data, i + input.length - r.out.length)
         : inputTick;
     const originalTitle = compare
-      ? String(startYear)
+      ? "First 12 observations"
       : holdout
-        ? "Actual · " + (startYear + 11)
+        ? "Actual · final " + r.out.length + " observations"
         : "Original";
     const grouped = r.clusters ? clusterPlots(plots, r, input) : null;
     if (r.overlay) {
@@ -530,11 +536,11 @@
           ];
       if (r.out) {
         const label = compare
-          ? String(startYear + 1)
+          ? "Second 12 observations"
           : holdout
-            ? "Seasonal naive forecast · " + (startYear + 11)
+            ? "Previous " + r.out.length + " observations"
             : r.axis === "forecast"
-              ? "Forecast · next 12 periods"
+              ? "Forecast · next " + r.out.length + " periods"
               : r.label + (r.axis ? " · " + axes[r.axis] : "");
         labelAxes.push(
           chart(
@@ -565,7 +571,7 @@
                 holdout
                   ? "Forecast"
                   : compare
-                    ? String(startYear + 1)
+                    ? "Second 12 observations"
                     : r.label,
                 r.out,
                 outputTick,
@@ -703,8 +709,13 @@
       ? recipes.map((r) => r.data)
       : [base.data, ...base.choices];
     if (!choices.includes(name)) {
-      const co2 = name === "co2" ? "co2_12" : name === "co2_12" ? "co2" : "";
-      name = choices.includes(co2) ? co2 : base.data;
+      const related = {
+        co2: "co2_12",
+        co2_12: "co2",
+        elecdemand: "elecdemand_14",
+        elecdemand_14: "elecdemand",
+      }[name];
+      name = choices.includes(related) ? related : base.data;
     }
     if (catalog) {
       method.selectedIndex = choices.indexOf(name);
@@ -782,7 +793,8 @@
     requested &&
     (catalog
       ? recipes.some((r) => r.data === requested)
-      : [active.data, ...active.choices].includes(requested))
+      : [active.data, ...active.choices].includes(requested) ||
+        (requested === "elecdemand" && active.choices.includes("elecdemand_14")))
   )
     preferredDataset = requested;
   method.onchange = () => {

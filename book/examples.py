@@ -186,8 +186,6 @@ def programs(
     return codes
 
 
-# A shared 12-year window preserves the training splits and month offsets
-# used by seasonal recipes. Length-independent examples use the full series.
 alternatives = {}
 extra_series = {}
 
@@ -201,16 +199,14 @@ STL_PERIODS = {
     "weekly": (26, 52, "weeks"),
     "half_hourly": (48, 336, "half-hour intervals"),
 }
-STL_DATA = {
-    d.name: d for d in gd.list_datasets() if d.frequency in STL_PERIODS
-}
+CATALOG = {d.name: d for d in gd.list_datasets() if d.frequency in STL_PERIODS}
 
 
 def stl_recipe(label, dataset):
     if dataset == "tourism":
         frequency, period = "quarterly", 4
     else:
-        data = STL_DATA["co2" if dataset == "co2_12" else dataset]
+        data = CATALOG["co2" if dataset == "co2_12" else dataset]
         frequency, period = data.frequency, data.period
     short, long, unit = STL_PERIODS[frequency]
     approximate = ""
@@ -218,7 +214,9 @@ def stl_recipe(label, dataset):
         if dataset == "sunspots":
             short, long = 11, 22
         period = short if dataset == "sunspots" else long
-        approximate = " These are exploratory periods. Annual data have no fixed seasonal period."
+        approximate = (
+            " These are exploratory periods. Annual data have no fixed seasonal period."
+        )
     elif frequency == "weekly":
         period = 52
         approximate = " A year is approximately 52 weeks."
@@ -241,49 +239,151 @@ def stl_recipe(label, dataset):
     )
 
 
+# Keep the costly interactive examples small while retaining two weekly cycles.
+REGULAR = ["elecdemand_14" if k == "elecdemand" else k for k in CATALOG] + [
+    "co2_12",
+    "tourism",
+]
+PERIODS = {k: d.period for k, d in CATALOG.items()}
+PERIODS.update(
+    co2_12=12, tourism=4, elecdemand_14=48, gasoline=52, lynx=10, nile=10, sunspots=11
+)
+
+
 def choices(page, label, dataset):
     if page == "stl":
-        return [name for name in STL_DATA if name != dataset] + ["co2_12", "tourism"]
+        return [name for name in CATALOG if name != dataset] + ["co2_12", "tourism"]
     if page == "datasets":
         return ()
     if dataset == "demand":
         return ("orders",)
-    if dataset == "sample":
-        return ("air_passengers", "co2", "nile")
-    if label == "Change points":
-        return ("bike_sharing",)
-    if (
-        page in ("smoothing", "descriptive", "stats")
-        or (page == "spectral" and label != "Inverse FFT")
-        or (page == "baselines" and label != "Seasonal naive")
-        or (page == "arrow" and label != "STL trend")
-        or (page == "catch22" and label != "Batch by year")
-        or (page == "diagnostics" and label.startswith("Anomaly"))
-        or (
-            page == "transforms"
-            and not label.startswith("Fit ")
-            and label not in ("Deseasonalize", "Seasonal difference")
+    names = [name for name in REGULAR if name != dataset]
+    if label == "Batch by year":
+        # Use complete calendar years, dropping any partial first or last year.
+        return (
+            "co2",
+            "co2_12",
+            "elecequip",
+            "a10",
+            "ausbeer",
+            "uschange",
+            "tourism",
+            "bike_sharing",
         )
-    ):
-        datasets = ["co2", "ausbeer", "nile", "lynx", "bike_sharing"]
-        if label not in ("Box–Cox", "Inverse box_cox"):
-            datasets.append("sunspots")
-        return datasets
-    return ("co2_12",)
+    if page == "causality" or label in ("Box–Cox", "Inverse box_cox", "Fit BoxCox"):
+        names = [
+            name
+            for name in names
+            if name not in CATALOG or min(CATALOG[name].values) > 0
+        ]
+    # The optimizer fails to converge for these specific model/series pairs.
+    if label in ("ARIMAX", "Seasonal ARIMA"):
+        names.remove("tourism")
+    if label == "ARIMAX":
+        names.remove("lynx")
+    return names
 
 
-def variant_note(note, dataset):
-    if dataset == "co2_12":
-        for old, new in (
-            ("1949", "1959"),
-            ("1950", "1960"),
-            ("1960 holdout", "1970 holdout"),
-            ("months of 1959", "months of 1969"),
-            ("±50 thousand", "±50 ppm"),
-            ("passengers", "CO₂ concentrations"),
-        ):
-            note = note.replace(old, new)
-    return note.replace("trailing 12 months", "trailing 12 observations")
+def adapt_programs(codes, page, label, dataset, y, note):
+    """Bind the same window sizes to all four language versions of a recipe."""
+    n, period = len(y), PERIODS[dataset]
+    sizes = {}
+    seasonal = (
+        page in ("seasonal_decompose", "stl_forecast", "metrics")
+        or (
+            page == "seasonality_tests"
+            and label not in ("Candidate periods", "Detect period")
+        )
+        or label
+        in (
+            "Seasonal",
+            "Seasonal naive",
+            "Seasonal search",
+            "Seasonal ARIMA",
+            "Automatic ETS",
+            "STL trend",
+            "Seasonal difference",
+            "Deseasonalize",
+            "Fit SeasonalDifferencer",
+            "Fit Deseasonalizer",
+            "Nsdiffs",
+            "Seasonal indicators",
+            "Fourier terms",
+        )
+    )
+    if seasonal:
+        sizes[12] = period
+    if page == "metrics":
+        sizes.update({120: n - 2 * period, 132: n - period})
+        note = f"Compare the final {period} observations with the preceding {period}."
+        if label in ("COVERAGE", "WINKLER_SCORE"):
+            width = float(f"{np.std(y[:-period]) * 0.5:.4g}")
+            codes = [re.sub(r"\b50(?:\.0)?\b", str(width), c) for c in codes]
+            note += f" Bounds are ±{width} in the series units."
+    if page == "transforms" and label.startswith("Fit "):
+        sizes.update({132: n - 12, 144: n})
+        note = "Fit without the last 12 observations, then transform the full series."
+    if label in ("ARIMAX", "Lags with a predictor", "Inverse FFT"):
+        sizes.update({144: n, 156: n + 12})
+    if label == "ARIMAX":
+        note = "The predictor increases by one every 12 observations."
+    if page == "regression":
+        codes = [re.sub(r"\b12(?=\])", str(period), c) for c in codes]
+    if label == "Search seasonal periods":
+        pair = [max(2, period // 2), period]
+        codes = [c.replace("[6, 12]", str(pair)) for c in codes]
+        if period >= 48:
+            codes = [
+                c.replace("new(48,", "new(96,").replace(
+                    "initial_train=48", "initial_train=96"
+                )
+                for c in codes
+            ]
+    if page == "cross_validation" and label.endswith("window split"):
+        note = (
+            "Training observations per fold. Each test window covers 12 observations."
+        )
+    if page == "seasonal_decompose":
+        note = f"The {label.lower()} component with a period of {period} observations."
+    if page == "causality":
+        note = "The second series is the logarithm of the first. This cannot establish causality."
+    if label == "Candidate periods":
+        note = "Length of the strongest candidate cycle in observations."
+    if page == "distances":
+        note = {
+            "Alignment path": "Index in the second 12-observation block at each alignment step.",
+            "Best shift": "Shift in observations between the first two 12-observation blocks.",
+            "Pairwise distances": "Compare the first block with each complete block of 12 observations.",
+            "Cross distances": "Compare the first block with each complete block of 12 observations.",
+        }.get(label, "Distance between the first two blocks of 12 observations.")
+    if label in ("Pairwise distances", "Cross distances", "Batch by year"):
+        start, size = 0, 12
+        if label == "Batch by year":
+            size = 365 if dataset == "bike_sharing" else period
+            start = 6 if dataset == "a10" else 0
+            note = "First catch22 feature for each complete year."
+            if dataset == "bike_sharing":
+                note = "Compare the first 365 days of each year."
+        end = start + (n - start) // size * size
+        codes = [
+            c.replace(
+                "y.chunks(12)", f"y[{start}..{end}].chunks_exact({size})"
+            ).replace(".reshape(-1, 12)", f"[{start}:{end}].reshape(-1, {size})")
+            for c in codes
+        ]
+    if label == "Change points":
+        penalty = float(f"{np.var(y) * 2:.5g}")
+        codes = [c.replace("50000.0", str(penalty)) for c in codes]
+    if label == "Seasonal difference":
+        note = f"Subtract the observation {period} steps earlier."
+    if seasonal and dataset in ("nile", "sunspots", "lynx"):
+        note += f" The {period}-year cycle is exploratory."
+    if seasonal and dataset == "gasoline":
+        note += " A year is approximately 52 weeks."
+    if sizes:
+        pattern = r"\b(" + "|".join(map(str, sizes)) + r")\b"
+        codes = [re.sub(pattern, lambda m: str(sizes[int(m[0])]), c) for c in codes]
+    return codes, note.replace("trailing 12 months", "trailing 12 observations").strip()
 
 
 def add(
@@ -303,9 +403,12 @@ def add(
     module="",
     source=None,
     alternate=False,
+    rank=None,
 ):
     """A recipe pairs equivalent calls. Execute Python for the chart and verify both Polars paths."""
-    if dataset == "tourism":
+    if dataset == "elecdemand_14":
+        source = gd.elecdemand().values[:672]
+    elif dataset == "tourism":
         source = gd.tourism().values.sum(axis=0)
     elif dataset == "co2_12":
         source = gd.co2().values[:144]
@@ -324,7 +427,10 @@ def add(
         else f"vec!{list(y.tolist())}"
     )
     pdata = f"gd.{dataset}().values" if source is None else f"np.array({y.tolist()})"
-    if dataset == "tourism":
+    if dataset == "elecdemand_14":
+        rdata = "gannet::datasets::elecdemand().values[..672].to_vec()"
+        pdata = "gd.elecdemand().values[:672]"
+    elif dataset == "tourism":
         rdata = """{
         let trips = gannet::datasets::tourism();
         (0..trips[0].values.len())
@@ -357,16 +463,30 @@ def add(
         field=field,
         axis=axis,
     )
+    if alternate and dataset in REGULAR and page != "stl":
+        complete(codes, page, label, pending, rank=rank)
+        codes, note = adapt_programs(codes, page, label, dataset, y, note)
     for polars, code in enumerate(codes[2:]):
         if code is None:
             continue
-        env = {"print": lambda *_: None}
+        printed = []
+        env = {"print": printed.append}
         try:
             exec(code, env)
+            if polars and alternate and dataset in REGULAR:
+                np.testing.assert_allclose(
+                    np.asarray(printed[0], dtype=float), expected, rtol=1e-8, atol=1e-9
+                )
             if polars and page == "metrics":
                 np.testing.assert_allclose(env["result"].item(), result)
             if not polars:
+                expected = np.asarray(printed[0], dtype=float)
+                rank = expected.ndim
                 result = env["result"]
+                if label == "Detect period" and result is None:
+                    return None
+                if label in ("Change points", "Candidate periods") and not len(result):
+                    return None
                 if axis == "feature":
                     feature_names = list(result)
                 if field:
@@ -374,16 +494,19 @@ def add(
                 if plot:
                     result = plot(result)
         except Exception as e:
-            errors.append((page, label, polars, str(e)))
+            errors.append((page, label, dataset, polars, str(e)))
             if not polars:
                 result = []
     item = dict(label=label, data=dataset, code=codes)
     if dataset == "sample":
         series[dataset][4:7] = [None] * 3
+    if label == "Batch by year" and dataset == "a10":
+        item["firstYear"] = 1992
     if axis == "feature":
         item["names"] = feature_names
     if page == "metrics":
-        item["out"] = values(y[120:132])
+        period = PERIODS[dataset]
+        item["out"] = values(y[-2 * period : -period])
         item["axis"] = "holdout"
     if page == "distances" and np.isscalar(result):
         item["out"] = values(y[12:24])
@@ -392,9 +515,11 @@ def add(
         item["note"] = note
     if axis:
         item["axis"] = axis
+    if page == "distances" and axis == "year" and alternate:
+        item["axis"] = "block"
     if np.isscalar(result):
         item["score"] = float(result)
-        assert np.isfinite(result), (page, label)
+        assert np.isfinite(result), (page, label, dataset)
     else:
         item["out"] = values(result)
         if not errors:
@@ -404,9 +529,16 @@ def add(
     pages.setdefault(page, []).append(item)
     options = alternatives[id(item)] = []
     for name in choices(page, label, dataset):
-        recipe = stl_recipe(label, name) if page == "stl" else dict(
-            rust=rust, python=python, expr=expr, plugin=plugin,
-            note=variant_note(note, name),
+        recipe = (
+            stl_recipe(label, name)
+            if page == "stl"
+            else dict(
+                rust=rust,
+                python=python,
+                expr=expr,
+                plugin=plugin,
+                note=note,
+            )
         )
         variant = add(
             page,
@@ -419,7 +551,10 @@ def add(
             field=field,
             module=module,
             alternate=True,
+            rank=rank,
         )
+        if variant is None:
+            continue
         if dataset == "sample":
             variant["gap"] = [4, 7]
         complete(variant["code"], page, label, pending)
@@ -903,7 +1038,7 @@ for title, r, p, field in [
         ),
         note="Illustration using passengers and their logarithms. This cannot establish a causal relationship.",
     )
-for dataset in ("air_passengers", "co2", "sunspots", "lynx", "nile"):
+for dataset in [*CATALOG, "co2_12", "tourism"]:
     add(
         "datasets",
         dataset.replace("_", " ").capitalize(),

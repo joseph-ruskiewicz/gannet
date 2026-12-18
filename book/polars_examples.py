@@ -5,13 +5,14 @@ from textwrap import indent
 import numpy as np
 
 
-def complete(code, page, tag, pending):
+def complete(code, page, tag, pending, rank=None):
     if None not in code:
         return
     rust, rs, output, module, rdata, python, py, pdata = pending[id(code)]
-    results = []
-    exec(code[2], {"print": results.append})
-    rank = np.ndim(results[0])
+    if rank is None:
+        results = []
+        exec(code[2], {"print": results.append})
+        rank = np.ndim(results[0])
     if code[1] is None:
         code[1] = rust_program(rust, rs, output, module, rdata, rank, tag)
     if code[3] is None:
