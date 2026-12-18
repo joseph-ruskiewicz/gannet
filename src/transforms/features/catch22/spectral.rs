@@ -152,53 +152,106 @@ pub(crate) fn autocorrelation_from_power(
     }
 }
 
-/// One-sided Welch spectrum of a series of `n` points, read from its power
-/// spectrum at [`padded_len`]: one rectangular segment, zero-padded to the
-/// next power of two, in units of power per radian.
-///
-/// Bin `i` sits at angular frequency `2π·i / nfft` with
-/// `nfft = n.next_power_of_two()`.
+/// Strict comparisons can turn a tied autocorrelation into a different
+/// integer lag. Resolve only ambiguous cases using the v1.0 radix-two
+/// evaluation order and its rounded angle constant.
+pub(crate) fn resolve_ties(x: &[f64], centre: f64, acf: &mut [f64]) {
+    let mut minimum = false;
+    let mut zero = false;
+    for (i, pair) in acf.windows(2).enumerate() {
+        if !zero && pair[1].abs() < 1e-11 || !minimum && (pair[0] - pair[1]).abs() < 1e-11 {
+            radix_two_acf(x, centre, acf);
+            return;
+        }
+        zero |= pair[1] < 0.0;
+        minimum |= i > 0 && acf[i - 1] > pair[0] && pair[0] < pair[1];
+        if minimum && zero {
+            return;
+        }
+    }
+}
+
+fn radix_two_acf(x: &[f64], centre: f64, out: &mut [f64]) {
+    let n = padded_len(x.len());
+    let mut a = vec![Complex::new(0.0, 0.0); n];
+    for (v, &sample) in a.iter_mut().zip(x) {
+        v.re = sample - centre;
+    }
+    let roots = reference_roots(n);
+    radix_two(&mut a, &roots);
+    for z in &mut a {
+        *z = Complex::new(z.norm_sqr(), 0.0);
+    }
+    radix_two(&mut a, &roots);
+    let scale = a[0].re;
+    if scale > 0.0 {
+        for (v, z) in out.iter_mut().zip(a) {
+            *v = z.re / scale;
+        }
+    }
+}
+
+fn reference_roots(n: usize) -> Vec<Complex<f64>> {
+    #[allow(clippy::approx_constant)]
+    const ANGLE: f64 = 3.14159265359;
+    (0..n / 2)
+        .map(|j| Complex::from_polar(1.0, -ANGLE * (2 * j) as f64 / n as f64))
+        .collect()
+}
+
+fn radix_two(a: &mut [Complex<f64>], roots: &[Complex<f64>]) {
+    let n = a.len();
+    for j in 1..n {
+        let k = j.reverse_bits() >> (usize::BITS - n.trailing_zeros());
+        if j < k {
+            a.swap(j, k);
+        }
+    }
+    let mut width = 2;
+    while width <= n {
+        for block in a.chunks_exact_mut(width) {
+            let (left, right) = block.split_at_mut(width / 2);
+            for (j, (l, r)) in left.iter_mut().zip(right).enumerate() {
+                let t = roots[j * (n / width)] * *r;
+                *r = *l - t;
+                *l += t;
+            }
+        }
+        width *= 2;
+    }
+}
+
+/// Positive frequencies of the one-sided FFT, including Nyquist. The
+/// autocorrelation transform has twice the required padding.
 struct Welch<'a> {
     power: &'a [f64],
     n: f64,
     bins: usize,
+    floor: f64,
 }
-
 impl<'a> Welch<'a> {
     fn new(power: &'a [f64], n: usize) -> Self {
-        // `power` has `nfft + 1` bins and the Welch spectrum uses the even
-        // ones, `0, 2, …, nfft`.
         debug_assert_eq!(power.len(), padded_len(n) / 2 + 1);
+        let top = power.iter().skip(2).step_by(2).copied().fold(0.0, f64::max);
         Self {
             power,
             n: n as f64,
-            bins: (power.len() - 1) / 2 + 1,
+            bins: (power.len() - 1) / 2,
+            floor: top * 1e-12,
         }
     }
-
     fn nfft(&self) -> usize {
-        (self.bins - 1) * 2
+        self.bins * 2
     }
-
-    /// Density in bin `i`. Every bin but the first and last stands for a
-    /// positive and a negative frequency, so it counts twice.
-    #[inline]
-    fn bin(&self, i: usize) -> f64 {
-        let density = self.power[2 * i] / self.n;
-        let folded = if i > 0 && i < self.bins - 1 {
-            density * 2.0
-        } else {
-            density
-        };
-        folded / TAU
-    }
-
     fn values(&self) -> impl Iterator<Item = f64> + '_ {
-        (0..self.bins).map(|i| self.bin(i))
+        self.power
+            .iter()
+            .skip(2)
+            .step_by(2)
+            .map(|p| 2.0 * p.max(self.floor) / self.n / TAU)
     }
-
     fn has_infinite(&self) -> bool {
-        self.power.iter().step_by(2).any(|p| p.is_infinite())
+        self.floor.is_infinite()
     }
 }
 
@@ -215,19 +268,56 @@ pub(crate) fn welch_low_band_area(power: &[f64], n: usize) -> f64 {
 
 /// Angular frequency below which half the power of the Welch spectrum lies,
 /// given the power spectrum of a series of `n` points at [`padded_len`].
-pub(crate) fn welch_centroid(power: &[f64], n: usize) -> f64 {
+pub(crate) fn welch_centroid(power: &[f64], x: &[f64]) -> f64 {
+    let n = x.len();
     let welch = Welch::new(power, n);
     if welch.has_infinite() {
         return 0.0;
     }
     let half = welch.values().sum::<f64>() * 0.5;
     let mut running = 0.0;
-    let crossing = welch.values().position(|density| {
-        running += density;
-        running > half
-    });
-    let bin_width = 1.0 / welch.nfft() as f64;
-    crossing.map_or(0.0, |i| TAU * (i as f64 * bin_width))
+    let step = TAU / welch.nfft() as f64;
+    for (i, p) in welch.values().enumerate() {
+        running += p;
+        if (running - half).abs() <= 1e-10 * half {
+            return median_frequency_at_tie(x);
+        }
+        if running > half {
+            return step * (i + 1) as f64;
+        }
+    }
+    0.0
+}
+
+// When a cumulative bin lands on half the power, even a one-bit change
+// can move the reported frequency. Re-evaluate at the native FFT length.
+fn median_frequency_at_tie(x: &[f64]) -> f64 {
+    let n = x.len().next_power_of_two();
+    let mut a = vec![Complex::new(0.0, 0.0); n];
+    for (z, &value) in a.iter_mut().zip(x) {
+        z.re = value;
+    }
+    radix_two(&mut a, &reference_roots(n));
+    let mut density: Vec<_> = a[1..=n / 2]
+        .iter()
+        .map(|z| {
+            let r = z.norm();
+            2.0 * r * r / x.len() as f64 / TAU
+        })
+        .collect();
+    let floor = density.iter().copied().fold(0.0, f64::max) * 1e-12;
+    for p in &mut density {
+        *p = p.max(floor);
+    }
+    let half = density.iter().sum::<f64>() / 2.0;
+    let mut sum = 0.0;
+    for (i, p) in density.iter().enumerate() {
+        sum += p;
+        if sum >= half {
+            return TAU * (i + 1) as f64 / n as f64;
+        }
+    }
+    0.0
 }
 
 #[cfg(test)]
@@ -287,18 +377,10 @@ mod tests {
         let nfft = n.next_power_of_two();
         let (mut fft, mut power) = (Fft::new(), Vec::new());
         assert!(fft.power_spectrum(x, mean(x), nfft, &mut power));
-        let last = power.len() - 1;
-        power
+        let floor = power[1..].iter().copied().fold(0.0, f64::max) * 1e-12;
+        power[1..]
             .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let density = p / n as f64;
-                (if i > 0 && i < last {
-                    2.0 * density
-                } else {
-                    density
-                }) / TAU
-            })
+            .map(|p| 2.0 * p.max(floor) / n as f64 / TAU)
             .collect()
     }
 
@@ -330,12 +412,12 @@ mod tests {
                 .iter()
                 .position(|v| {
                     running += v;
-                    running > half
+                    running >= half
                 })
                 .unwrap();
-            let centroid = welch_centroid(&power, n);
+            let centroid = welch_centroid(&power, &x);
             assert!(
-                (centroid - crossing as f64 * bin_width).abs() < 1e-12,
+                (centroid - (crossing + 1) as f64 * bin_width).abs() < 1e-12,
                 "n = {n}"
             );
         }
@@ -346,6 +428,6 @@ mod tests {
         let mut power = vec![1.0; padded_len(8) / 2 + 1];
         power[4] = f64::INFINITY;
         assert_eq!(welch_low_band_area(&power, 8), 0.0);
-        assert_eq!(welch_centroid(&power, 8), 0.0);
+        assert_eq!(welch_centroid(&power, &[0.0; 8]), 0.0);
     }
 }

@@ -6,12 +6,12 @@
 //! produce very different feature vectors — flip through the columns
 //! below and you'll see, for example:
 //!
-//! - `CO_f1ecac` (ACF 1/e crossing) is small for white noise (~1) and
+//! - `CO_FirstCrossing_acf_1e_pointOfCrossing` (ACF 1/e crossing) is small for white noise (~1) and
 //!   large for the sine wave / random walk (slow-decaying ACF).
 //! - `SB_BinaryStats_mean_longstretch1` (longest run above the mean)
 //!   is short for noise, long for the sine wave.
-//! - `SC_FluctAnal_2_dfa_50_1_2_logi_prop_r1` (DFA exponent proxy)
-//!   separates the random walk (~Hurst 0.5+) from white noise.
+//! - `SC_FluctAnal_2_dfa_50_1_2_logi_prop_r1` reports the fraction of
+//!   window lengths through the two-line scaling breakpoint.
 //!
 //! Run with:
 //!
@@ -84,7 +84,7 @@ fn main() {
         ("random_walk", random_walk(n, 0xC0FFEE)),
     ];
 
-    // Compute catch24 (catch22 + DN_Mean + DN_Spread_Std) for each.
+    // Compute catch24 (catch22 + DN_mean + DN_Spread_std) for each.
     let panels: Vec<[(&'static str, f64); 24]> =
         signals.iter().map(|(_, y)| catch24_named(y)).collect();
 

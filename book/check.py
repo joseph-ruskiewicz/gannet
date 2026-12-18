@@ -52,6 +52,24 @@ for key, html in pages.items():
             )
 
 
+def check_features(html, payload):
+    section = html.split('id="feature-guide"', 1)[1].split("</section>", 1)[0]
+    assert section.count("<h2 ") == 9
+    keys = re.findall(r'data-feature="([a-z0-9_]+)"', section)
+    assert len(keys) == len(set(keys)) == 22
+    assert set(keys) == payload["features"].keys()
+    for name, row in payload["features"].items():
+        n = len(row["data"])
+        assert f'id="{name}"' in section
+        assert f'aria-valuemax="{n}"' in row["markup"]
+        assert len(row.get("ticks", row["data"])) == n
+        assert 0 <= row.get("mark", 0) < n
+        assert row["markup"].count('data-chart="plot"') == 1
+        assert row["markup"].count('data-chart="line"') == (
+            0 if row["bar"] else 1 + ("guide" in row)
+        )
+
+
 def check_graphs(html, items, series):
     templates = dict(
         re.findall(r'<template id="graph-(\d+)">(.*?)</template>', html, re.S)
@@ -116,7 +134,7 @@ for chapter in chapters:
         continue
     items = data["pages"][chapter]
     assert items and len({item["label"] for item in items}) == len(items), chapter
-    assert html.count('<select data-slot="select"') == 2
+    assert html.count('<select data-slot="select"') == 2 + (chapter == "catch22")
     assert html.count("<option ") == len(items)
     check_graphs(html, items, data["series"])
     entries = data["inline"].get(chapter, {})
@@ -137,6 +155,8 @@ for chapter in chapters:
             (output / path).read_text().split(" = ", 1)[1].rstrip(";\n")
         )
         assert payload["recipes"] == [chart_data(r) for r in other]
+        if chapter == "catch22":
+            check_features(html, payload)
         assert payload["values"] == alternatives["series"][name]
         check_graphs(payload["markup"], other, alternatives["series"])
         assert programs(payload["markup"]) == [
@@ -179,6 +199,8 @@ for chapter in chapters:
                     code for r in adjusted for code in r["code"]
                 ]
                 check_graphs(payload["markup"], adjusted, {name: payload["values"]})
+    if chapter == "catch22":
+        check_features(html, catalog)
     assert catalog["recipes"] == [
         chart_data(r) | {"choices": choices[r["label"]]} for r in items
     ]

@@ -66,7 +66,7 @@ enum Built {
 
 /// The power spectrum, the autocorrelation, and the features read from
 /// either.
-struct Correlation {
+pub(super) struct Correlation {
     fft: Fft,
     /// `|FFT|²` of the centred series at [`spectral::padded_len`].
     power: Vec<f64>,
@@ -88,7 +88,7 @@ struct Correlation {
 }
 
 impl Correlation {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             fft: Fft::new(),
             power: Vec::new(),
@@ -126,13 +126,14 @@ impl Correlation {
             self.power_ok,
             &mut self.acf,
         );
+        spectral::resolve_ties(x, summary.mean, &mut self.acf);
         self.first_zero = autocorr::first_nonpositive(&self.acf);
         self.built = Built::Autocorrelation;
     }
 
     fn welch_low_band_area(&mut self, x: &[f64], summary: Summary) -> f64 {
         self.power(x, summary);
-        if x.len() < 4 || !self.power_ok {
+        if x.len() < 3 || !self.power_ok {
             return f64::NAN;
         }
         spectral::welch_low_band_area(&self.power, x.len())
@@ -140,10 +141,10 @@ impl Correlation {
 
     fn welch_centroid(&mut self, x: &[f64], summary: Summary) -> f64 {
         self.power(x, summary);
-        if x.len() < 4 || !self.power_ok {
+        if x.len() < 3 || !self.power_ok {
             return f64::NAN;
         }
-        spectral::welch_centroid(&self.power, x.len())
+        spectral::welch_centroid(&self.power, x)
     }
 
     fn decay_time(&mut self, x: &[f64], summary: Summary) -> f64 {
@@ -158,7 +159,7 @@ impl Correlation {
 
     fn transition_spread(&mut self, x: &[f64], summary: Summary) -> f64 {
         self.autocorrelation(x, summary);
-        order::transition_spread(x, self.first_zero, &mut self.scratch)
+        order::transition_spread(x, autocorr::first_negative(&self.acf), &mut self.scratch)
     }
 
     fn embedding_distance(&mut self, x: &[f64], summary: Summary) -> f64 {
@@ -171,9 +172,10 @@ impl Correlation {
     fn transition_and_embedding(&mut self, x: &[f64], summary: Summary) -> (f64, f64) {
         self.autocorrelation(x, summary);
         let first_zero = self.first_zero;
+        let stride = autocorr::first_negative(&self.acf);
         let (scratch, distances) = (&mut self.scratch, &mut self.distances);
         rayon::join(
-            || order::transition_spread(x, first_zero, scratch),
+            || order::transition_spread(x, stride, scratch),
             || autocorr::embedding_distance_fit(x, first_zero, distances),
         )
     }
@@ -188,8 +190,8 @@ impl Correlation {
     /// Ratio of the first zero of the differences' autocorrelation to that
     /// of the series. A mean-of-one forecast predicts the previous value, so
     /// its residuals are the first differences.
-    fn difference_timescale(&mut self, x: &[f64], summary: Summary) -> f64 {
-        if x.len() < 4 {
+    pub(super) fn difference_timescale(&mut self, x: &[f64], summary: Summary) -> f64 {
+        if x.len() < 3 {
             return f64::NAN;
         }
         self.autocorrelation(x, summary);
@@ -206,7 +208,7 @@ impl Correlation {
                     &mut self.spare_power,
                 )
             });
-        zero as f64 / self.first_zero as f64
+        zero / autocorr::crossing(&self.acf, 0.0)
     }
 
     fn release(&mut self) {
@@ -337,10 +339,6 @@ impl Workspace {
     }
 
     pub(super) fn load(&mut self, y: &[f64]) {
-        debug_assert!(
-            all_finite(y),
-            "catch22: input contains non-finite values; strip them upstream"
-        );
         let series = &mut self.series;
         series.raw_mean = scan::mean(y);
         series.raw_std = scan::sample_std_about(y.iter().copied(), series.raw_mean);
@@ -350,16 +348,17 @@ impl Workspace {
         self.values[Feature::Mean.index()] = series.raw_mean;
         self.values[Feature::SpreadStd.index()] = series.raw_std;
 
-        // A constant series has no spread to scale by, and an empty or
-        // non-finite one has no usable spread at all. The reference returns
-        // 0 for the three lag features there and NaN for the rest.
-        if !series.raw_std.is_finite() || series.raw_std == 0.0 {
-            for feature in [
-                Feature::AcfTimescale,
-                Feature::AcfFirstMin,
-                Feature::Periodicity,
-            ] {
-                self.values[feature.index()] = 0.0;
+        if y.is_empty() || !all_finite(y) {
+            self.values.fill(f64::NAN);
+            series.raw_mean = f64::NAN;
+            series.raw_std = f64::NAN;
+            self.known = ALL_KNOWN;
+            return;
+        }
+        let (lo, hi) = finite_extrema(y);
+        if lo == hi || !series.raw_std.is_finite() || series.raw_std == 0.0 {
+            for feature in Feature::CATCH22 {
+                self.values[feature.index()] = feature.masked(f64::NAN, y.len());
             }
             self.known = ALL_KNOWN;
             return;
@@ -373,7 +372,6 @@ impl Workspace {
         // Subtracting and dividing by a positive number both preserve order,
         // rounding included, so the extremes of `z` are the z-scores of the
         // extremes of `y`.
-        let (lo, hi) = finite_extrema(y);
         series.summary = Summary {
             mean: scan::mean(&series.z),
             min: (lo - centre) / spread,
@@ -383,7 +381,7 @@ impl Workspace {
 
     #[inline]
     fn set(&mut self, feature: Feature, value: f64) {
-        self.values[feature.index()] = value;
+        self.values[feature.index()] = feature.masked(value, self.series.z.len());
         self.known |= 1 << feature.index();
     }
 

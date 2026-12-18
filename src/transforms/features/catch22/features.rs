@@ -1,4 +1,4 @@
-//! The catch22 features one at a time, under the names the C library uses.
+//! The catch22 features one at a time, with the original Rust kernel names.
 //!
 //! Reference: <https://github.com/DynamicsAndNeuralSystems/catch22>
 //!
@@ -8,8 +8,8 @@
 //! work between features. These functions share nothing: each one builds
 //! what it needs and drops it.
 //!
-//! A function here and the matching [`Feature`](super::Feature) return the
-//! same value for the same z-scored series.
+//! These kernels return raw estimates. The panel and subset APIs apply
+//! [`Feature::masked`](super::Feature::masked) to undefined estimates.
 
 use super::PARALLEL_FROM;
 use super::autocorr::{self, EdgeSums};
@@ -55,7 +55,7 @@ pub fn dn_histogram_mode(x: &[f64], n_bins: usize) -> f64 {
 
 /// `CO_f1ecac`: lag at which the autocorrelation first falls below 1/e,
 /// interpolated between whole lags. `acf` is the autocorrelation from
-/// [`autocorr_fft`]. Returns its length if it never falls that far.
+/// [`autocorr_fft`]. Returns the last lag if it never falls that far.
 pub fn co_f1ecac(acf: &[f64]) -> f64 {
     autocorr::decay_time(acf)
 }
@@ -73,11 +73,16 @@ pub fn first_zero_in_acf(acf: &[f64]) -> usize {
     autocorr::first_nonpositive(acf)
 }
 
+/// First strictly negative autocorrelation lag for the transition matrix.
+pub fn transition_stride(acf: &[f64]) -> usize {
+    autocorr::first_negative(acf)
+}
+
 /// `CO_HistogramAMI_even_2_5`: mutual information between the series and
 /// itself two steps later, from a histogram with five equal-width bins that
-/// reach 0.1 past the minimum and maximum.
+/// span the range, with the Panzeri–Treves correction.
 pub fn co_histogram_ami_even_2_5(x: &[f64]) -> f64 {
-    if x.len() <= 3 {
+    if x.len() <= 2 {
         return f64::NAN;
     }
     match scan::finite_range(x) {
@@ -100,35 +105,29 @@ pub fn md_hrv_classic_pnn40(x: &[f64]) -> f64 {
 
 /// `SB_BinaryStats_mean_longstretch1`: longest stretch of values above the
 /// mean.
-///
-/// The reference leaves out the last point and measures the gap between the
-/// positions that end a stretch, so the result is one less than the run
-/// length for every run but the first.
 pub fn sb_binary_stats_mean_longstretch1(x: &[f64]) -> f64 {
     scan::longest_stretch_above(x, scan::mean(x))
 }
 
 /// `SB_BinaryStats_diff_longstretch0`: longest stretch of consecutive
-/// decreases, measured the same way as
+/// non-increasing steps, including ties. See
 /// [`sb_binary_stats_mean_longstretch1`].
 pub fn sb_binary_stats_diff_longstretch0(x: &[f64]) -> f64 {
     scan::longest_stretch_decreasing(x)
 }
 
-/// `FC_LocalSimple_mean1_tauresrat`: how much shorter the autocorrelation
-/// timescale becomes after first differencing.
-///
-/// Forecasting each point by the one before it leaves the first differences
-/// as residuals. The feature is the first zero of their autocorrelation
-/// divided by `y_first_zero`, the first zero of the series' own
-/// ([`first_zero_in_acf`]).
-pub fn fc_local_simple_mean1_tauresrat(x: &[f64], y_first_zero: usize) -> f64 {
-    if x.len() < 4 || y_first_zero == 0 {
+/// Ratio of interpolated zero crossings after and before differencing.
+pub fn fc_local_simple_mean1_taurat(x: &[f64]) -> f64 {
+    let Some(summary) = scan::Summary::of(x) else {
         return f64::NAN;
-    }
-    let differences: Vec<f64> = x.windows(2).map(|w| w[1] - w[0]).collect();
-    let zero = autocorr::first_nonpositive_by_fft(&mut Fft::new(), &differences, &mut Vec::new());
-    zero as f64 / y_first_zero as f64
+    };
+    super::workspace::Correlation::new().difference_timescale(x, summary)
+}
+
+/// Backward-compatible signature. The integer lag alone cannot recover
+/// the v1.0 interpolated crossing, so both crossings are computed from x.
+pub fn fc_local_simple_mean1_tauresrat(x: &[f64], _y_first_zero: usize) -> f64 {
+    fc_local_simple_mean1_taurat(x)
 }
 
 /// `FC_LocalSimple_mean3_stderr`: sample standard deviation of the errors
@@ -150,7 +149,7 @@ pub fn fc_local_simple_mean3_stderr(x: &[f64]) -> f64 {
 /// The step is in the units of `x` and the work grows with the largest
 /// value divided by the step, so pass a z-scored series.
 pub fn dn_outlier_include(x: &[f64], sign: i32) -> f64 {
-    if x.len() < 4 || has_nan(x) {
+    if x.len() < 2 || has_nan(x) {
         return f64::NAN;
     }
     let sign = sign as f64;
@@ -165,7 +164,7 @@ pub fn dn_outlier_include(x: &[f64], sign: i32) -> f64 {
 /// mutual information over lags 1 to 40, under a Gaussian assumption where
 /// the information at a lag is `−½·ln(1 − ρ²)` for correlation `ρ`.
 ///
-/// Returns the position of the minimum in that list, counting from 0, or
+/// Returns the position of the minimum in that list, counting from 1, or
 /// the number of lags if there is none. A series of `n` points uses
 /// `min(40, ⌈n / 2⌉)` lags.
 pub fn in_automutualinfostats_40_gaussian_fmmi(x: &[f64]) -> f64 {
@@ -202,12 +201,12 @@ pub fn sb_motifthree_quantile_hh(x: &[f64]) -> f64 {
 /// `SB_TransitionMatrix_3ac_sumdiagcov`: how unevenly a three-symbol
 /// coarse-graining of the series moves between symbols.
 ///
-/// The series is sampled every `tau` points ([`first_zero_in_acf`] in
-/// catch22), split into three equally filled groups, and the transition
+/// Pass [`transition_stride`]. The stride is capped at N/50. After low-pass filtering and resampling,
+/// the series is split into three groups by quantiles. The transition
 /// probabilities between groups are tabulated. The feature is the summed
 /// sample variance of each column of that 3 × 3 table.
 pub fn sb_transition_matrix_3ac_sumdiagcov(x: &[f64], tau: usize) -> f64 {
-    if x.len() < 3 || has_nan(x) || is_flat(x) {
+    if x.len() < 2 || has_nan(x) || is_flat(x) {
         return f64::NAN;
     }
     order::transition_spread(x, tau, &mut Vec::new())
@@ -230,7 +229,7 @@ pub fn pd_compute_residuals(x: &[f64]) -> Option<Vec<f64>> {
 ///
 /// It looks for the first peak in the autocovariance of the residuals that
 /// follows a trough, stands at least 0.01 above it, and is not negative.
-/// The reference reports that peak's lag less one, and so does this. Returns
+/// Returns the lag of that peak, or
 /// 0 if no peak qualifies or `y_sub` is `None`.
 pub fn pd_periodicity_wang_th0_01(y_sub: Option<&[f64]>) -> f64 {
     match y_sub {
@@ -270,7 +269,7 @@ fn fluctuation_bend(x: &[f64], stride: usize, residual: Residual) -> f64 {
 /// Power spectrum of `x` about its mean at the padded length, or `None` if
 /// the series is too short, contains NaN, or cannot be transformed.
 fn welch_power(x: &[f64]) -> Option<Vec<f64>> {
-    if x.len() < 4 || has_nan(x) {
+    if x.len() < 3 || has_nan(x) {
         return None;
     }
     let mut power = Vec::new();
@@ -291,7 +290,7 @@ pub fn sp_summaries_welch_rect_area_5_1(x: &[f64]) -> f64 {
 /// `SP_Summaries_welch_rect_centroid`: angular frequency below which half
 /// the power of the Welch spectrum lies.
 pub fn sp_summaries_welch_rect_centroid(x: &[f64]) -> f64 {
-    welch_power(x).map_or(f64::NAN, |power| spectral::welch_centroid(&power, x.len()))
+    welch_power(x).map_or(f64::NAN, |power| spectral::welch_centroid(&power, x))
 }
 
 /// `CO_Embed2_Dist_tau_d_expfit_meandiff`: how far the step lengths in a
@@ -299,11 +298,11 @@ pub fn sp_summaries_welch_rect_centroid(x: &[f64]) -> f64 {
 ///
 /// The series is embedded as `(x[t], x[t + τ])`, with `τ` the smaller of
 /// `first_zero` ([`first_zero_in_acf`]) and a tenth of the length. The
-/// distances between consecutive embedded points are binned by Scott's
-/// rule. The feature is the mean absolute gap between that histogram and an
+/// distance histogram uses the larger of the Sturges and Freedman–Diaconis
+/// bin counts. The feature is the mean absolute gap between that histogram and an
 /// exponential with the same mean.
 pub fn co_embed2_dist_tau_d_expfit_meandiff(x: &[f64], first_zero: usize) -> f64 {
-    if x.len() < 4 || has_nan(x) {
+    if x.len() < 2 || has_nan(x) {
         return f64::NAN;
     }
     autocorr::embedding_distance_fit(x, first_zero, &mut Vec::new())
@@ -326,6 +325,7 @@ pub fn autocorr_fft(x: &[f64]) -> Vec<f64> {
     let (mut fft, mut power, mut acf) = (Fft::new(), Vec::new(), Vec::new());
     let ok = fft.power_spectrum(x, centre, spectral::padded_len(n), &mut power);
     spectral::autocorrelation_from_power(&mut fft, n, &power, ok, &mut acf);
+    spectral::resolve_ties(x, centre, &mut acf);
     acf
 }
 
@@ -505,34 +505,31 @@ mod tests {
         assert!(dn_spread_std(&[1.0]).is_nan());
         assert!(dn_histogram_mode(&[], 5).is_nan());
         assert!(dn_histogram_mode(&two, 0).is_nan());
-        assert!(co_histogram_ami_even_2_5(&three).is_nan());
+        assert!(co_histogram_ami_even_2_5(&three).is_finite());
         assert!(co_trev_1_num(&[1.0]).is_nan());
         assert!(md_hrv_classic_pnn40(&[1.0]).is_nan());
-        assert!(sb_binary_stats_mean_longstretch1(&[1.0]).is_nan());
+        assert!(sb_binary_stats_mean_longstretch1(&[1.0]).is_finite());
         assert!(sb_binary_stats_diff_longstretch0(&[1.0]).is_nan());
-        assert!(fc_local_simple_mean1_tauresrat(&three, 1).is_nan());
-        assert!(fc_local_simple_mean1_tauresrat(&[1.0, 3.0, 2.0, 5.0], 0).is_nan());
+        assert!(fc_local_simple_mean1_tauresrat(&three, 1).is_finite());
+        assert!(fc_local_simple_mean1_taurat(&two).is_nan());
         assert!(fc_local_simple_mean3_stderr(&[1.0, 3.0, 2.0, 5.0]).is_nan());
-        assert!(dn_outlier_include(&three, 1).is_nan());
-        assert!(in_automutualinfostats_40_gaussian_fmmi(&three).is_nan());
+        assert!(dn_outlier_include(&three, 1).is_finite());
+        assert!(in_automutualinfostats_40_gaussian_fmmi(&three).is_finite());
         assert_eq!(
             in_automutualinfostats_40_gaussian_fmmi(&[1.0, 3.0, 2.0, 5.0]),
             2.0
         );
-        assert!(sb_motifthree_quantile_hh(&two).is_nan());
-        assert!(sb_transition_matrix_3ac_sumdiagcov(&two, 1).is_nan());
+        assert!(sb_motifthree_quantile_hh(&two).is_finite());
+        assert!(sb_transition_matrix_3ac_sumdiagcov(&two, 1).is_finite());
         assert!(pd_compute_residuals(&[1.0, 3.0, 2.0, 5.0]).is_none());
         assert_eq!(pd_periodicity_wang_th0_01(None), 0.0);
         assert!(sc_fluctanal_2_dfa_50_1_2_logi_prop_r1(&three).is_nan());
         assert!(sc_fluctanal_2_rsrangefit_50_1_logi_prop_r1(&three).is_nan());
-        assert_eq!(
-            sc_fluctanal_2_dfa_50_1_2_logi_prop_r1(&[1.0, 3.0, 2.0, 5.0]),
-            0.0
-        );
-        assert!(sp_summaries_welch_rect_area_5_1(&three).is_nan());
-        assert!(sp_summaries_welch_rect_centroid(&three).is_nan());
-        assert!(co_embed2_dist_tau_d_expfit_meandiff(&three, 1).is_nan());
-        assert!(co_f1ecac(&two).is_nan());
+        assert!(sc_fluctanal_2_dfa_50_1_2_logi_prop_r1(&[1.0, 3.0, 2.0, 5.0]).is_nan());
+        assert!(sp_summaries_welch_rect_area_5_1(&three).is_finite());
+        assert!(sp_summaries_welch_rect_centroid(&three).is_finite());
+        assert!(co_embed2_dist_tau_d_expfit_meandiff(&three, 1).is_finite());
+        assert!(co_f1ecac(&two).is_finite());
         assert!(co_first_min_ac(&two).is_nan());
         assert_eq!(first_zero_in_acf(&[1.0]), 1);
     }
@@ -565,7 +562,7 @@ mod tests {
         assert_eq!(dn_outlier_include(&flat, 1), 0.0);
         assert_eq!(dn_outlier_include(&flat, -1), 0.0);
         assert!(sb_transition_matrix_3ac_sumdiagcov(&flat, 1).is_nan());
-        assert_eq!(co_embed2_dist_tau_d_expfit_meandiff(&flat, 1), 0.0);
+        assert!(co_embed2_dist_tau_d_expfit_meandiff(&flat, 1).is_nan());
         assert_eq!(fc_local_simple_mean3_stderr(&flat), 0.0);
     }
 }

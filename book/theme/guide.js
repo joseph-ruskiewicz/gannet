@@ -207,6 +207,21 @@
         span.style.left = 100 * center(i) + "%";
         axis.append(span);
       }
+      // Rounding to a sample can put neighboring ticks closer than the
+      // nominal step. Measure the rendered dates and reserve both ends.
+      const labels = Array.from(axis.children);
+      if (labels.length > 1) {
+        const bounds = labels.map(label => label.getBoundingClientRect());
+        const gap = 12;
+        let right = bounds[0].right;
+        const last = bounds.at(-1);
+        for (let i = 1; i < labels.length - 1; i++) {
+          if (bounds[i].left < right + gap || bounds[i].right + gap > last.left)
+            labels[i].remove();
+          else right = bounds[i].right;
+        }
+        if (last.left < right + gap) labels.at(-1).remove();
+      }
       if (!tip.hidden) show(cursor);
     };
   }
@@ -351,6 +366,46 @@
           : " Also install pyarrow."
         : "");
   }
+  function featureCharts(rows, name) {
+    const picker = $("#feature-source");
+    picker.value = name;
+    $("#feature-guide").removeAttribute("aria-busy");
+    $("#feature-context").textContent = status.textContent || metadata[name][1];
+    for (const panel of document.querySelectorAll("[data-feature]")) {
+      const row = rows[panel.dataset.feature];
+      panel.hidden = false;
+      panel.className = "chart-box";
+      panel.innerHTML = row.markup;
+      const graph = panel.querySelector(".graph");
+      const tick = (i) => row.ticks?.[i] ?? String(i);
+      labelAxes.push(chart(graph, row.label, row.data, tick, "result"));
+      if (row.mark != null) {
+        const marker = document.createElement("span");
+        marker.className = "feature-marker";
+        marker.style.left = (100 * (row.mark + 0.5)) / row.data.length + "%";
+        graph.querySelector('[data-chart="plot"]').append(marker);
+      }
+      const values = document.createElement("div");
+      values.className = "feature-values";
+      for (const [title, value] of [
+        ["catch22 v1.0", row.reference],
+        ["Gannet 0.1.3", row.gannet],
+      ]) {
+        const item = document.createElement("span");
+        const result = document.createElement("strong");
+        result.textContent = fmt(value);
+        item.append(title + " ", result);
+        values.append(item);
+      }
+      const note = document.createElement("div");
+      note.className = "feature-note";
+      note.textContent = row.note;
+      const names = document.createElement("code");
+      names.textContent = row.name;
+      panel.append(values, note, names);
+    }
+  }
+
   function render(alternate, index) {
     const r = active;
     const input = [...(alternate?.values ?? guideExamples.series[r.data])];
@@ -513,6 +568,8 @@
     tabs.querySelectorAll("code").forEach((code, i) => {
       code.replaceWith(programs[i].cloneNode(true));
     });
+    if (key === "catch22")
+      featureCharts((alternate ?? guideExamples).features, r.data);
     requirements();
     resizeAxes();
   }
@@ -646,6 +703,11 @@
     if (name !== base.data) {
       if (!updateURL) render(null, method.selectedIndex);
       status.textContent = "Loading " + metadata[name][0] + "…";
+      if (key === "catch22") {
+        $("#feature-guide").setAttribute("aria-busy", "true");
+        $("#feature-context").textContent = status.textContent;
+        $("#feature-source").value = name;
+      }
       try {
         alternate = await loadDataset(name);
         if (request !== latest) return;
@@ -717,6 +779,30 @@
     } catch {}
     choose(preferredDataset);
   };
+  if (key === "catch22") {
+    const picker = $("#feature-source");
+    const names = new Set(recipes.flatMap((r) => [r.data, ...r.choices]));
+    for (const name of names) {
+      picker.add(
+        new Option(
+          metadata[name][0] + (name === "co2_12" ? " · 12 years" : ""),
+          name,
+        ),
+      );
+    }
+    $("#feature-controls").hidden = false;
+    picker.onchange = () => {
+      preferredDataset = picker.value;
+      const accepts = (r) =>
+        r.data === preferredDataset || r.choices.includes(preferredDataset);
+      if (!accepts(recipes[method.selectedIndex]))
+        method.selectedIndex = recipes.findIndex(accepts);
+      try {
+        localStorage.setItem(preferenceKey, preferredDataset);
+      } catch {}
+      method.onchange();
+    };
+  }
   choose(preferredDataset, false);
   // Topcoat's compact search_select uses the native options as its source.
   function searchableMethod() {

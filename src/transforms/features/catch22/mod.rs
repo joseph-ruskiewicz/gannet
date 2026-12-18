@@ -1,7 +1,7 @@
 //! catch22 / catch24 feature extraction.
 //!
 //! Computes the canonical 22-feature catch22 set (Lubba et al. 2019) and
-//! the two catch24 extras (`DN_Mean`, `DN_Spread_Std`) on a slice of
+//! the two catch24 extras (`DN_mean`, `DN_Spread_std`) on a slice of
 //! `f64` values. The values agree with the canonical C implementation
 //! ([pycatch22](https://github.com/DynamicsAndNeuralSystems/pycatch22))
 //! to about `1e-6` relative tolerance on the committed reference inputs.
@@ -17,10 +17,8 @@
 //!
 //! ## Input requirements
 //!
-//! Inputs must be finite. NaN or ±∞ entries are not filtered out. In a
-//! release build a series that contains one is treated like a constant
-//! series: three features are 0 and the rest are NaN. In debug builds the
-//! input is checked with `debug_assert!`. Strip non-finite values upstream.
+//! The default catch22 v1.0 masks apply to unestimable features of finite
+//! inputs. An empty input or any NaN or infinity gives an all-NaN result.
 //!
 //! ## Many series, or a few features
 //!
@@ -74,7 +72,7 @@
 //!   drop out at, and a linked list of the survivors keeps their median
 //!   position up to date in constant time per point.
 //! - **Spectrum.** One forward FFT gives the power spectrum. Every second
-//!   bin of it is the Welch spectrum behind two features. Its inverse is the
+//!   bin of it is the positive-frequency spectrum behind two features. Its inverse is the
 //!   autocorrelation behind six more. Two of those six, the auto mutual
 //!   information and the timescale of the first differences, need lagged
 //!   products, and read them back out of the autocorrelation instead of
@@ -93,7 +91,6 @@
 //! The functions in [`features`] run one feature at a time, under the names
 //! the C library uses, on data that is already z-scored.
 
-use crate::validation::all_finite;
 use std::cell::Cell;
 
 mod autocorr;
@@ -125,9 +122,7 @@ pub const CATCH22_NAMES: [&str; 22] = {
 };
 
 /// Short feature names used by `pycatch22.catch22_all(short_names=True)`.
-/// Order matches [`CATCH22_NAMES`] index-for-index. Note pycatch22's
-/// mapping has `centroid_freq` and `low_freq_power` swapped relative to
-/// what the long names suggest — we mirror that verbatim.
+/// Order matches [`CATCH22_NAMES`] index-for-index.
 ///
 /// Same strings as [`Feature::short_name`] over [`Feature::CATCH22`].
 pub const CATCH22_SHORT_NAMES: [&str; 22] = {
@@ -141,11 +136,11 @@ pub const CATCH22_SHORT_NAMES: [&str; 22] = {
 };
 
 /// Two extra features added by catch24 (computed on the raw,
-/// non-z-scored series): `DN_Mean` and `DN_Spread_Std`.
+/// non-z-scored series): `DN_mean` and `DN_Spread_std`.
 pub const CATCH24_EXTRA_NAMES: [&str; 2] = [Feature::Mean.name(), Feature::SpreadStd.name()];
 
-/// Short names for the catch24 extras: `DN_Mean → "mean"`,
-/// `DN_Spread_Std → "SD"`.
+/// Short names for the catch24 extras: `DN_mean → "mean"`,
+/// `DN_Spread_std → "std"`.
 pub const CATCH24_EXTRA_SHORT_NAMES: [&str; 2] =
     [Feature::Mean.short_name(), Feature::SpreadStd.short_name()];
 
@@ -183,33 +178,21 @@ fn panel(y: &[f64]) -> [f64; 24] {
 ///
 /// Returns the values in the order given by [`CATCH22_NAMES`]. The input is
 /// z-scored internally (sample standard deviation, divisor `n − 1`) before
-/// the features are computed. A constant series gives 0 for the three lag
-/// features and NaN for the rest, as in pycatch22.
-///
-/// `y` must contain only finite values. In a release build a series with a
-/// NaN or ±∞ entry gets the constant-series result. In debug builds the
-/// input is checked with `debug_assert!`.
+/// the features are computed. Finite inputs use catch22 v1.0 masks for
+/// undefined features. Empty or non-finite inputs return all NaNs.
 pub fn catch22(y: &[f64]) -> [f64; 22] {
-    debug_assert!(
-        all_finite(y),
-        "catch22: input contains non-finite values; strip them upstream"
-    );
     let all = panel(y);
     Feature::CATCH22.map(|feature| all[feature.index()])
 }
 
 /// Compute the catch22 panel plus the two catch24 extras
-/// (`DN_Mean`, `DN_Spread_Std`).
+/// (`DN_mean`, `DN_Spread_std`).
 ///
 /// Returns the values in the order given by [`CATCH22_NAMES`] followed
 /// by [`CATCH24_EXTRA_NAMES`]. The extras are computed on the raw series,
 /// not the z-scored one. This matches `pycatch22.catch22_all(..,
 /// catch24=True)`. See [`catch22`] for input requirements.
 pub fn catch24(y: &[f64]) -> [f64; 24] {
-    debug_assert!(
-        all_finite(y),
-        "catch24: input contains non-finite values; strip them upstream"
-    );
     panel(y)
 }
 
@@ -326,8 +309,8 @@ mod tests {
     fn catch24_named_includes_dn_extras() {
         let x: Vec<f64> = (1..=20).map(|i| i as f64).collect();
         let named = catch24_named(&x);
-        assert_eq!(named[22].0, "DN_Mean");
-        assert_eq!(named[23].0, "DN_Spread_Std");
+        assert_eq!(named[22].0, "DN_mean");
+        assert_eq!(named[23].0, "DN_Spread_std");
         assert_relative_eq!(named[22].1, features::dn_mean(&x), max_relative = 1e-12);
         assert_relative_eq!(
             named[23].1,
@@ -336,31 +319,11 @@ mod tests {
         );
     }
 
-    /// In release builds (debug_assert disabled) NaN inputs propagate
-    /// silently — that's the documented behavior. Pin it so the policy
-    /// can't change without an explicit code review.
     #[test]
-    #[cfg(not(debug_assertions))]
-    fn nan_inputs_propagate_in_release() {
-        let mut x: Vec<f64> = (1..=50).map(|i| i as f64).collect();
-        x[10] = f64::NAN;
-        let out = catch22(&x);
-        assert!(
-            out.iter().any(|v| v.is_nan()),
-            "expected NaN to leak into the catch22 panel; instead got {:?}",
-            out
-        );
-    }
-
-    /// In debug builds the contract is enforced via debug_assert, so a
-    /// NaN-containing input panics rather than silently producing
-    /// garbage. Pin that too.
-    #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "non-finite")]
-    fn nan_inputs_panic_in_debug() {
-        let mut x: Vec<f64> = (1..=50).map(|i| i as f64).collect();
-        x[10] = f64::NAN;
-        let _ = catch22(&x);
+    fn invalid_input_is_never_masked() {
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(catch24(&[1.0, v, 2.0]).iter().all(|v| v.is_nan()));
+        }
+        assert!(catch24(&[]).iter().all(|v| v.is_nan()));
     }
 }

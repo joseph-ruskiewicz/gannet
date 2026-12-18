@@ -155,6 +155,8 @@ def _catch22_fit(name, y, *, catch24=True, short_names=False):
 
 
 def catch22_goldens():
+    from importlib.metadata import version
+    assert version("pycatch22") == "1.0.2"
     # Same seeds and sample sizes as the polars-timeseries Python tests,
     # so the gannet integration test exercises the canonical
     # pycatch22 surface on inputs known to compare cleanly.

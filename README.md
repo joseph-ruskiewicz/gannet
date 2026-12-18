@@ -305,9 +305,10 @@ orders and reconciled store sales. See the [Datasets chapter](https://gannet-ts.
   selection on aarch64.
 - **catch22 / catch24** — the 22-feature canonical time-series feature
   set of Lubba et al. 2019 (`catch22`), plus the two `catch24` extras
-  (`DN_Mean`, `DN_Spread_Std`). Verified bit-for-bit against
+  (`DN_mean`, `DN_Spread_std`). Checked against
   [pycatch22](https://github.com/DynamicsAndNeuralSystems/pycatch22)
-  (the canonical C implementation) at `~1e-6` relative tolerance.
+  1.0.2 and its C reference. Gannet 0.1.3 uses v1.0 names, order,
+  calculations and masks. Recompute vectors stored by Gannet 0.1.2 and earlier.
   One FFT-based autocorrelation pass is shared across six features;
   the 22-way fan-out is parallelised with rayon. `catch22_batch` runs
   many series one per thread, and `Catch22` with the `Feature` enum
@@ -595,8 +596,8 @@ Single-series, large n:
 | seasonal_decompose     | n=2 880              | **0.02** |  0.22 |  1.19 |
 | ARIMA(1,1,1) MLE       | n=2 880              | **12.1** | 57.2 | – |
 | SARIMA airline MLE     | n=288, m=12          | **125.7** | 285.6 | – |
-| catch24                | n=5 000              | **0.21** | 26.9 (pycatch22) | – |
-| catch24                | n=100 000            | **2.7** | 2 975 (pycatch22) | – |
+| catch24                | n=5 000              | **0.2492** | 8.436 (pycatch22) | – |
+| catch24                | n=100 000            | **4.3377** | 168.850 (pycatch22) | – |
 
 Batched, 50 series at a time:
 
@@ -630,32 +631,26 @@ Full tables below.
 
 ### catch22 / catch24 vs pycatch22
 
-`gannet::transforms::features::catch22::catch24(&y)` (the 22 catch22
-features plus `DN_Mean` and `DN_Spread_Std`) against
-[`pycatch22.catch22_all(y, catch24=True)`](https://github.com/DynamicsAndNeuralSystems/pycatch22),
-which wraps the reference C code. Same Gaussian series on both sides,
-milliseconds per call. Reproduce with
+Gannet 0.1.3 uses catch22 v1.0. Median times in milliseconds on
+an Apple M2 Pro compare Rust `catch24` and `pycatch22.catch22_all(y, catch24=True)`
+1.0.2 on independent Gaussian inputs of the same lengths. Reproduce with
 `cargo run --release --example bench_catch22` and
 `python3 tests/golden/bench_catch22_pycatch22.py`.
 
-| n | gannet `catch24` | pycatch22 | gannet is |
+| Samples | Rust catch24 | pycatch22 | Speedup |
 | ---: | ---: | ---: | ---: |
-| 200 | 0.025 | 0.421 | 17× faster |
-| 1 000 | 0.100 | 2.43 | 24× faster |
-| 5 000 | 0.208 | 26.9 | 129× faster |
-| 20 000 | 0.615 | 205 | 333× faster |
-| 50 000 | 1.32 | 863 | 655× faster |
-| 100 000 | 2.69 | 2 975 | 1 106× faster |
+| 200 | 0.0248 | 0.185 | 7.5× |
+| 1,000 | 0.1186 | 1.169 | 9.9× |
+| 5,000 | 0.2492 | 8.436 | 33.9× |
+| 20,000 | 0.9329 | 36.409 | 39.0× |
+| 50,000 | 2.1180 | 87.979 | 41.5× |
+| 100,000 | 4.3377 | 168.850 | 38.9× |
 
-The reference scales faster than linearly in `n`; gannet stays close to
-linear, so the gap widens. The implementation is gannet's own design:
-features are grouped by the intermediate result they read, and each
-intermediate is built once per series. One pass over the values feeds
-seven features, one FFT gives the power spectrum and the
-autocorrelation for eight more, and the outlier features use a counting
-sweep in place of repeated threshold scans. Groups run on `rayon`
-workers from 1 024 points up. The golden tests against pycatch22 and
-the C reference still pass.
+For a direct 22-feature comparison on identical inputs, use the
+[C harness](benchmarks/catch22_c) with the Rust example or run
+`python book/bench_catch22.py` with both Python packages installed.
+Gannet shares a transform across the spectral and autocorrelation features
+and uses Rayon for series of at least 1,024 samples.
 
 ### ARIMA / SARIMA
 

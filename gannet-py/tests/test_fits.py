@@ -275,8 +275,8 @@ def test_spectra_match_scipy(hourly):
 def test_a_subset_of_catch22_matches_the_full_set(monthly, hourly):
     full = gt.catch24(monthly)
     short = gt.catch24(monthly, short_names=True)
-    picked = gt.catch22(monthly, features=["DN_Mean", "dfa", "CO_trev_1_num"])
-    assert list(picked) == ["DN_Mean", "SC_FluctAnal_2_dfa_50_1_2_logi_prop_r1", "CO_trev_1_num"]
+    picked = gt.catch22(monthly, features=["DN_mean", "dfa", "CO_trev_1_num"])
+    assert list(picked) == ["DN_mean", "SC_FluctAnal_2_dfa_50_1_2_logi_prop_r1", "CO_trev_1_num"]
     for name, value in picked.items():
         assert value == full[name]
     by_short = gt.catch22(monthly, features=["dfa", "trev"], short_names=True)
@@ -294,10 +294,10 @@ def test_a_subset_of_catch22_matches_the_full_set(monthly, hourly):
     with pytest.raises(ValueError, match="empty"):
         gt.catch22_batch(rows, features=[])
 
-    lazy = pl.DataFrame({"y": monthly}).lazy().select(gp.catch22("y", features=["dfa", "DN_Mean"]).alias("f"))
+    lazy = pl.DataFrame({"y": monthly}).lazy().select(gp.catch22("y", features=["dfa", "DN_mean"]).alias("f"))
     assert lazy.collect_schema() == lazy.collect().schema
     row = lazy.collect().unnest("f").row(0, named=True)
-    assert row == {"SC_FluctAnal_2_dfa_50_1_2_logi_prop_r1": full["SC_FluctAnal_2_dfa_50_1_2_logi_prop_r1"], "DN_Mean": full["DN_Mean"]}
+    assert row == {"SC_FluctAnal_2_dfa_50_1_2_logi_prop_r1": full["SC_FluctAnal_2_dfa_50_1_2_logi_prop_r1"], "DN_mean": full["DN_mean"]}
 
 
 # ---- regressor columns -------------------------------------------------------

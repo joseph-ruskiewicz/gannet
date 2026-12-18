@@ -9,19 +9,20 @@ kernel-vs-kernel comparison (no Python wrapper in either column).
 ## Build & run
 
 ```sh
-# 1. Clone the canonical C tree (anywhere outside this repo's src/).
-git clone --depth 1 https://github.com/DynamicsAndNeuralSystems/catch22 \
-    .reference/catch22-c
+# 1. Use the v1.0 reference bundled with the pinned Python release.
+mkdir -p .reference
+python3 -m pip download --no-deps --no-binary=:all: pycatch22==1.0.2 -d .reference
+tar xzf .reference/pycatch22-1.0.2.tar.gz -C .reference
 
 # 2. Build the C library.
-cd .reference/catch22-c/C
+cd .reference/pycatch22-1.0.2/src/catch22/C
 gcc -O3 -c $(ls *.c | grep -v '^main.c$')
 ar rcs libcatch22.a *.o
 
 # 3. Build and run the bench harness against it.
-gcc -O3 -Wno-format \
+gcc -O3 -I. \
     -o bench_c \
-    ../../../benchmarks/catch22_c/bench_c.c libcatch22.a -lm
+    ../../../../../benchmarks/catch22_c/bench_c.c libcatch22.a -lm
 ./bench_c
 ```
 

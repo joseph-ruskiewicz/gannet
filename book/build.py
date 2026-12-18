@@ -234,6 +234,30 @@ def write_payload(directory, filename, items, series, renderer, highlighter, **e
     )
 
 
+def feature_plots(rows, renderer):
+    """Keep each dataset's teaching charts in its own lazy catalog entry."""
+    requests = []
+    for row in rows.values():
+        values = " ".join(map(str, row["data"]))
+        if "guide" in row:
+            baseline = " ".join([str(row["guide"])] * len(row["data"]))
+            requests.append(f"groups:2 {values}|{baseline}")
+        else:
+            kind = "bar" if row["bar"] else "line"
+            requests.append(f"{kind} {values}")
+    plots = subprocess.run(
+        [renderer],
+        input="\n".join(requests),
+        text=True,
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout.splitlines()
+    assert len(plots) == len(rows) == 22
+    for row, svg in zip(rows.values(), plots):
+        row["markup"] = svg
+    return rows
+
+
 def write_catalog(key, data, variants, renderer, highlighter):
     """Load the current chapter first. Other series are self-contained classic scripts
     so file:// previews don't need fetch, CORS or an application server.
@@ -243,11 +267,24 @@ def write_catalog(key, data, variants, renderer, highlighter):
     defaults = data["pages"].get(key, [])
     recipes = [chart_data(item) | {"choices": []} for item in defaults]
     by_label = {r["label"]: r for r in recipes}
+    features = {}
+    if key == "catch22":
+        traces = json.loads((ROOT / "catch22.json").read_text())
+        features = {
+            name: {"features": feature_plots(rows, renderer)}
+            for name, rows in traces.items()
+        }
     for name, items in variants["pages"].get(key, {}).items():
         for item in items:
             by_label[item["label"]]["choices"].append(name)
         write_payload(
-            directory, f"{key}-{name}", items, variants["series"], renderer, highlighter
+            directory,
+            f"{key}-{name}",
+            items,
+            variants["series"],
+            renderer,
+            highlighter,
+            **features.get(name, {}),
         )
     if key == "smoothing":
         sources = variants["series"] | data["series"]
@@ -275,6 +312,8 @@ def write_catalog(key, data, variants, renderer, highlighter):
     catalog = dict(
         recipes=recipes, series={r["data"]: data["series"][r["data"]] for r in defaults}
     )
+    if features:
+        catalog.update(features[defaults[0]["data"]])
     (directory / f"{key}.js").write_text(
         "const guideExamples = "
         + json.dumps(catalog, ensure_ascii=False, separators=(",", ":"))
@@ -320,6 +359,8 @@ def interactive(key, source, data, explorer, renderer):
     intro, end, rest = EXAMPLE.sub(inline, source).partition("</p>")
     if not end or '<p class="intro">' not in intro:
         raise ValueError(f"{key} requires an introductory paragraph")
+    if key == "catch22":
+        return intro + end + rest.replace("<!-- gannet-explorer -->", chart)
     return intro + end + "\n" + chart + rest
 
 

@@ -122,45 +122,54 @@ fn corpus() -> Vec<Vec<f64>> {
 /// state beyond the autocorrelation `catch22` has always shared.
 fn from_kernels(y: &[f64]) -> [f64; 24] {
     let (mean, std) = (k::dn_mean(y), k::dn_spread_std(y));
-    if !std.is_finite() || std == 0.0 {
+    if y.is_empty() || y.iter().any(|v| !v.is_finite()) {
+        return [f64::NAN; 24];
+    }
+    if !std.is_finite() || std == 0.0 || y.iter().all(|v| *v == y[0]) {
         return Feature::CATCH24.map(|feature| match feature {
-            Feature::AcfTimescale | Feature::AcfFirstMin | Feature::Periodicity => 0.0,
             Feature::Mean => mean,
             Feature::SpreadStd => std,
-            _ => f64::NAN,
+            _ => feature.masked(f64::NAN, y.len()),
         });
     }
     let x: Vec<f64> = y.iter().map(|v| (v - mean) / std).collect();
     let x = x.as_slice();
     let acf = k::autocorr_fft(x);
     let first_zero = k::first_zero_in_acf(&acf);
-    Feature::CATCH24.map(|feature| match feature {
-        Feature::Mode5 => k::dn_histogram_mode(x, 5),
-        Feature::Mode10 => k::dn_histogram_mode(x, 10),
-        Feature::AcfTimescale => k::co_f1ecac(&acf),
-        Feature::AcfFirstMin => k::co_first_min_ac(&acf),
-        Feature::Ami2 => k::co_histogram_ami_even_2_5(x),
-        Feature::Trev => k::co_trev_1_num(x),
-        Feature::HighFluctuation => k::md_hrv_classic_pnn40(x),
-        Feature::StretchHigh => k::sb_binary_stats_mean_longstretch1(x),
-        Feature::TransitionMatrix => k::sb_transition_matrix_3ac_sumdiagcov(x, first_zero),
-        Feature::Periodicity => {
-            k::pd_periodicity_wang_th0_01(k::pd_compute_residuals(x).as_deref())
-        }
-        Feature::EmbeddingDist => k::co_embed2_dist_tau_d_expfit_meandiff(x, first_zero),
-        Feature::AmiTimescale => k::in_automutualinfostats_40_gaussian_fmmi(x),
-        Feature::WhitenTimescale => k::fc_local_simple_mean1_tauresrat(x, first_zero),
-        Feature::OutlierTimingPos => k::dn_outlier_include(x, 1),
-        Feature::OutlierTimingNeg => k::dn_outlier_include(x, -1),
-        Feature::WelchLowBandArea => k::sp_summaries_welch_rect_area_5_1(x),
-        Feature::StretchDecreasing => k::sb_binary_stats_diff_longstretch0(x),
-        Feature::EntropyPairs => k::sb_motifthree_quantile_hh(x),
-        Feature::RsRange => k::sc_fluctanal_2_rsrangefit_50_1_logi_prop_r1(x),
-        Feature::Dfa => k::sc_fluctanal_2_dfa_50_1_2_logi_prop_r1(x),
-        Feature::WelchCentroid => k::sp_summaries_welch_rect_centroid(x),
-        Feature::ForecastError => k::fc_local_simple_mean3_stderr(x),
-        Feature::Mean => mean,
-        Feature::SpreadStd => std,
+    Feature::CATCH24.map(|feature| {
+        feature.masked(
+            match feature {
+                Feature::Mode5 => k::dn_histogram_mode(x, 5),
+                Feature::Mode10 => k::dn_histogram_mode(x, 10),
+                Feature::AcfTimescale => k::co_f1ecac(&acf),
+                Feature::AcfFirstMin => k::co_first_min_ac(&acf),
+                Feature::Ami2 => k::co_histogram_ami_even_2_5(x),
+                Feature::Trev => k::co_trev_1_num(x),
+                Feature::HighFluctuation => k::md_hrv_classic_pnn40(x),
+                Feature::StretchHigh => k::sb_binary_stats_mean_longstretch1(x),
+                Feature::TransitionMatrix => {
+                    k::sb_transition_matrix_3ac_sumdiagcov(x, k::transition_stride(&acf))
+                }
+                Feature::Periodicity => {
+                    k::pd_periodicity_wang_th0_01(k::pd_compute_residuals(x).as_deref())
+                }
+                Feature::EmbeddingDist => k::co_embed2_dist_tau_d_expfit_meandiff(x, first_zero),
+                Feature::AmiTimescale => k::in_automutualinfostats_40_gaussian_fmmi(x),
+                Feature::WhitenTimescale => k::fc_local_simple_mean1_tauresrat(x, first_zero),
+                Feature::OutlierTimingPos => k::dn_outlier_include(x, 1),
+                Feature::OutlierTimingNeg => k::dn_outlier_include(x, -1),
+                Feature::WelchLowBandArea => k::sp_summaries_welch_rect_area_5_1(x),
+                Feature::StretchDecreasing => k::sb_binary_stats_diff_longstretch0(x),
+                Feature::EntropyPairs => k::sb_motifthree_quantile_hh(x),
+                Feature::RsRange => k::sc_fluctanal_2_rsrangefit_50_1_logi_prop_r1(x),
+                Feature::Dfa => k::sc_fluctanal_2_dfa_50_1_2_logi_prop_r1(x),
+                Feature::WelchCentroid => k::sp_summaries_welch_rect_centroid(x),
+                Feature::ForecastError => k::fc_local_simple_mean3_stderr(x),
+                Feature::Mean => mean,
+                Feature::SpreadStd => std,
+            },
+            y.len(),
+        )
     })
 }
 
@@ -259,25 +268,13 @@ fn very_short_series_give_the_same_values_on_every_route() {
             assert!(same(want[22], k::dn_mean(&y)) && same(want[23], k::dn_spread_std(&y)));
         }
     }
-    // Two distinct points can be z-scored, and most features still have
-    // nothing to say about them.
     let two = catch24(&[1.0, 3.0]);
-    let finite: Vec<Feature> = Feature::CATCH24
-        .into_iter()
-        .filter(|f| two[f.index()].is_finite())
-        .collect();
-    assert_eq!(two[Feature::Mean.index()], 2.0);
-    assert!(finite.contains(&Feature::Trev) && finite.contains(&Feature::Periodicity));
-    assert!(two[Feature::OutlierTimingPos.index()].is_nan());
-    assert!(two[Feature::EntropyPairs.index()].is_nan());
-    assert!(two[Feature::Dfa.index()].is_nan());
+    assert!(two.iter().all(|v| v.is_finite()));
+    assert_eq!(two[Feature::Dfa.index()], 1.0);
 }
 
-/// In a release build a series with a non-finite entry has no usable
-/// standard deviation and gets the constant-series result on every route.
 #[test]
-#[cfg(not(debug_assertions))]
-fn non_finite_input_gets_the_constant_series_result_in_release() {
+fn non_finite_input_returns_all_nan() {
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for len in [3usize, 50, 300, 3_000] {
             let mut y: Vec<f64> = (0..len).map(|i| (i as f64 * 0.4).sin()).collect();
@@ -286,55 +283,29 @@ fn non_finite_input_gets_the_constant_series_result_in_release() {
             assert_rows_match("non-finite", 0, len, &from_kernels(&y), &got);
             assert_rows_match("non-finite", 0, len, &got, &Catch22::new(&y).catch24());
             assert_rows_match("non-finite", 0, len, &got, &catch24_batch(&[&y[..]])[0]);
-            for feature in Feature::CATCH22 {
-                let zero = matches!(
-                    feature,
-                    Feature::AcfTimescale | Feature::AcfFirstMin | Feature::Periodicity
-                );
-                let value = got[feature.index()];
-                assert!(if zero { value == 0.0 } else { value.is_nan() });
-            }
-            assert!(!got[Feature::SpreadStd.index()].is_finite());
+            assert!(got.iter().all(|v| v.is_nan()));
         }
     }
 }
 
-/// In a debug build the same input is refused.
-#[test]
-#[cfg(debug_assertions)]
-#[should_panic(expected = "non-finite")]
-fn non_finite_input_panics_in_debug() {
-    let mut y: Vec<f64> = (0..50).map(|i| (i as f64 * 0.4).sin()).collect();
-    y[25] = f64::INFINITY;
-    let _ = Catch22::new(&y);
-}
-
 #[test]
 fn reference_conventions_are_kept() {
-    // Three places where the reference is surprising. They are pinned here
-    // so that a tidy-up cannot quietly "fix" them.
-    //
-    // A sine with period p scores p − 1 on the periodicity feature: the
-    // reference reports the index of the peak in a list that starts at lag 1.
     for period in [8usize, 20, 37] {
         let y: Vec<f64> = (0..600)
             .map(|i| (std::f64::consts::TAU * i as f64 / period as f64).sin())
             .collect();
         let got = catch22(&y)[Feature::Periodicity.index()];
-        assert_eq!(got, (period - 1) as f64, "period {period}");
+        assert_eq!(got, period as f64, "period {period}");
     }
-    // The longest-stretch features measure the gap between the points that
-    // end a stretch and leave out the last point, so a run of four above the
-    // mean scores five, and pycatch22 agrees (5 and 2 for this series).
+    // Equal steps count towards the non-increasing run.
     let y = [
         0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 3.0, -1.0, 2.0,
     ];
     let panel = catch22(&y);
-    assert_eq!(panel[Feature::StretchHigh.index()], 5.0);
-    assert_eq!(panel[Feature::StretchDecreasing.index()], 2.0);
-    // pycatch22's short names for the two Welch features are swapped.
-    assert_eq!(Feature::WelchLowBandArea.short_name(), "centroid_freq");
-    assert_eq!(Feature::WelchCentroid.short_name(), "low_freq_power");
+    assert_eq!(panel[Feature::StretchHigh.index()], 4.0);
+    assert_eq!(panel[Feature::StretchDecreasing.index()], 6.0);
+    assert_eq!(Feature::WelchLowBandArea.short_name(), "low_freq_power");
+    assert_eq!(Feature::WelchCentroid.short_name(), "median_freq");
 }
 
 #[test]
@@ -501,18 +472,11 @@ fn degenerate_series_follow_the_pycatch22_contract() {
         assert!(c.zscored().is_empty());
         let got = c.catch24();
         assert_rows_match("degenerate", 0, y.len(), &from_kernels(y), &got);
-        for feature in Feature::CATCH22 {
-            let zero = matches!(
-                feature,
-                Feature::AcfTimescale | Feature::AcfFirstMin | Feature::Periodicity
-            );
-            let value = got[feature.index()];
-            assert!(
-                if zero { value == 0.0 } else { value.is_nan() },
-                "n = {}: {feature} = {value}",
-                y.len()
-            );
-        }
+        assert!(got[..22].iter().all(|v| if y.is_empty() {
+            v.is_nan()
+        } else {
+            v.is_finite()
+        }));
         assert_rows_match("degenerate catch22", 0, y.len(), &got[..22], &catch22(y));
     }
     // The catch24 extras still describe the raw series.
@@ -577,10 +541,10 @@ fn feature_enum_agrees_with_the_name_tables() {
     // Spot-check the canonical strings, so a slip in the enum can't hide
     // behind tables that are generated from it.
     assert_eq!(CATCH22_NAMES[0], "DN_HistogramMode_5");
-    assert_eq!(CATCH22_NAMES[11], "IN_AutoMutualInfoStats_40_gaussian_fmmi");
-    assert_eq!(CATCH22_NAMES[21], "FC_LocalSimple_mean3_stderr");
-    assert_eq!(CATCH22_SHORT_NAMES[15], "centroid_freq");
-    assert_eq!(CATCH22_SHORT_NAMES[20], "low_freq_power");
-    assert_eq!(CATCH24_EXTRA_NAMES, ["DN_Mean", "DN_Spread_Std"]);
-    assert_eq!(CATCH24_EXTRA_SHORT_NAMES, ["mean", "SD"]);
+    assert_eq!(CATCH22_NAMES[16], "IN_AutoMutualInfoStats_40_gaussian_fmmi");
+    assert_eq!(CATCH22_NAMES[8], "FC_LocalSimple_mean3_stde");
+    assert_eq!(CATCH22_SHORT_NAMES[6], "low_freq_power");
+    assert_eq!(CATCH22_SHORT_NAMES[7], "median_freq");
+    assert_eq!(CATCH24_EXTRA_NAMES, ["DN_mean", "DN_Spread_std"]);
+    assert_eq!(CATCH24_EXTRA_SHORT_NAMES, ["mean", "std"]);
 }

@@ -1816,8 +1816,11 @@ pub fn test(spec: &TestSpec, series: &[&[f64]]) -> Result<Vec<(&'static str, Val
     for other in &series[1..] {
         same_length(y, other, "the series")?;
     }
-    for one in series {
-        all_finite(one, "the series")?;
+    // catch22 v1.0 maps an invalid observation to a full row of NaNs.
+    if !matches!(spec.test.as_str(), "catch22" | "catch24") {
+        for one in series {
+            all_finite(one, "the series")?;
+        }
     }
     let period32 = || u32::try_from(spec.period).map_err(text);
     let values = match spec.test.as_str() {
@@ -2119,9 +2122,6 @@ pub fn catch_batch(
     catch24: bool,
     only: Option<&[String]>,
 ) -> Result<Vec<f64>, String> {
-    for (i, y) in series.iter().enumerate() {
-        all_finite(y, &format!("series {i}"))?;
-    }
     if let Some(names) = only {
         return Ok(catch22::features_batch(series, &features(names)?)
             .into_iter()

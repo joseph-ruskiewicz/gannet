@@ -6,6 +6,4 @@ scikit-learn==1.10.0
 statsmodels==0.15.0
 statsforecast==2.1.1
 arch==9.0.0
-# gannet implements catch22 as pycatch22 0.4 defines it. From 0.6 on,
-# pycatch22 redefines features to follow hctsa and most values change.
-pycatch22==0.4.5
+pycatch22==1.0.2

@@ -132,3 +132,26 @@ the numeric arguments in the examples. The URL records the current value.
 signals. Row IDs are one-based in the explorer. Model labels start at zero.
 The graph renderer shares a scale across the groups. For a medoid, the
 checker verifies the highlighted line equals the corresponding input row.
+
+## catch22 v1.0 plots and timings
+
+Use the local bindings and pycatch22 1.0.2 in a Python 3.12 environment. From the repository root, run
+
+```sh
+uv venv --python 3.12 /tmp/gannet-catch22
+uv pip install --python /tmp/gannet-catch22/bin/python ./gannet-py pycatch22==1.0.2 numpy==2.4.4 scipy==1.17.1
+/tmp/gannet-catch22/bin/python tests/golden/check_catch22.py
+/tmp/gannet-catch22/bin/python book/catch22_traces.py
+/tmp/gannet-catch22/bin/python book/bench_catch22.py
+python3 book/build.py
+python3 book/check.py
+```
+
+Regenerate `book/catch22.json` after changing the catch22 inputs in
+`book/variants.json`. The generator independently computes each plot and
+checks its result against the unmasked reference value. It also checks the order, names and values
+returned by the local Gannet bindings. The static build
+renders the traces with Topcoat Blocks and includes each dataset's plots
+in its existing script. The benchmark prints median microseconds per
+call. Record the hardware and package versions when updating the table
+in `book/src/catch22.html`.

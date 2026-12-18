@@ -251,11 +251,7 @@ def test_engle_granger_matches_statsmodels(walk):
 
 def test_catch24_matches_pycatch22(monthly, noise):
     pycatch22 = pytest.importorskip("pycatch22")
-    # gannet implements catch22 as pycatch22 0.4 defines it. From 0.6 on
-    # pycatch22 redefines features to follow hctsa, so its values differ.
-    version = tuple(int(part) for part in metadata.version("pycatch22").split(".")[:2])
-    if version >= (0, 6):
-        pytest.skip("gannet's catch22 matches pycatch22 < 0.6")
+    assert metadata.version("pycatch22").startswith("1.0.")
     for series in (monthly, noise):
         want = pycatch22.catch22_all(list(series), catch24=True, short_names=True)
         got = gt.catch24(series)
@@ -265,6 +261,22 @@ def test_catch24_matches_pycatch22(monthly, noise):
         short = gt.catch24(series, short_names=True)
         assert list(short) == want["short_names"]
         assert list(short.values()) == list(got.values())
+
+
+def test_catch22_v1_edge_cases():
+    pycatch22 = pytest.importorskip("pycatch22")
+    rng = np.random.default_rng(22)
+    for n in (1, 2, 3, 5, 11, 39, 40, 81, 100, 127, 201, 500):
+        x = rng.standard_normal(n)
+        for y in (x, x.cumsum(), x.round(), np.ones(n)):
+            expected = pycatch22.catch22_all(y, catch24=True)
+            assert_allclose(list(gt.catch24(y).values()), expected["values"], rtol=1e-6, atol=1e-9)
+
+    for bad in (np.nan, np.inf, -np.inf):
+        rows = np.array([[1, 2, 3], [1, bad, 3]])
+        assert np.isnan(list(gt.catch24(rows[1]).values())).all()
+        batch = gt.catch22_batch(rows)
+        assert np.isfinite(batch[0]).all() and np.isnan(batch[1]).all()
 
 
 def test_catch22_batch(monthly, noise):

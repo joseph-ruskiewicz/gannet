@@ -1138,3 +1138,68 @@ body:has(dialog[open]) {
 #adjust .tf-slider-labels span {
   white-space: nowrap;
 }
+
+#feature-controls {
+  position: sticky;
+  top: var(--menu-bar-height);
+  z-index: 3;
+  padding: 10px 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--rule);
+  font-size: 14px;
+}
+#feature-controls[hidden] {
+  display: none;
+}
+#feature-index {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
+  gap: 8px 18px;
+  font-size: 15px;
+}
+#feature-index,
+#feature-guide :is(h2, h3) {
+  scroll-margin-top: 76px;
+}
+#feature-guide .graph {
+  grid-template-rows: auto 148px auto;
+  margin-bottom: 14px;
+}
+#feature-guide .graph path:nth-child(2) {
+  color: var(--muted);
+  stroke-dasharray: 5 4;
+  stroke-width: 1.25;
+}
+.feature-marker {
+  position: absolute;
+  inset-block: 0;
+  border-left: 2px solid var(--purple);
+  pointer-events: none;
+}
+.feature-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.feature-values strong {
+  color: var(--teal);
+  margin-left: 4px;
+  font-size: 17px;
+}
+.feature-note,
+#feature-context {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 6px 0;
+}
+[data-feature] code {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+#feature-guide[aria-busy] [data-feature] {
+  visibility: hidden;
+}

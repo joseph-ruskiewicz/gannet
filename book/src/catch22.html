@@ -1,11 +1,135 @@
 <h1 id="catch22--catch24"><a class="header" href="#catch22--catch24">catch22 and catch24</a></h1>
-<p class="intro">Inspect the features that summarize a series. Each feature has its own units.</p>
+<p class="intro">Explore the 22 catch22 v1.0 features across nine categories. Choose a series, then follow each calculation from the graph to the result.</p>
+<p>The plots use z-scores. Subtract the series mean, then divide by the sample standard deviation. Lags count samples, so lag 12 covers a year for monthly data.</p>
+<p>The <a href="https://time-series-features.gitbook.io/catch22/information-about-catch22/feature-descriptions/feature-overview-table">v1.0 definitions</a> and values come from the catch22 project via <a href="https://pypi.org/project/pycatch22/1.0.2/">pycatch22 1.0.2</a>. Gannet 0.1.3 uses the same definitions and order. Gannet 0.1.2 and earlier used the older feature set.</p>
+<p><a href="#speed">Compare runtimes</a> · <a href="#gannet-examples">Gannet code examples</a> · <a href="#parity">Version differences</a></p>
+<section id="feature-guide" aria-label="Feature calculations">
+<div id="feature-controls" class="chart-top" hidden>
+<label class="tb-native-select"><span>Dataset</span><select data-slot="select" id="feature-source" aria-label="Feature dataset"></select></label>
+<a href="#feature-index">Categories</a>
+</div>
+<p id="feature-context" role="status"></p>
+<p>Hover, tap or use the arrow keys to inspect a point. A vertical marker picks out a key bin, lag or step. A dashed horizontal line shows a comparison level.</p>
+<div role="navigation" id="feature-index" aria-label="Feature categories">
+<a href="#distribution-shape">Distribution shape</a>
+<a href="#extreme-event-timing">Extreme event timing</a>
+<a href="#linear-autocorrelation-structure">Linear autocorrelation structure</a>
+<a href="#simple-forecasting">Simple forecasting</a>
+<a href="#incremental-differences">Incremental differences</a>
+<a href="#symbolic">Symbolic</a>
+<a href="#nonlinear-autocorrelation">Nonlinear autocorrelation</a>
+<a href="#self-affine-scaling">Self-affine scaling</a>
+<a href="#other">Other</a>
+</div>
+<h2 id="distribution-shape"><a class="header" href="#distribution-shape">Distribution shape</a></h2>
+<h3 id="mode_5"><a class="header" href="#mode_5">Where do values cluster?</a></h3>
+<p><code>mode_5</code> · Split the z-score range into five equal bins. Take the center of the busiest bin, averaging centers if bins tie.</p>
+<div data-feature="mode_5" hidden></div>
+<p>A negative mode usually puts the busiest range below the mean. A few large spikes can pull the mean above most observations.</p>
+<h3 id="mode_10"><a class="header" href="#mode_10">A finer view of the mode</a></h3>
+<p><code>mode_10</code> · Repeat with ten bins. Each bar counts observations around its labeled center.</p>
+<div data-feature="mode_10" hidden></div>
+<p>Compare with five bins. A large shift means the location of the peak depends on how finely you divide the range.</p>
+<h2 id="extreme-event-timing"><a class="header" href="#extreme-event-timing">Extreme event timing</a></h2>
+<h3 id="outlier_timing_pos"><a class="header" href="#outlier_timing_pos">When do extreme highs occur?</a></h3>
+<p><code>outlier_timing_pos</code> · Start at the mean. Find the median time of values at least the threshold distance above it. Increase that distance by 0.01 z per step. Take the median of the plotted times.</p>
+<div data-feature="outlier_timing_pos" hidden></div>
+<p>Time runs from near −1 at the start to +1 at the end. Negative scores place these events early, positive scores late.</p>
+<h3 id="outlier_timing_neg"><a class="header" href="#outlier_timing_neg">When do extreme lows occur?</a></h3>
+<p><code>outlier_timing_neg</code> · Start at the mean. Find the median time of values at least the threshold distance below it. Increase that distance by 0.01 z per step. Take the median of the plotted times.</p>
+<div data-feature="outlier_timing_neg" hidden></div>
+<p>Time runs from near −1 at the start to +1 at the end. Negative scores place these events early, positive scores late.</p>
+<p>Both scans keep thresholds while the number of gaps between qualifying events exceeds 2% of the starting event count. This limits the influence of isolated extremes.</p>
+<h2 id="linear-autocorrelation-structure"><a class="header" href="#linear-autocorrelation-structure">Linear autocorrelation structure</a></h2>
+<h3 id="acf_timescale"><a class="header" href="#acf_timescale">How long does similarity last?</a></h3>
+<p><code>acf_timescale</code> · Shift the series by each lag. Sum products of overlapping z-scores and divide by the full sum of squares. Interpolate the first crossing below 1/e (about 0.368).</p>
+<div data-feature="acf_timescale" hidden></div>
+<p>A later crossing means more persistence. A trend can keep the autocorrelation function (ACF) high even without repeating cycles.</p>
+<h3 id="acf_first_min"><a class="header" href="#acf_first_min">First dip in similarity</a></h3>
+<p><code>acf_first_min</code> · Read the first lag whose ACF is lower than both neighbors.</p>
+<div data-feature="acf_first_min" hidden></div>
+<p>For a clean sinusoid this is about half a cycle. Noise can create an earlier dip.</p>
+<h3 id="low_freq_power"><a class="header" href="#low_freq_power">Power in slow changes</a></h3>
+<p><code>low_freq_power</code> · Zero-pad to the next power of two and compute the FFT. Omit zero frequency and sum the power in the lowest fifth of the remaining bins, rounding the bin count down.</p>
+<div data-feature="low_freq_power" hidden></div>
+<p>A larger area means slow swings or drift account for more of the variation. Each plotted value already includes the bin width.</p>
+<h3 id="median_freq"><a class="header" href="#median_freq">Where does power reach halfway?</a></h3>
+<p><code>median_freq</code> · Accumulate power from low to high frequencies. Return the first angular frequency where the share reaches 0.5.</p>
+<div data-feature="median_freq" hidden></div>
+<p>A smaller value concentrates power in slower movements. Divide 2π by this frequency to express the cutoff as a period in samples.</p>
+<h3 id="ami_timescale"><a class="header" href="#ami_timescale">First dip in Gaussian dependence</a></h3>
+<p><code>ami_timescale</code> · At each lag up to 40, compute the Pearson correlation r of the overlapping segments. Find the first local minimum of −½ ln(1 − r²).</p>
+<div data-feature="ami_timescale" hidden></div>
+<p>Both strong positive and strong negative correlations carry information here. An early dip means the linear link weakens quickly. With no dip, the search limit is returned.</p>
+<h3 id="periodicity"><a class="header" href="#periodicity">First recurring peak</a></h3>
+<p><code>periodicity</code> · Subtract a cubic spline trend and average products of residuals at each lag up to one third of the series. Find the first nonnegative peak at least 0.01 above its preceding trough.</p>
+<div data-feature="periodicity" hidden></div>
+<p>The result is a candidate cycle length. Zero means no qualifying peak. Try monthly airline passengers and look for a peak at 12.</p>
+<h2 id="simple-forecasting"><a class="header" href="#simple-forecasting">Simple forecasting</a></h2>
+<h3 id="forecast_error"><a class="header" href="#forecast_error">Can three points predict the next?</a></h3>
+<p><code>forecast_error</code> · Predict each observation from the previous three z-scores’ mean. Take the sample standard deviation of the forecast errors.</p>
+<div data-feature="forecast_error" hidden></div>
+<p>A small spread means consistent errors. Check their mean too, since a steady bias can coexist with a small spread.</p>
+<h2 id="incremental-differences"><a class="header" href="#incremental-differences">Incremental differences</a></h2>
+<h3 id="whiten_timescale"><a class="header" href="#whiten_timescale">Persistence after differencing</a></h3>
+<p><code>whiten_timescale</code> · Subtract each value from the next. Divide the first interpolated ACF zero crossing of these differences by the original crossing.</p>
+<div data-feature="whiten_timescale" hidden></div>
+<p>Below 1, differencing shortens the correlation timescale. Above 1, the changes stay correlated longer than the levels.</p>
+<h3 id="high_fluctuation"><a class="header" href="#high_fluctuation">How often are changes large?</a></h3>
+<p><code>high_fluctuation</code> · Count steps with an absolute change strictly greater than 0.04 standard deviations and divide by the total number of steps.</p>
+<div data-feature="high_fluctuation" hidden></div>
+<p>Near 1, almost every step clears the threshold. A small score means many steps are tiny or flat.</p>
+<h2 id="symbolic"><a class="header" href="#symbolic">Symbolic</a></h2>
+<h3 id="stretch_high"><a class="header" href="#stretch_high">Longest run above the mean</a></h3>
+<p><code>stretch_high</code> · Add one for every consecutive observation above zero after standardization. Reset at or below zero and take the maximum.</p>
+<div data-feature="stretch_high" hidden></div>
+<p>Long runs indicate sustained high levels. A trend or a seasonal high can produce one.</p>
+<h3 id="stretch_decreasing"><a class="header" href="#stretch_decreasing">Longest run without a rise</a></h3>
+<p><code>stretch_decreasing</code> · Count consecutive changes that are zero or negative. Reset on each increase and take the maximum.</p>
+<div data-feature="stretch_decreasing" hidden></div>
+<p>A long run can come from a plateau or a decline. A run of four steps spans five observations.</p>
+<h3 id="entropy_pairs"><a class="header" href="#entropy_pairs">Variety of neighboring pairs</a></h3>
+<p><code>entropy_pairs</code> · Split values into low, middle and high thirds (L, M, H). Count ordered pairs. Sum −p ln p for nonempty pair shares p, then add the Miller–Madow correction.</p>
+<div data-feature="entropy_pairs" hidden></div>
+<p>Higher entropy means many pairs have similar shares. A few dominant transitions lower it. The correction adds max(0, occupied pairs − 5) divided by twice the pair count.</p>
+<h3 id="transition_variance"><a class="header" href="#transition_variance">Which transitions dominate?</a></h3>
+<p><code>transition_variance</code> · Use the first negative ACF lag as a stride, capped at the series length divided by 50 and rounded down. Filter and resample, then form thirds. For each destination, compute the sample variance of its three incoming pair shares and sum the variances.</p>
+<div data-feature="transition_variance" hidden></div>
+<p>Large scores mean that certain starting levels dominate the transitions into a destination. Compare L→H, M→H and H→H to see one column.</p>
+<h2 id="nonlinear-autocorrelation"><a class="header" href="#nonlinear-autocorrelation">Nonlinear autocorrelation</a></h2>
+<h3 id="ami2"><a class="header" href="#ami2">Dependence two steps apart</a></h3>
+<p><code>ami2</code> · Group values into five equal-width bins. Pair each bin with the bin two steps later. For each pair, compare its share p with the product q of its marginal shares. Sum p ln(p/q) and subtract the Panzeri–Treves correction.</p>
+<div data-feature="ami2" hidden></div>
+<p>A larger value means the current bin tells you more about the bin two steps ahead. The correction is (occupied pairs − occupied rows − occupied columns + 1) divided by twice the pair count.</p>
+<h3 id="trev"><a class="header" href="#trev">Are rises and falls symmetric?</a></h3>
+<p><code>trev</code> · Cube each signed one-step change, then average. Cubing preserves direction and emphasizes large steps.</p>
+<div data-feature="trev" hidden></div>
+<p>Positive scores suggest sharper rises. Negative scores suggest sharper falls. A value near zero alone cannot establish time reversibility.</p>
+<h2 id="self-affine-scaling"><a class="header" href="#self-affine-scaling">Self-affine scaling</a></h2>
+<p>Both methods compare short and long windows. Start with 50 logarithmically spaced sizes from 5 to half the profile length, then round and remove duplicates. At each candidate split, fit two straight lines to log fluctuation versus log window size. The lines share the split point. Divide the index with the smallest total squared error by the number of sizes.</p>
+<h3 id="rs_range"><a class="header" href="#rs_range">Where does range scaling change?</a></h3>
+<p><code>rs_range</code> · Accumulate z-scores and remove a fitted line inside each complete window. Combine the residual ranges using their root mean square. The graph shows fit error per scale for each split.</p>
+<div data-feature="rs_range" hidden></div>
+<p>A higher fraction puts the change later in the ordered window sizes. A broad, flat minimum makes its precise location uncertain.</p>
+<h3 id="dfa"><a class="header" href="#dfa">Where does fluctuation scaling change?</a></h3>
+<p><code>dfa</code> · Take every other z-score before accumulating. Detrend each window and use the root mean square of all residuals. Find the lowest point on the error curve.</p>
+<div data-feature="dfa" hidden></div>
+<p>A small fraction puts the break among shorter scales. Two curves with different slopes can have the same break location.</p>
+<h2 id="other"><a class="header" href="#other">Other</a></h2>
+<h3 id="embedding_dist"><a class="header" href="#embedding_dist">How well do distances fit an exponential?</a></h3>
+<p><code>embedding_dist</code> · Pair each z-score with one a delay later. Use the first nonpositive ACF lag capped at one tenth of the length. Measure distances between consecutive points in this plane. Fit an exponential with the same mean distance.</p>
+<div data-feature="embedding_dist" hidden></div>
+<p>Each bar is the absolute gap between histogram density and exponential density at the bin center. A smaller average gap means a closer fit at these bins.</p>
+</section>
+<h2 id="gannet-examples"><a class="header" href="#gannet-examples">Gannet code examples</a></h2>
 <p><a href="https://github.com/DynamicsAndNeuralSystems/catch22">catch22</a> is
 22 canonical time-series features distilled by Lubba, Sethi, Knaute,
 Schultz, Fulcher, &amp; Jones (2019) from a screen of ~7700 hctsa features.
 It's the go-to feature vector for time-series classification and
 clustering. <code>catch24</code> is <code>catch22</code> plus the mean and standard deviation
 (restored after the original screen excluded them).</p>
+<p>The example below uses Gannet’s feature order. Compare each value with the same feature across datasets. The batch example splits the series by year, while the plots above always use the entire selected input.</p>
+<!-- gannet-explorer -->
 <h2 id="compute-the-whole-vector"><a class="header" href="#compute-the-whole-vector">Compute the whole vector</a></h2>
 <div data-example="compute-the-whole-vector">
 <pre><code class="language-rust">use gannet::transforms::features::catch22::{catch22, catch24, catch22_named, catch24_named};
@@ -20,8 +144,7 @@ for (name, value) in named24 {
     println!("{name:&lt;48} {value:.6}");
 }</code></pre>
 </div>
-<p>The names match the canonical C kernel's output exactly, so you can
-swap gannet in as a drop-in replacement for <code>pycatch22</code>.</p>
+<p>Each graph lists the canonical name returned by the current bindings. When migrating from Gannet 0.1.2, check saved column names and retrain models that used the earlier feature definitions.</p>
 <h2 id="many-series-at-once"><a class="header" href="#many-series-at-once">Many series at once</a></h2>
 <p>For a collection of series, <code>catch22_batch</code> gives each series its own
 thread and returns one row per series:</p>
@@ -33,21 +156,15 @@ let series: Vec&lt;Vec&lt;f64&gt;&gt; = load_all();      // lengths may differ
 let rows22: Vec&lt;[f64; 22]&gt; = catch22_batch(&amp;series);
 let rows24: Vec&lt;[f64; 24]&gt; = catch24_batch(&amp;series);</code></pre>
 </div>
-<p>Each row equals what <code>catch22</code> returns for that series. The difference
-is where the threads go. <code>catch22</code> spreads the feature groups of one
-long series across the pool, which tops out around 4× because the
-groups are few and uneven. The batch functions run whole series side by
-side, so the gain grows with the number of cores. On a 12-thread laptop
-(Apple M2), against a loop of <code>catch22</code> calls:</p>
-<div class="table-wrapper"><table><thead><tr><th style="text-align: right">series</th><th style="text-align: right">n</th><th style="text-align: right">loop of <code>catch22</code></th><th style="text-align: right"><code>catch22_batch</code></th><th style="text-align: right">speedup</th></tr></thead><tbody>
-<tr><td style="text-align: right">5 000</td><td style="text-align: right">100</td><td style="text-align: right">82 ms</td><td style="text-align: right">14 ms</td><td style="text-align: right">6.0×</td></tr>
-<tr><td style="text-align: right">5 000</td><td style="text-align: right">200</td><td style="text-align: right">143 ms</td><td style="text-align: right">21 ms</td><td style="text-align: right">6.8×</td></tr>
-<tr><td style="text-align: right">2 000</td><td style="text-align: right">1 000</td><td style="text-align: right">224 ms</td><td style="text-align: right">33 ms</td><td style="text-align: right">6.8×</td></tr>
-<tr><td style="text-align: right">500</td><td style="text-align: right">5 000</td><td style="text-align: right">103 ms</td><td style="text-align: right">46 ms</td><td style="text-align: right">2.2×</td></tr>
-<tr><td style="text-align: right">200</td><td style="text-align: right">20 000</td><td style="text-align: right">138 ms</td><td style="text-align: right">80 ms</td><td style="text-align: right">1.7×</td></tr>
-<tr><td style="text-align: right">50</td><td style="text-align: right">100 000</td><td style="text-align: right">145 ms</td><td style="text-align: right">108 ms</td><td style="text-align: right">1.3×</td></tr>
-</tbody></table>
-</div>
+<p>Each row equals the result of calling <code>catch22</code> on one series. The batch function distributes whole series across threads. These are median times in milliseconds on a 12-thread Apple M2 Pro.</p>
+<div class="table-wrapper"><table><thead><tr><th>Series</th><th>Samples each</th><th>Loop (ms)</th><th>Batch (ms)</th><th>Speedup</th></tr></thead><tbody>
+<tr><td>5,000</td><td>100</td><td>87.18</td><td>11.82</td><td>7.4×</td></tr>
+<tr><td>5,000</td><td>200</td><td>151.51</td><td>19.15</td><td>7.9×</td></tr>
+<tr><td>2,000</td><td>1,000</td><td>244.49</td><td>30.82</td><td>7.9×</td></tr>
+<tr><td>500</td><td>5,000</td><td>119.27</td><td>43.69</td><td>2.7×</td></tr>
+<tr><td>200</td><td>20,000</td><td>166.27</td><td>74.07</td><td>2.2×</td></tr>
+<tr><td>50</td><td>100,000</td><td>195.05</td><td>102.99</td><td>1.9×</td></tr>
+</tbody></table></div>
 <p>With fewer series than threads, the batch functions fall back to
 <code>catch22</code> per series, which is the better use of the cores there.</p>
 <h2 id="a-subset-of-features"><a class="header" href="#a-subset-of-features">A subset of features</a></h2>
@@ -112,28 +229,34 @@ feature groups across the pool and return the same values:</p>
 let mut ws = Workspace::new();
 let panel = Catch22::with_workspace(&amp;long_series, &amp;mut ws).par_catch24();</code></pre>
 </div>
-<h2 id="speed"><a class="header" href="#speed">Speed</a></h2>
-<p>One series, <code>catch24</code>, on a 12-thread Apple M2. pycatch22 wraps the
-canonical C library.</p>
-<div class="table-wrapper"><table><thead><tr><th style="text-align: right">n</th><th style="text-align: right">gannet <code>catch24</code></th><th style="text-align: right">pycatch22</th><th style="text-align: right">speedup</th></tr></thead><tbody>
-<tr><td style="text-align: right">200</td><td style="text-align: right">0.025 ms</td><td style="text-align: right">0.437 ms</td><td style="text-align: right">17×</td></tr>
-<tr><td style="text-align: right">1 000</td><td style="text-align: right">0.101 ms</td><td style="text-align: right">2.56 ms</td><td style="text-align: right">25×</td></tr>
-<tr><td style="text-align: right">5 000</td><td style="text-align: right">0.208 ms</td><td style="text-align: right">28.3 ms</td><td style="text-align: right">136×</td></tr>
-<tr><td style="text-align: right">20 000</td><td style="text-align: right">0.630 ms</td><td style="text-align: right">211 ms</td><td style="text-align: right">335×</td></tr>
-<tr><td style="text-align: right">100 000</td><td style="text-align: right">2.78 ms</td><td style="text-align: right">3 274 ms</td><td style="text-align: right">1 180×</td></tr>
-</tbody></table>
-</div>
-<p>On one thread with a reused <code>Workspace</code>, the same panel takes 0.025 ms
-at 200 points, 0.53 ms at 5 000, and 11.4 ms at 100 000.</p>
-<p>The gap widens with <code>n</code> because the C library grows faster than
-linearly, about 3.5× per doubling at large <code>n</code>, while gannet stays close
-to linear. Where the time goes, and what keeps it down:</p>
+<h2 id="speed"><a class="header" href="#speed">Benchmark against catch22 v1.0</a></h2>
+<p>Both implementations compute the 22-feature vector with v1.0 definitions and default masks. These are median times on an Apple M2 Pro using a local release build of Gannet. Gannet uses multiple threads from 1,024 samples. The C reference runs on one thread.</p>
+<h3 id="python-timing"><a class="header" href="#python-timing">Python APIs</a></h3>
+<p>Both APIs received the same contiguous float64 array. Before timing, the script checks feature order and numerical agreement.</p>
+<div class="table-wrapper"><table><thead><tr><th>Samples</th><th>Gannet 0.1.3</th><th>pycatch22 1.0.2</th><th>Speedup</th></tr></thead><tbody>
+<tr><td>200</td><td>35.7 µs</td><td>192.5 µs</td><td>5.40×</td></tr>
+<tr><td>1,000</td><td>133.2 µs</td><td>1,090.6 µs</td><td>8.19×</td></tr>
+<tr><td>10,000</td><td>410.9 µs</td><td>17,772.9 µs</td><td>43.25×</td></tr>
+</tbody></table></div>
+<p>Run <code>python book/bench_catch22.py</code> with Python 3.12, NumPy 2.4.4, the local bindings and pycatch22 1.0.2. Each length uses standard normal data with seed 22. After three warmups per API, the script alternates call order over 15 rounds of five calls each, excluding data generation. Ratios use unrounded times.</p>
+<h3 id="native-timing"><a class="header" href="#native-timing">Rust and C kernels</a></h3>
+<p>Both native benchmarks generate the same Gaussian inputs with seed <code>0xCAFEBABE</code>. Times include standardization. Run the Rust example below and the C harness in <code>benchmarks/catch22_c</code> with the C sources bundled in pycatch22 1.0.2.</p>
+<div class="table-wrapper"><table><thead><tr><th>Samples</th><th>Rust (ms)</th><th>C (ms)</th><th>Speedup</th></tr></thead><tbody>
+<tr><td>200</td><td>0.0310</td><td>0.187</td><td>6.0×</td></tr>
+<tr><td>1,000</td><td>0.1187</td><td>1.067</td><td>9.0×</td></tr>
+<tr><td>5,000</td><td>0.2486</td><td>7.911</td><td>31.8×</td></tr>
+<tr><td>20,000</td><td>0.9310</td><td>34.925</td><td>37.5×</td></tr>
+<tr><td>50,000</td><td>2.1087</td><td>82.164</td><td>39.0×</td></tr>
+<tr><td>100,000</td><td>4.3742</td><td>170.951</td><td>39.1×</td></tr>
+</tbody></table></div>
+<p>See <a href="./benchmarks.html#catch24-against-pycatch22">catch24 timings</a> for the vector with raw mean and standard deviation.</p>
+<h3 id="implementation"><a class="header" href="#implementation">How Gannet computes the vector</a></h3>
 <ul>
 <li>The features are grouped by the intermediate result they read, and
 each intermediate is built once. One pass over the values gives seven
 features.</li>
 <li>One forward FFT gives the power spectrum. Every second bin of it is
-the Welch spectrum behind two features. Its inverse is the
+part of the positive-frequency spectrum behind two features. Its inverse is the
 autocorrelation behind six more.</li>
 <li>The two <code>DN_OutlierInclude</code> features raise a threshold in steps of
 0.01. A counting pass groups the points by the step they drop out at.
@@ -153,37 +276,12 @@ that size.</li>
 <pre><code class="language-bash">cargo run --release --example bench_catch22              # one series
 cargo run --release --example bench_catch22 -- batch     # many series
 cargo run --release --example bench_catch22 -- features  # one feature at a time
-python3 tests/golden/bench_catch22_pycatch22.py          # pycatch22
+python3 book/bench_catch22.py                            # pycatch22 1.0.2
 </code></pre>
-<h2 id="parity"><a class="header" href="#parity">Parity</a></h2>
-<p>Values match pycatch22 and the canonical C library to a relative
-tolerance of <code>1e-6</code> on the committed reference inputs. The goldens are
-committed, so <code>cargo test</code> needs neither Python nor C. Every route
-(<code>catch22</code>, <code>Catch22</code>, the batch functions, the kernels) returns the
-same bits for the same series, whatever the thread count.</p>
-<p>The two <code>SC_FluctAnal</code> features have no stable value on an exactly
-regular series such as a square wave or a sawtooth. They report the
-best place to split a curve in two, and on those series several splits
-tie to within rounding. One platform always gives the same value for
-the same series, so comparisons on one platform are consistent. Values
-from different platforms may differ on these tied series, and they also
-differ from pycatch22 there. Noisy series are not affected.</p>
-<p>Across platforms, 20 of the 22 features come out bit for bit the same.
-CI compares aarch64 macOS with x86-64 Linux and Windows on seven fixed
-series. <code>CO_f1ecac</code> and <code>SP_Summaries_welch_rect_area_5_1</code> can differ
-in the last bit between aarch64 and x86-64, because both run through
-the FFT, which uses different SIMD code on each. The two x86-64
-platforms agree with each other everywhere.</p>
-<p>Three conventions of the reference look odd and are kept on purpose:</p>
-<ul>
-<li><code>PD_PeriodicityWang_th0_01</code> reports the peak's lag minus one. A sine
-with period 20 scores 19.</li>
-<li>The longest-stretch features count the gap between the points that
-end a stretch, so a run of four above the mean scores five.</li>
-<li>pycatch22's short names for the two Welch features are swapped:
-<code>centroid_freq</code> is the low-band area and <code>low_freq_power</code> is the
-centroid. <code>Feature::short_name</code> follows pycatch22.</li>
-</ul>
+<h2 id="parity"><a class="header" href="#parity">Parity with catch22 v1.0</a></h2>
+<p>Gannet checks the feature names, order and values against pycatch22 1.0.2 and the C reference. The guide checks each plotted calculation against the same reference. Run <code>python tests/golden/check_catch22.py</code> with the local bindings and pycatch22 1.0.2. On the Apple M2 Pro, all 36,120 catch24 values across 1,505 test series agreed within a relative tolerance of 10⁻⁶ and an absolute tolerance of 10⁻⁹. Near ties and nearly constant series can be sensitive to floating-point rounding.</p>
+<p>For finite inputs, catch22 uses a feature-specific fallback when a statistic is undefined. For example, a constant series of length N gets an ACF timescale of N − 1 and an ACF first minimum of N. An empty series or any NaN or infinity produces all NaNs. The two extra catch24 values always describe the original series for finite inputs.</p>
+<p>When moving from Gannet 0.1.2, rebuild stored feature vectors. Positions have changed, periodicity now reports the actual lag, and a stretch of four above-mean points scores four. The two spectral short names are <code>low_freq_power</code> and <code>median_freq</code>. The Rust enum keeps the existing <code>WelchLowBandArea</code> and <code>WelchCentroid</code> variants.</p>
 <h2 id="individual-kernels"><a class="header" href="#individual-kernels">Individual kernels</a></h2>
 <p>The kernels behind the features are <code>pub</code> in
 <code>gannet::transforms::features::catch22::features</code>, for callers who want to run one on
@@ -209,8 +307,8 @@ for the full list of 22 features and their signatures.</p>
 
 assert_eq!(CATCH22_NAMES.len(), 22);
 assert_eq!(CATCH22_SHORT_NAMES.len(), 22);
-assert_eq!(CATCH24_EXTRA_NAMES,       ["DN_Mean", "DN_Spread_Std"]);
-assert_eq!(CATCH24_EXTRA_SHORT_NAMES, ["mean",    "SD"]);</code></pre>
+assert_eq!(CATCH24_EXTRA_NAMES,       ["DN_mean", "DN_Spread_std"]);
+assert_eq!(CATCH24_EXTRA_SHORT_NAMES, ["mean",    "std"]);</code></pre>
 </div>
 <p>Use these when you need to label columns in a DataFrame or report.
 They hold the same strings as <code>Feature::name</code> and <code>Feature::short_name</code>.</p>

@@ -7,17 +7,18 @@
 //! and fall back to summing the products directly when a comparison is too
 //! close for the round-off of the transform to be trusted.
 
-use super::scan::{mean, sample_std_about};
+use super::scan::mean;
 use super::spectral::{Fft, padded_len};
 
-/// Lag, interpolated between samples, at which the autocorrelation first
-/// falls below 1/e. The length of `acf` if it never does, and `NaN` for
-/// fewer than three lags.
+/// First interpolated crossing below 1/e.
 pub(crate) fn decay_time(acf: &[f64]) -> f64 {
-    if acf.len() < 3 {
+    crossing(acf, 1.0 / std::f64::consts::E)
+}
+
+pub(crate) fn crossing(acf: &[f64], level: f64) -> f64 {
+    if acf.len() < 2 || acf[0] <= 0.0 {
         return f64::NAN;
     }
-    let level = 1.0 / std::f64::consts::E;
     let crossing = acf
         .windows(2)
         .position(|pair| pair[0] >= level && pair[1] < level);
@@ -30,7 +31,7 @@ pub(crate) fn decay_time(acf: &[f64]) -> f64 {
                 before as f64 + (acf[before] - level) / drop
             }
         }
-        None => acf.len() as f64,
+        None => (acf.len() - 1) as f64,
     }
 }
 
@@ -43,6 +44,13 @@ pub(crate) fn first_minimum(acf: &[f64]) -> f64 {
     acf.windows(3)
         .position(|w| w[1] < w[0] && w[1] < w[2])
         .map_or(acf.len() as f64, |before| (before + 1) as f64)
+}
+
+/// v1.0 uses a strict sign change for the transition matrix only.
+pub(crate) fn first_negative(acf: &[f64]) -> usize {
+    acf.iter()
+        .position(|&r| r < 0.0)
+        .unwrap_or(acf.len().saturating_sub(1))
 }
 
 /// First lag at which the autocorrelation is zero or negative. The length
@@ -67,7 +75,7 @@ const AMI_MAX_LAG: usize = 40;
 /// Largest lag examined for a series of `size` points, or the value to
 /// return at once when the series is too short to have one.
 fn ami_max_lag(size: usize) -> Result<usize, f64> {
-    if size < 4 {
+    if size < 2 {
         return Err(f64::NAN);
     }
     let lag = AMI_MAX_LAG.min(size.div_ceil(2));
@@ -153,7 +161,7 @@ fn gaussian_ami(
         } else {
             0.0
         };
-        *slot = -0.5 * (1.0 - rho * rho).ln();
+        *slot = -0.5 * (1.0 - rho * rho).max(1e-12).ln();
     }
     ami
 }
@@ -162,7 +170,7 @@ fn gaussian_ami(
 fn first_interior_minimum(ami: &[f64]) -> usize {
     ami.windows(3)
         .position(|w| w[1] < w[0] && w[1] < w[2])
-        .map_or(ami.len(), |before| before + 1)
+        .map_or(ami.len(), |before| before + 2)
 }
 
 /// First minimum of the Gaussian auto mutual information over lags 1 to 40,
@@ -209,7 +217,7 @@ fn first_interior_minimum_checked(ami: &[f64]) -> Option<usize> {
     };
     for (before, w) in ami.windows(3).enumerate() {
         if less(w[1], w[0])? && less(w[1], w[2])? {
-            return Some(before + 1);
+            return Some(before + 2);
         }
     }
     Some(ami.len())
@@ -255,25 +263,22 @@ pub(crate) fn ami_first_minimum_from_acf(
 // Timescale of the first differences
 // ---------------------------------------------------------------------------
 
-/// First lag at which the autocorrelation of `x` is zero or negative, by
-/// transforming `x`. Lag 1 if `x` has no spread, and its length if the
-/// autocorrelation stays positive.
-pub(crate) fn first_nonpositive_by_fft(fft: &mut Fft, x: &[f64], power: &mut Vec<f64>) -> usize {
+/// Interpolated first zero crossing, also used for ill-conditioned differences.
+pub(crate) fn first_nonpositive_by_fft(fft: &mut Fft, x: &[f64], power: &mut Vec<f64>) -> f64 {
     let n = x.len();
     if n < 2 {
-        return n.max(1);
+        return f64::NAN;
     }
     let centre = mean(x);
-    if !centre.is_finite() {
-        return 1;
+    let Some(a) = fft.autocovariance(x, centre, padded_len(n), power) else {
+        return f64::NAN;
+    };
+    if a[0] <= 0.0 {
+        return f64::NAN;
     }
-    match fft.autocovariance(x, centre, padded_len(n), power) {
-        Some(out) if out[0] != 0.0 && out[0].is_finite() => {
-            let lag0 = out[0];
-            (1..n).find(|&lag| out[lag] / lag0 <= 0.0).unwrap_or(n)
-        }
-        _ => 1,
-    }
+    let mut acf: Vec<_> = a[..n].iter().map(|v| v / a[0]).collect();
+    super::spectral::resolve_ties(x, centre, &mut acf);
+    crossing(&acf, 0.0)
 }
 
 /// An autocovariance of the differences smaller than this fraction of the
@@ -296,7 +301,7 @@ pub(crate) fn difference_first_nonpositive(
     acf: &[f64],
     scale: f64,
     centre: f64,
-) -> Option<usize> {
+) -> Option<f64> {
     let n = x.len();
     if n < 3 || acf.len() != n || acf[0] != 1.0 || !(scale.is_finite() && scale > 0.0) {
         return None;
@@ -324,39 +329,23 @@ pub(crate) fn difference_first_nonpositive(
     if covariance(0) <= noise {
         return None;
     }
+    let mut prev = covariance(0);
     for lag in 1..count {
         let value = covariance(lag);
         if value.abs() <= noise {
             return None;
         }
         if value < 0.0 {
-            return Some(lag);
+            return Some((lag - 1) as f64 + prev / (prev - value));
         }
+        prev = value;
     }
-    Some(count)
+    Some((count - 1) as f64)
 }
 
 // ---------------------------------------------------------------------------
 // Embedding distance
 // ---------------------------------------------------------------------------
-
-/// Number of histogram bins by Scott's rule for a sample with the given
-/// mean and range, or zero for a sample with almost no spread.
-fn scott_bins(values: &[f64], centre: f64, min: f64, max: f64) -> usize {
-    let n = values.len();
-    if n < 2 {
-        return 0;
-    }
-    let spread = sample_std_about(values.iter().copied(), centre);
-    if !spread.is_finite() || spread < 0.001 {
-        return 0;
-    }
-    let width = 3.5 * spread / (n as f64).powf(1.0 / 3.0);
-    if width <= 0.0 {
-        return 0;
-    }
-    ((max - min) / width).ceil() as usize
-}
 
 /// How far the distances between successive points of a two-dimensional
 /// embedding are from an exponential distribution.
@@ -367,7 +356,7 @@ fn scott_bins(values: &[f64], centre: f64, min: f64, max: f64) -> usize {
 /// mean absolute gap between that histogram and an exponential with the
 /// same mean.
 ///
-/// `NaN` for fewer than four points or when no usable `τ` exists. `distances`
+/// `NaN` for fewer than three points or when no usable `τ` exists. `distances`
 /// is scratch.
 pub(crate) fn embedding_distance_fit(
     x: &[f64],
@@ -375,7 +364,7 @@ pub(crate) fn embedding_distance_fit(
     distances: &mut Vec<f64>,
 ) -> f64 {
     let size = x.len();
-    if size < 4 {
+    if size < 3 || first_zero == 0 {
         return f64::NAN;
     }
     let tau = if first_zero as f64 > size as f64 / 10.0 {
@@ -383,7 +372,7 @@ pub(crate) fn embedding_distance_fit(
     } else {
         first_zero
     };
-    if tau == 0 || size <= tau + 1 {
+    if size <= tau + 1 {
         return f64::NAN;
     }
     let count = size - tau - 1;
@@ -396,11 +385,11 @@ pub(crate) fn embedding_distance_fit(
         (dx * dx + dy * dy).sqrt()
     }));
     debug_assert_eq!(distances.len(), count);
-    let distances = distances.as_slice();
+
     // Distances are never negative, so their range can start from zero and
     // infinity. A NaN compares false and is caught by the flag instead.
     let (mut min, mut max, mut any_nan) = (f64::INFINITY, 0.0f64, false);
-    for &d in distances {
+    for &d in distances.iter() {
         any_nan |= d.is_nan();
         min = if d < min { d } else { min };
         max = if d > max && d.is_finite() { d } else { max };
@@ -414,21 +403,31 @@ pub(crate) fn embedding_distance_fit(
     }
 
     let rate = mean(distances);
-    let bins = scott_bins(distances, rate, min, max);
-    if bins == 0 {
-        return 0.0;
+    let range = max - min;
+    if range <= 1e-12 * max {
+        return f64::NAN;
     }
-    let width = (max - min) / bins as f64;
+    let iqr = super::order::iqr(distances);
+    let n = count as f64;
+    let sturges = n.log2().ceil() as usize + 1;
+    let fd = if iqr > 1e-12 * max {
+        (range / (2.0 * iqr * n.powf(-1.0 / 3.0))).ceil() as usize
+    } else {
+        0
+    };
+    let bins = sturges.max(fd).min(count);
+    let width = range / bins as f64;
     let mut counts = vec![0u32; bins];
-    for &d in distances {
-        let bin = if width <= 0.0 {
-            0
-        } else {
-            (((d - min) / width) as usize).min(bins - 1)
-        };
-        counts[bin] += 1;
+    for &d in distances.iter() {
+        counts[super::scan::bin_index(d, min, width, bins)] += 1;
     }
-    let edge = |i: usize| i as f64 * width + min;
+    let edge = |i: usize| {
+        if i == bins {
+            max + 1e-6 * width
+        } else {
+            min + i as f64 * width - 1e-6 * width
+        }
+    };
     let gap: f64 = counts
         .iter()
         .enumerate()
@@ -436,7 +435,7 @@ pub(crate) fn embedding_distance_fit(
             let centre = (edge(i) + edge(i + 1)) * 0.5;
             let expected = (-centre / rate).exp() / rate;
             let expected = if expected < 0.0 { 0.0 } else { expected };
-            (in_bin as f64 / count as f64 - expected).abs()
+            (in_bin as f64 / (n * (edge(i + 1) - edge(i))) - expected).abs()
         })
         .sum();
     gap / bins as f64
@@ -467,7 +466,7 @@ mod tests {
 
     fn zscore(x: &[f64]) -> Vec<f64> {
         let m = mean(x);
-        let sd = sample_std_about(x.iter().copied(), m);
+        let sd = super::super::scan::sample_std_about(x.iter().copied(), m);
         x.iter().map(|v| (v - m) / sd).collect()
     }
 
@@ -510,8 +509,8 @@ mod tests {
         // Crosses between lag 1 (0.5) and lag 2 (0.25).
         let want = 1.0 + (0.5 - level) / 0.25;
         assert!((decay_time(&acf) - want).abs() < 1e-15);
-        assert_eq!(decay_time(&[1.0, 0.9, 0.8, 0.7]), 4.0);
-        assert!(decay_time(&[1.0, 0.1]).is_nan());
+        assert_eq!(decay_time(&[1.0, 0.9, 0.8, 0.7]), 3.0);
+        assert_eq!(decay_time(&[1.0, 0.1]), (1.0 - level) / 0.9);
     }
 
     #[test]
@@ -683,19 +682,19 @@ mod tests {
         // A clear minimum and a clear absence of one.
         assert_eq!(
             first_interior_minimum_checked(&[0.5, 0.2, 0.6, 0.7]),
-            Some(1)
+            Some(2)
         );
         assert_eq!(
             first_interior_minimum_checked(&[0.1, 0.2, 0.3, 0.4]),
             Some(4)
         );
-        assert_eq!(first_interior_minimum(&[0.5, 0.2, 0.6, 0.7]), 1);
+        assert_eq!(first_interior_minimum(&[0.5, 0.2, 0.6, 0.7]), 2);
         assert_eq!(first_interior_minimum(&[0.1, 0.2, 0.3, 0.4]), 4);
     }
 
     /// First lag at which the autocovariance of the first differences of
     /// `x` is zero or negative, by direct summation.
-    fn difference_first_nonpositive_by_summing(x: &[f64]) -> usize {
+    fn difference_first_nonpositive_by_summing(x: &[f64]) -> f64 {
         let d: Vec<f64> = x.windows(2).map(|w| w[1] - w[0]).collect();
         let m = mean(&d);
         let covariance = |lag: usize| -> f64 {
@@ -703,9 +702,15 @@ mod tests {
                 .map(|t| (d[t] - m) * (d[t + lag] - m))
                 .sum()
         };
-        (1..d.len())
-            .find(|&lag| covariance(lag) <= 0.0)
-            .unwrap_or(d.len())
+        let mut prev: f64 = covariance(0);
+        for lag in 1..d.len() {
+            let current: f64 = covariance(lag);
+            if current < 0.0 {
+                return lag as f64 - 1.0 + prev / (prev - current);
+            }
+            prev = current;
+        }
+        (d.len() - 1) as f64
     }
 
     /// Runs both routes to the first zero of the differences' ACF. Asserts
@@ -717,11 +722,10 @@ mod tests {
         let by_fft = first_nonpositive_by_fft(&mut Fft::new(), &diffs, &mut Vec::new());
         match difference_first_nonpositive(x, &acf, scale, mean(x)) {
             Some(fast) => {
-                assert_eq!(fast, by_fft, "{label}: fast route vs transform");
-                assert_eq!(
-                    fast,
-                    difference_first_nonpositive_by_summing(x),
-                    "{label}: fast route vs direct sums"
+                assert!((fast - by_fft).abs() < 1e-6, "{label}: {fast} vs {by_fft}");
+                assert!(
+                    (fast - difference_first_nonpositive_by_summing(x)).abs() < 1e-6,
+                    "{label}: direct sums"
                 );
                 true
             }
@@ -805,7 +809,7 @@ mod tests {
     fn embedding_fit_guards() {
         let mut scratch = Vec::new();
         let x = zscore(&gauss(100, 3));
-        assert!(embedding_distance_fit(&x[..3], 1, &mut scratch).is_nan());
+        assert!(embedding_distance_fit(&x[..3], 1, &mut scratch).is_finite());
         assert!(embedding_distance_fit(&x, 0, &mut scratch).is_nan());
         // A first zero beyond a tenth of the length is capped, so these agree.
         assert!(same(
@@ -815,9 +819,9 @@ mod tests {
         let value = embedding_distance_fit(&x, 1, &mut scratch);
         assert!(value.is_finite() && value > 0.0);
         // Too short for the cap to leave a lag.
-        assert!(embedding_distance_fit(&x[..9], 5, &mut scratch).is_nan());
+        assert!(embedding_distance_fit(&x[..9], 5, &mut scratch).is_finite());
         // Evenly spaced points are all the same distance apart.
         let line: Vec<f64> = (0..40).map(|i| i as f64).collect();
-        assert_eq!(embedding_distance_fit(&line, 2, &mut scratch), 0.0);
+        assert!(embedding_distance_fit(&line, 2, &mut scratch).is_nan());
     }
 }

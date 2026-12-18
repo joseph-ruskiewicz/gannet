@@ -9,6 +9,10 @@ pip install gannet-ts            # NumPy functions
 pip install "gannet-ts[polars]"  # plus Polars expressions
 ```
 
+**Upgrading to 0.1.3** changes catch22 and catch24 to match catch22 v1.0.
+Recompute saved feature vectors and check column names and ordering before
+using models trained with earlier releases. See the [migration notes](https://gannet-ts.dev/catch22.html#parity).
+
 Forecasting models, backtesting, transforms, decompositions,
 statistical tests, metrics, and catch22 features. Every function takes
 a plain array, and almost all of them are also Polars expressions.

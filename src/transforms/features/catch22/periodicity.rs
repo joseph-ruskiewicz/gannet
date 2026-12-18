@@ -98,11 +98,8 @@ fn max_lag(size: usize) -> usize {
 }
 
 /// The peak search. `autocovariance(lag)` is the mean lagged product of the
-/// `size` residuals at `lag`. Returns one less than the lag of the first
+/// `size` residuals at `lag`. Returns the lag of the first
 /// qualifying peak, or 0 if there is none.
-///
-/// The reference stores lag 1 at index 0 and reports the index of the peak,
-/// so a series with period `p` scores `p − 1`. This keeps that convention.
 fn first_peak(size: usize, autocovariance: impl Fn(usize) -> f64) -> f64 {
     let lags = max_lag(size);
     if size < TERMS || lags < 3 {
@@ -121,7 +118,7 @@ fn first_peak(size: usize, autocovariance: impl Fn(usize) -> f64) -> f64 {
         {
             let too_low = here - floor < MIN_RISE || here < 0.0;
             if !too_low {
-                return (lag - 1) as f64;
+                return lag as f64;
             }
         }
         (before, here) = (here, after);
@@ -146,7 +143,7 @@ fn transform_len(need: usize) -> usize {
 }
 
 /// Wang's periodicity measure of a series, given what is left of it after
-/// [`detrend_into`]: one less than the lag of the first qualifying peak (see
+/// [`detrend_into`]: the lag of the first qualifying peak (see
 /// [`first_peak`]), or 0 if no lag qualifies.
 ///
 /// `power` is scratch for the transform.
@@ -238,9 +235,8 @@ mod tests {
         }
         // 30 points search lags 1..=10.
         // A trough at lag 3, then a peak at lag 5 that clears it by enough.
-        // The result is one less than the lag.
         let found = [0.5, 0.3, 0.1, 0.3, 0.6, 0.2, 0.1, 0.0, 0.0, 0.0];
-        assert_eq!(first_peak(30, lookup(&found)), 4.0);
+        assert_eq!(first_peak(30, lookup(&found)), 5.0);
         // A peak with no trough before it does not count.
         let early = [0.1, 0.5, 0.4, 0.3, 0.2, 0.1, 0.0, -0.1, -0.2, -0.3];
         assert_eq!(first_peak(30, lookup(&early)), 0.0);
@@ -249,19 +245,19 @@ mod tests {
         assert_eq!(first_peak(30, lookup(&shallow)), 0.0);
         // A negative peak is skipped, and a later good one is taken.
         let negative = [0.0, -0.5, -0.9, -0.1, -0.6, -0.9, 0.4, 0.1, 0.0, 0.0];
-        assert_eq!(first_peak(30, lookup(&negative)), 6.0);
+        assert_eq!(first_peak(30, lookup(&negative)), 7.0);
         // Too short to search.
         assert_eq!(first_peak(4, |_| 1.0), 0.0);
         assert_eq!(first_peak(6, |_| 1.0), 0.0);
     }
 
     #[test]
-    fn a_sine_reports_one_less_than_its_period() {
+    fn a_sine_reports_its_period() {
         for period in [8usize, 20, 37] {
             let x: Vec<f64> = (0..600)
                 .map(|i| (std::f64::consts::TAU * i as f64 / period as f64).sin())
                 .collect();
-            assert_eq!(periodicity(&x), (period - 1) as f64);
+            assert_eq!(periodicity(&x), period as f64);
         }
     }
 

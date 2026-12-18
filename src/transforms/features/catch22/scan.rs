@@ -53,7 +53,6 @@ pub(crate) struct Summary {
     pub(crate) max: f64,
 }
 
-#[cfg(test)]
 impl Summary {
     /// Summary of a series with at least one finite value.
     pub(crate) fn of(x: &[f64]) -> Option<Self> {
@@ -72,19 +71,19 @@ impl Summary {
 pub(crate) fn bin_index(v: f64, lo: f64, width: f64, bins: usize) -> usize {
     // The cast truncates toward zero and saturates, so a negative quotient
     // or a NaN gives bin 0 and an overflow gives the last bin.
-    (((v - lo) / width) as usize).min(bins - 1)
+    (((v - lo) / width + 1e-6) as usize).min(bins - 1)
 }
 
 /// Centre of the fullest bin, averaged over ties.
 pub(crate) fn fullest_bin_centre(counts: &[u32], lo: f64, width: f64) -> f64 {
     let top = counts.iter().copied().max().unwrap_or(0);
-    let (sum, tied) = counts
-        .iter()
-        .enumerate()
-        .filter(|&(_, &c)| c == top)
-        .fold((0.0, 0u32), |(sum, tied), (i, _)| {
-            (sum + (lo + width * (i as f64 + 0.5)), tied + 1)
-        });
+    let (sum, tied) = counts.iter().enumerate().filter(|&(_, &c)| c == top).fold(
+        (0.0, 0u32),
+        |(sum, tied), (i, _)| {
+            let adjustment = if i + 1 == counts.len() { 0.0 } else { 1e-6 };
+            (sum + (lo + width * (i as f64 + 0.5 - adjustment)), tied + 1)
+        },
+    );
     sum / tied as f64
 }
 
@@ -104,8 +103,6 @@ pub(crate) fn histogram_mode(x: &[f64], bins: usize, min: f64, max: f64) -> f64 
 
 const AMI_LAG: usize = 2;
 const AMI_BINS: usize = 5;
-/// The mutual-information histogram reaches this far past the extremes.
-const AMI_MARGIN: f64 = 0.1;
 
 /// Counts of `(bin of x[t], bin of x[t + 2])` over five equal-width bins
 /// spanning a little more than the range of the series.
@@ -134,20 +131,22 @@ fn mutual_information(joint: &JointCounts) -> f64 {
             }
         }
     }
-    information
+    let occupied = |v: &[u32]| v.iter().filter(|&&n| n > 0).count() as f64;
+    let cells = joint.iter().map(|row| occupied(row)).sum::<f64>();
+    information - (cells - occupied(&rows) - occupied(&cols) + 1.0) / (2.0 * pairs)
 }
 
 /// Histogram mutual information between the series and itself two steps
 /// later.
 pub(crate) fn lag2_mutual_information(x: &[f64], min: f64, max: f64) -> f64 {
-    if x.len() <= AMI_LAG + 1 {
+    if x.len() <= AMI_LAG {
         return f64::NAN;
     }
     if max - min == 0.0 {
         return 0.0;
     }
-    let lo = min - AMI_MARGIN;
-    let width = (max + AMI_MARGIN - lo) / AMI_BINS as f64;
+    let lo = min;
+    let width = (max - lo) / AMI_BINS as f64;
     let mut joint = JointCounts::default();
     let mut recent = [0usize; AMI_LAG];
     for (i, &v) in x.iter().enumerate() {
@@ -175,52 +174,28 @@ pub(crate) fn difference_stats(x: &[f64]) -> (f64, f64) {
     (cubes / steps, jumps as f64 / steps)
 }
 
-/// The catch22 "longest stretch": the largest gap between consecutive
-/// positions that end a stretch. The first stretch is measured from position
-/// zero and the last position always ends one.
-///
-/// This is one less than a run length for every run but the first, and the
-/// reference defines the feature this way.
-#[inline(always)]
-fn longest_stretch(ends: impl ExactSizeIterator<Item = bool>) -> usize {
-    let final_position = ends.len().wrapping_sub(1);
-    let (mut last, mut longest) = (0usize, 0usize);
-    for (i, ends_here) in ends.enumerate() {
-        let ends_here = ends_here | (i == final_position);
-        // Written as selects so that a noisy series costs no mispredictions.
-        let gap = i - last;
-        longest = if ends_here && gap > longest {
-            gap
-        } else {
-            longest
-        };
-        last = if ends_here { i } else { last };
-    }
-    longest
+fn longest_stretch(inside: impl Iterator<Item = bool>) -> usize {
+    let mut current = 0;
+    inside
+        .map(|yes| {
+            current = if yes { current + 1 } else { 0 };
+            current
+        })
+        .max()
+        .unwrap_or(0)
 }
 
-/// Longest stretch above `mean`, ignoring the last point. `NaN` for fewer
-/// than two points.
 pub(crate) fn longest_stretch_above(x: &[f64], mean: f64) -> f64 {
-    if x.len() < 2 {
-        return f64::NAN;
-    }
-    let above = x[..x.len() - 1].iter().map(|&v| v - mean > 0.0);
-    longest_stretch(above.map(|above| !above)) as f64
+    longest_stretch(x.iter().map(|&v| v > mean)) as f64
 }
 
-/// Longest stretch of consecutive decreases. `NaN` for fewer than two
-/// points.
 pub(crate) fn longest_stretch_decreasing(x: &[f64]) -> f64 {
     if x.len() < 2 {
         return f64::NAN;
     }
-    let falls = x.windows(2).map(|w| w[1] - w[0] < 0.0);
-    longest_stretch(falls.map(|falls| !falls)) as f64
+    longest_stretch(x.windows(2).map(|w| w[1] <= w[0])) as f64
 }
 
-/// Sample standard deviation of the errors made by forecasting each point as
-/// the mean of the three before it. `NaN` for fewer than five points.
 pub(crate) fn mean3_forecast_error(x: &[f64]) -> f64 {
     const WINDOW: usize = 3;
     if x.len() <= WINDOW + 1 {
@@ -258,29 +233,24 @@ pub(crate) fn scan(x: &[f64], summary: Summary) -> Scan {
     let (trev, high_fluctuation) = difference_stats(x);
 
     let (mode5, mode10, ami2) = if span == 0.0 {
-        let ami2 = if x.len() <= AMI_LAG + 1 {
-            f64::NAN
-        } else {
-            0.0
-        };
+        let ami2 = if x.len() <= AMI_LAG { f64::NAN } else { 0.0 };
         (0.0, 0.0, ami2)
     } else {
         let (width5, width10) = (span / 5.0, span / 10.0);
         let (mut counts5, mut counts10) = ([0u32; 5], [0u32; 10]);
-        let ami_lo = min - AMI_MARGIN;
-        let ami_width = (max + AMI_MARGIN - ami_lo) / AMI_BINS as f64;
         let mut joint = JointCounts::default();
         let mut recent = [0usize; AMI_LAG];
         for (i, &v) in x.iter().enumerate() {
-            counts5[bin_index(v, min, width5, 5)] += 1;
+            let bin = bin_index(v, min, width5, 5);
+            counts5[bin] += 1;
             counts10[bin_index(v, min, width10, 10)] += 1;
-            let bin = bin_index(v, ami_lo, ami_width, AMI_BINS);
+
             if i >= AMI_LAG {
                 joint[recent[i % AMI_LAG]][bin] += 1;
             }
             recent[i % AMI_LAG] = bin;
         }
-        let ami2 = if x.len() <= AMI_LAG + 1 {
+        let ami2 = if x.len() <= AMI_LAG {
             f64::NAN
         } else {
             mutual_information(&joint)
@@ -366,40 +336,39 @@ mod tests {
     fn mode_averages_tied_bins() {
         // Two values in the first bin and two in the last of five.
         let x = [0.0, 0.1, 9.9, 10.0, 5.0];
-        assert_eq!(histogram_mode(&x, 5, 0.0, 10.0), 5.0);
+        assert!((histogram_mode(&x, 5, 0.0, 10.0) - 4.999999).abs() < 1e-12);
         // A flat series has no mode to speak of.
         assert_eq!(histogram_mode(&[2.0; 6], 5, 2.0, 2.0), 0.0);
     }
 
     #[test]
     fn stretches_follow_the_reference_definition() {
-        // Above the mean at positions 1..=4; the last point is ignored.
+        // Above the mean at positions 1..=4.
         let x = [0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0];
         let m = mean(&x);
-        // Stretch ends at 0 and at 5: the gap is 5.
-        assert_eq!(longest_stretch_above(&x, m), 5.0);
+        assert_eq!(longest_stretch_above(&x, m), 4.0);
         // Decreases at steps 2, 3, 4; steps 1 and 5 end stretches.
         let y = [0.0, 5.0, 4.0, 3.0, 2.0, 6.0, 7.0];
-        assert_eq!(longest_stretch_decreasing(&y), 4.0);
+        assert_eq!(longest_stretch_decreasing(&y), 3.0);
         // The final position ends a stretch even when nothing else does.
         let rising_then_flat = [3.0, 2.0, 1.0, 0.0];
-        assert_eq!(longest_stretch_decreasing(&rising_then_flat), 2.0);
-        assert!(longest_stretch_above(&[1.0], 1.0).is_nan());
+        assert_eq!(longest_stretch_decreasing(&rising_then_flat), 3.0);
+        assert_eq!(longest_stretch_above(&[1.0], 1.0), 0.0);
         assert!(longest_stretch_decreasing(&[1.0],).is_nan());
         assert_eq!(longest_stretch_decreasing(&[1.0, 2.0]), 0.0);
     }
 
     #[test]
-    fn a_copy_and_an_anti_copy_both_carry_one_bit() {
+    fn lag_two_information_includes_finite_sample_correction() {
         // Period two: x[t + 2] == x[t].
         let alternating: Vec<f64> = (0..200).map(|i| (i % 2) as f64).collect();
         let ami = lag2_mutual_information(&alternating, 0.0, 1.0);
-        assert!((ami - 2f64.ln()).abs() < 1e-12, "{ami}");
+        assert!((ami - 2f64.ln() - 0.5 / 198.0).abs() < 1e-12, "{ami}");
         // Blocks of two: x[t + 2] is always the other value.
         let blocks: Vec<f64> = (0..202).map(|i| ((i / 2) % 2) as f64).collect();
         let ami = lag2_mutual_information(&blocks, 0.0, 1.0);
-        assert!((ami - 2f64.ln()).abs() < 1e-12, "{ami}");
-        assert!(lag2_mutual_information(&[1.0, 2.0, 3.0], 1.0, 3.0).is_nan());
+        assert!((ami - 2f64.ln() - 0.5 / 200.0).abs() < 1e-12, "{ami}");
+        assert_eq!(lag2_mutual_information(&[1.0, 2.0, 3.0], 1.0, 3.0), 0.0);
         assert_eq!(lag2_mutual_information(&[1.0; 8], 1.0, 1.0), 0.0);
     }
 

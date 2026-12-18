@@ -641,8 +641,9 @@ def catch22(
     y: ArrayLike, *, short_names: bool = False, features: Iterable[str] | None = None
 ) -> dict[str, float]:
     """The 22 canonical time-series features of Lubba et al. (2019), by
-    name. Matches ``pycatch22``. ``short_names`` uses its short
-    names.
+    name in catch22 v1.0 order. Set ``short_names`` for the short names.
+    Undefined features of finite inputs use the v1.0 default masks.
+    Empty series or any non-finite observation give all NaNs.
 
     ``features`` computes only the ones named, by long or short name,
     and skips the work the others need. The names of the two catch24

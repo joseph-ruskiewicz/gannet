@@ -4,7 +4,7 @@
 (12 threads), rustc 1.100, Python 3.12. Reference libraries:
 NumPy 2.4.4, SciPy 1.17.1, pandas 2.3.3, statsmodels 0.14.6,
 scikit-learn 1.10.0, statsforecast 2.1.1, pmdarima 2.1.1, arch 9.0.0,
-pycatch22 0.4.5, Polars 2.2.0.</p>
+pycatch22 1.0.2, Polars 2.2.0.</p>
 <p>Both sides build each series from the same integer generator, so they
 time the same data. To reproduce:</p>
 <pre><code class="language-sh">cargo run --release --all-features --example bench_stats &gt; gannet.tsv
@@ -14,7 +14,7 @@ cargo run --release --all-features --example bench_catch22
 python3 tests/golden/bench_catch22_pycatch22.py
 </code></pre>
 <h2 id="what-got-faster"><a class="header" href="#what-got-faster">What got faster</a></h2>
-<p>Before and after the December 2026 performance pass, same machine.</p>
+<p>Historical timings from the December 2026 performance pass, before the catch22 v1.0 migration. See the <a href="#catch24-against-pycatch22">current catch24 results</a> below.</p>
 <div class="table-wrapper"><table><thead><tr><th>Operation</th><th style="text-align: right">n</th><th style="text-align: right">before</th><th style="text-align: right">after</th><th style="text-align: right">speedup</th></tr></thead><tbody>
 <tr><td><code>adf</code></td><td style="text-align: right">1 000</td><td style="text-align: right">3.63</td><td style="text-align: right">0.038</td><td style="text-align: right">96×</td></tr>
 <tr><td><code>adf</code></td><td style="text-align: right">100 000</td><td style="text-align: right">7 492</td><td style="text-align: right">4.4</td><td style="text-align: right">1 700×</td></tr>
@@ -219,21 +219,16 @@ library, not a search over model forms.</li>
 <li><code>difference</code> and <code>forward_fill</code> are memory-bound. They tie with
 NumPy and pandas.</li>
 </ul>
-<h2 id="catch24-against-pycatch22"><a class="header" href="#catch24-against-pycatch22">catch24 against pycatch22</a></h2>
-<p>Same Gaussian series on both sides.</p>
-<div class="table-wrapper"><table><thead><tr><th style="text-align: right">n</th><th style="text-align: right">gannet <code>catch24</code></th><th style="text-align: right">pycatch22</th><th style="text-align: right">gannet is</th></tr></thead><tbody>
-<tr><td style="text-align: right">200</td><td style="text-align: right">0.025</td><td style="text-align: right">0.421</td><td style="text-align: right">17× faster</td></tr>
-<tr><td style="text-align: right">1 000</td><td style="text-align: right">0.100</td><td style="text-align: right">2.43</td><td style="text-align: right">24× faster</td></tr>
-<tr><td style="text-align: right">5 000</td><td style="text-align: right">0.208</td><td style="text-align: right">26.9</td><td style="text-align: right">129× faster</td></tr>
-<tr><td style="text-align: right">20 000</td><td style="text-align: right">0.615</td><td style="text-align: right">205</td><td style="text-align: right">333× faster</td></tr>
-<tr><td style="text-align: right">50 000</td><td style="text-align: right">1.32</td><td style="text-align: right">863</td><td style="text-align: right">655× faster</td></tr>
-<tr><td style="text-align: right">100 000</td><td style="text-align: right">2.69</td><td style="text-align: right">2 975</td><td style="text-align: right">1 106× faster</td></tr>
-</tbody></table>
-</div>
-<p>pycatch22 wraps the reference C code, whose cost grows faster than
-linearly in <code>n</code>. gannet's stays close to linear. For many series,
-<code>catch24_batch</code> runs 5 000 series of length 200 in 20 ms and 50 series
-of length 100 000 in 100 ms.</p>
+<h2 id="catch24-against-pycatch22"><a class="header" href="#catch24-against-pycatch22">catch24 against pycatch22 1.0.2</a></h2>
+<p>Median milliseconds per catch24 call on Gaussian samples. The Rust and Python drivers generate independent series of the same lengths. For identical inputs and API boundaries, see the <a href="./catch22.html#speed">catch22 v1.0 benchmarks</a>.</p>
+<div class="table-wrapper"><table><thead><tr><th>Samples</th><th>Rust catch24 (ms)</th><th>pycatch22 1.0.2 (ms)</th><th>Speedup</th></tr></thead><tbody>
+<tr><td>200</td><td>0.0248</td><td>0.185</td><td>7.5×</td></tr>
+<tr><td>1,000</td><td>0.1186</td><td>1.169</td><td>9.9×</td></tr>
+<tr><td>5,000</td><td>0.2492</td><td>8.436</td><td>33.9×</td></tr>
+<tr><td>20,000</td><td>0.9329</td><td>36.409</td><td>39.0×</td></tr>
+<tr><td>50,000</td><td>2.1180</td><td>87.979</td><td>41.5×</td></tr>
+<tr><td>100,000</td><td>4.3377</td><td>168.850</td><td>38.9×</td></tr>
+</tbody></table></div>
 <h2 id="what-the-bindings-cost"><a class="header" href="#what-the-bindings-cost">What the bindings cost</a></h2>
 <p>The same call three ways: from Rust, through the NumPy binding
 (<code>gannet_ts</code>), and as a Polars expression (<code>gannet_ts.polars</code>), with

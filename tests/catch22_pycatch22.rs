@@ -71,6 +71,7 @@ fn assert_matches_pycatch22(name: &str, rel_tol: f64, abs_tol: f64) {
         .copied()
         .collect();
 
+    assert_eq!(our_names, g.names, "catch24 order for {name}");
     let mut failures: Vec<String> = Vec::new();
     for (feature_name, ours_v) in our_names.iter().zip(ours.iter().copied()) {
         let ref_v = ref_values
@@ -123,10 +124,7 @@ fn matches_pycatch22_normal_seed1234() {
 
 // --- Edge cases ----------------------------------------------------------------
 
-/// Constant input (std == 0). pycatch22 returns NaN for 19 of the 22
-/// catch22 features and finite zeros for the remaining three plus the
-/// catch24 extras (DN_Mean=3.0, DN_Spread_Std=0.0). Verifies our NaN
-/// fallbacks line up with the reference, not just the finite values.
+/// A constant input exercises every v1.0 mask.
 #[test]
 fn matches_pycatch22_constant_input() {
     assert_matches_pycatch22("constant_n200", 1e-6, 1e-9);
@@ -167,10 +165,7 @@ fn matches_pycatch22_large_n10000() {
 // --- Short-name round-trip -----------------------------------------------------
 
 /// CATCH22_SHORT_NAMES (and the catch24 extras' short names) must match
-/// pycatch22's `short_names=True` output index-for-index. pycatch22's
-/// mapping has known oddities (e.g. `centroid_freq` and `low_freq_power`
-/// swapped relative to the long names) — this pins ours against the
-/// canonical source so we can't drift away later.
+/// pycatch22 v1.0 short names in canonical order.
 #[test]
 fn short_names_match_pycatch22() {
     let g = load("normal_n200_seed0_shortnames");

@@ -134,44 +134,122 @@ fn transition_counts(
 
 /// Entropy, in nats, of the distribution of consecutive pairs of symbols
 /// when the series is coarse-grained into three equally filled groups.
-/// `NaN` for fewer than three points.
+/// `NaN` for fewer than two points.
 ///
 /// `scratch` is reused for a copy of the series.
 pub(crate) fn pair_entropy(x: &[f64], scratch: &mut Vec<f64>) -> f64 {
-    if x.len() < 3 {
+    if x.len() < 2 {
         return f64::NAN;
     }
     scratch.clear();
     scratch.extend_from_slice(x);
     let edges = tercile_edges(scratch);
     let pairs = (x.len() - 1) as f64;
-    transition_counts(x.iter().copied(), &edges)
-        .iter()
-        .flatten()
-        .map(|&count| count as f64 / pairs)
-        .filter(|&p| p > 0.0)
-        .fold(0.0, |entropy, p| entropy + -p * p.ln())
+    let counts = transition_counts(x.iter().copied(), &edges);
+    let occupied = counts.iter().flatten().filter(|&&n| n > 0).count();
+    // Miller–Madow with two fixed three-symbol marginals.
+    let correction = occupied.saturating_sub(5) as f64 / (2.0 * pairs);
+    correction
+        + counts
+            .iter()
+            .flatten()
+            .map(|&count| count as f64 / pairs)
+            .filter(|&p| p > 0.0)
+            .fold(0.0, |entropy, p| entropy + -p * p.ln())
+}
+
+/// Relative bandwidth 1/q, ten lobes per side and a Kaiser window (β=5).
+/// Normalize once, then convolve only at retained sample positions.
+fn resample(x: &[f64], q: usize) -> Vec<f64> {
+    fn i0(t: f64) -> f64 {
+        let (mut term, mut sum) = (1.0, 1.0);
+        for k in 1..=32 {
+            term *= (t / 2.0).powi(2) / (k * k) as f64;
+            sum += term;
+            if term < sum * 1e-17 {
+                break;
+            }
+        }
+        sum
+    }
+    let radius = 10 * q;
+    let peak = i0(5.0);
+    let mut weights: Vec<_> = (0..=radius)
+        .map(|j| {
+            let u = std::f64::consts::PI * (j as f64 / q as f64);
+            let sinc = if j == 0 { 1.0 } else { u.sin() / u };
+            let r = j as f64 / radius as f64;
+            let window = i0(5.0 * (-r).mul_add(r, 1.0).sqrt()) / peak;
+            sinc / q as f64 * window
+        })
+        .collect();
+    // Keep the full filter's summation order. Rounding can break a tie
+    // at a tercile boundary on periodic data.
+    let norm = weights[1..].iter().rev().chain(&weights).sum::<f64>();
+    for tap in &mut weights {
+        *tap /= norm;
+    }
+    (0..x.len())
+        .step_by(q)
+        .map(|center| {
+            let start = center.saturating_sub(radius);
+            let end = (center + radius + 1).min(x.len());
+            let tail = end - (end - start) % 8;
+            let mut sum = (start..tail)
+                .map(|j| x[j] * weights[center.abs_diff(j)])
+                .sum::<f64>();
+            for j in tail..end {
+                sum = x[j].mul_add(weights[center.abs_diff(j)], sum);
+            }
+            sum
+        })
+        .collect()
+}
+
+/// Interquartile range with the same centered order statistics as terciles.
+pub(crate) fn iqr(values: &mut [f64]) -> f64 {
+    let mut quantile = |p| {
+        let pos = QuantilePosition::new(values.len(), p);
+        let [lo, hi] = pos.ranks();
+        let (left, v, _) = values.select_nth_unstable_by(hi, f64::total_cmp);
+        pos.value(|i| {
+            if i == hi {
+                *v
+            } else {
+                debug_assert_eq!(i, lo);
+                left.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            }
+        })
+    };
+    quantile(0.75) - quantile(0.25)
 }
 
 /// Spread of the transition probabilities between three equally filled
 /// groups, for the series sampled every `stride` points: the summed sample
 /// variance of each column of the 3 × 3 transition matrix.
 ///
-/// `NaN` for fewer than three points, a stride of zero, or a stride that
-/// leaves fewer than two samples. `scratch` is reused for the samples.
+/// The stride is capped at N/50. A stride above one uses a low-pass filter.
+/// Returns `NaN` for fewer than two points or zero input stride. `scratch` is reused for the samples.
 pub(crate) fn transition_spread(x: &[f64], stride: usize, scratch: &mut Vec<f64>) -> f64 {
     let size = x.len();
-    if size < 3 || stride == 0 || stride >= size {
+    if size < 2 || stride == 0 {
         return f64::NAN;
     }
-    let samples = (size - 1) / stride + 1;
+    let q = stride.min(size / 50);
+    let filtered;
+    let values = if q > 1 {
+        filtered = resample(x, q);
+        filtered.as_slice()
+    } else {
+        x
+    };
+    let samples = values.len();
     scratch.clear();
-    scratch.extend(x.iter().step_by(stride));
-    debug_assert_eq!(scratch.len(), samples);
+    scratch.extend_from_slice(values);
     let edges = tercile_edges(scratch);
 
     let steps = (samples - 1) as f64;
-    let probability = transition_counts(x.iter().step_by(stride).copied(), &edges)
+    let probability = transition_counts(values.iter().copied(), &edges)
         .map(|row| row.map(|count| count as f64 / steps));
     (0..GROUPS)
         .map(|col| {
@@ -296,7 +374,7 @@ impl OutlierSweep {
 /// the extreme points sit late in the series.
 ///
 /// `peak` is the largest value of `sign · x` and `flat` says whether the
-/// series is constant. Returns `NaN` for fewer than four points, or for a
+/// series is constant. Returns `NaN` for fewer than two points, or for a
 /// series too long or too far from z-scored for the sweep's 32-bit indices,
 /// and 0 for a flat series or one whose `peak` is below the first step.
 pub(crate) fn outlier_timing(
@@ -307,7 +385,7 @@ pub(crate) fn outlier_timing(
     sweep: &mut OutlierSweep,
 ) -> f64 {
     let n = x.len();
-    if n < 4 {
+    if n < 2 {
         return f64::NAN;
     }
     if flat || !peak.is_finite() || peak < THRESHOLD_STEP {
@@ -533,7 +611,7 @@ mod tests {
         let cycle: Vec<f64> = (0..301).map(|i| (i % 3) as f64).collect();
         let h = pair_entropy(&cycle, &mut scratch);
         assert!((h - 3f64.ln()).abs() < 1e-12, "{h}");
-        assert!(pair_entropy(&[1.0, 2.0], &mut scratch).is_nan());
+        assert_eq!(pair_entropy(&[1.0, 2.0], &mut scratch), 0.0);
         // Independent draws approach the full ln 9.
         let h = pair_entropy(&noise(20_000, 9), &mut scratch);
         assert!((h - 9f64.ln()).abs() < 0.01, "{h}");
@@ -543,9 +621,12 @@ mod tests {
     fn transition_spread_guards_and_a_known_value() {
         let mut scratch = Vec::new();
         let x = noise(50, 2);
-        assert!(transition_spread(&x[..2], 1, &mut scratch).is_nan());
+        assert!((transition_spread(&x[..2], 1, &mut scratch) - 1.0 / 3.0).abs() < 1e-15);
         assert!(transition_spread(&x, 0, &mut scratch).is_nan());
-        assert!(transition_spread(&x, 50, &mut scratch).is_nan());
+        assert_eq!(
+            transition_spread(&x, 50, &mut scratch),
+            transition_spread(&x, 1, &mut scratch)
+        );
         // 0, 1, 2 repeating: every group moves to the next with certainty,
         // so each column holds one 1/3 and two zeros.
         let cycle: Vec<f64> = (0..301).map(|i| (i % 3) as f64).collect();
@@ -577,7 +658,7 @@ mod tests {
     /// scan of the series each time.
     fn outlier_timing_by_definition(x: &[f64], sign: f64) -> f64 {
         let n = x.len();
-        if n < 4 {
+        if n < 2 {
             return f64::NAN;
         }
         let signed: Vec<f64> = x.iter().map(|v| sign * v).collect();
