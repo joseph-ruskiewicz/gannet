@@ -192,7 +192,58 @@ alternatives = {}
 extra_series = {}
 
 
+# STL uses the catalog period. MSTL adds a second calendar cycle.
+STL_PERIODS = {
+    "yearly": (5, 10, "years"),
+    "monthly": (6, 12, "months"),
+    "quarterly": (2, 4, "quarters"),
+    "daily": (7, 365, "days"),
+    "weekly": (26, 52, "weeks"),
+    "half_hourly": (48, 336, "half-hour intervals"),
+}
+STL_DATA = {
+    d.name: d for d in gd.list_datasets() if d.frequency in STL_PERIODS
+}
+
+
+def stl_recipe(label, dataset):
+    if dataset == "tourism":
+        frequency, period = "quarterly", 4
+    else:
+        data = STL_DATA["co2" if dataset == "co2_12" else dataset]
+        frequency, period = data.frequency, data.period
+    short, long, unit = STL_PERIODS[frequency]
+    approximate = ""
+    if frequency == "yearly":
+        if dataset == "sunspots":
+            short, long = 11, 22
+        period = short if dataset == "sunspots" else long
+        approximate = " These are exploratory periods. Annual data have no fixed seasonal period."
+    elif frequency == "weekly":
+        period = 52
+        approximate = " A year is approximately 52 weeks."
+    if label == "MSTL trend":
+        periods = f"[{short}, {long}]"
+        return dict(
+            rust=f"mstl(&y, MstlOpts::new(&{periods}))?.trend",
+            python=f"gt.mstl(y, {periods}).trend",
+            expr=f"mstl(MstlOpts::new(&{periods}))",
+            plugin=f'gp.mstl("y", periods={periods})',
+            note=f"MSTL fits cycles of {short} and {long} {unit}." + approximate,
+        )
+    part = label.lower()
+    return dict(
+        rust=f"stl(&y, StlOpts::new({period}))?.{part}",
+        python=f"gt.stl(y, {period}).{part}",
+        expr=f"stl(StlOpts::new({period}))",
+        plugin=f'gp.stl("y", period={period})',
+        note=f"STL fits a cycle of {period} {unit}." + approximate,
+    )
+
+
 def choices(page, label, dataset):
+    if page == "stl":
+        return [name for name in STL_DATA if name != dataset] + ["co2_12", "tourism"]
     if page == "datasets":
         return ()
     if dataset == "demand":
@@ -254,7 +305,9 @@ def add(
     alternate=False,
 ):
     """A recipe pairs equivalent calls. Execute Python for the chart and verify both Polars paths."""
-    if dataset == "co2_12":
+    if dataset == "tourism":
+        source = gd.tourism().values.sum(axis=0)
+    elif dataset == "co2_12":
         source = gd.co2().values[:144]
     elif dataset == "orders":
         source = gd.intermittent_demand(90, seed=7).values
@@ -271,7 +324,15 @@ def add(
         else f"vec!{list(y.tolist())}"
     )
     pdata = f"gd.{dataset}().values" if source is None else f"np.array({y.tolist()})"
-    if dataset == "co2_12":
+    if dataset == "tourism":
+        rdata = """{
+        let trips = gannet::datasets::tourism();
+        (0..trips[0].values.len())
+            .map(|i| trips.iter().map(|row| row.values[i]).sum::<f64>())
+            .collect::<Vec<_>>()
+    }"""
+        pdata = "gd.tourism().values.sum(axis=0)"
+    elif dataset == "co2_12":
         rdata = "gannet::datasets::co2().values[..144].to_vec()"
         pdata = "gd.co2().values[:144]"
     elif dataset == "orders":
@@ -343,17 +404,17 @@ def add(
     pages.setdefault(page, []).append(item)
     options = alternatives[id(item)] = []
     for name in choices(page, label, dataset):
+        recipe = stl_recipe(label, name) if page == "stl" else dict(
+            rust=rust, python=python, expr=expr, plugin=plugin,
+            note=variant_note(note, name),
+        )
         variant = add(
             page,
             label,
-            rust,
-            python,
+            **recipe,
             dataset=name,
-            expr=expr,
-            plugin=plugin,
             setup=setup,
             plot=plot,
-            note=variant_note(note, name),
             axis=axis,
             field=field,
             module=module,
@@ -421,28 +482,18 @@ for f in ("forward_fill", "backward_fill", "linear_interpolate"):
 transform("smoothing", "LOESS", "loess", "0.3, 1", "0.3", "?")
 transform("smoothing", "Moving average", "sma", "12", "12")
 transform("smoothing", "Exponential smoothing", "ewma", "0.3", "0.3")
-for page, f, opt in [
-    ("stl", "stl", "StlOpts::new(12)"),
-    ("seasonal_decompose", "seasonal_decompose", "SeasonalDecomposeOpts::new(12)"),
-]:
-    for part in ("trend", "seasonal", "residual"):
-        add(
-            page,
-            part.capitalize(),
-            f"{f}(&y, {opt})?.{part}",
-            f"gt.{f}(y, 12).{part}",
-            expr=f"{f}({opt})",
-            plugin=f'gp.{f}("y", period=12)',
-            note=f"The {part} component of a 12-month decomposition.",
-        )
-add(
-    "stl",
-    "MSTL trend",
-    "mstl(&y, MstlOpts::new(&[6, 12]))?.trend",
-    "gt.mstl(y, [6, 12]).trend",
-    expr="mstl(MstlOpts::new(&[6, 12]))",
-    plugin='gp.mstl("y", periods=[6, 12])',
-)
+for part in ("trend", "seasonal", "residual"):
+    add("stl", part.capitalize(), **stl_recipe(part.capitalize(), "air_passengers"))
+    add(
+        "seasonal_decompose",
+        part.capitalize(),
+        f"seasonal_decompose(&y, SeasonalDecomposeOpts::new(12))?.{part}",
+        f"gt.seasonal_decompose(y, 12).{part}",
+        expr="seasonal_decompose(SeasonalDecomposeOpts::new(12))",
+        plugin='gp.seasonal_decompose("y", period=12)',
+        note=f"The {part} component of a 12-month decomposition.",
+    )
+add("stl", "MSTL trend", **stl_recipe("MSTL trend", "air_passengers"))
 
 
 def forecast(page, title, rs, py, **kw):

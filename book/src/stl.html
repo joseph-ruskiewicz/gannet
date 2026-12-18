@@ -1,5 +1,6 @@
 <h1 id="stl-cleveland-1990"><a class="header" href="#stl-cleveland-1990">STL decomposition</a></h1>
-<p class="intro">Separate trend, seasonal patterns and residuals from monthly observations.</p>
+<p class="intro">Separate trend, seasonal patterns and residuals. Choose a dataset to update the periods, charts and code.</p>
+<p>Try Victorian electricity demand to see daily and weekly cycles, or US consumption growth for a weaker pattern. The annual Nile, lynx and sunspot series have no fixed seasonal period. Use them to see what happens when you impose a cycle. A seasonal component alone doesn’t prove that a pattern repeats.</p>
 <p>Seasonal-Trend decomposition by LOESS. Splits a series <code>y</code> into three
 components:</p>
 <pre><code class="language-text">additive:        y[i] = trend[i] + seasonal[i] + residual[i]

@@ -41,6 +41,12 @@
       1956,
       4,
     ],
+    a10: ["Diabetes drug subsidies", "Monthly Australian subsidies in millions of AUD", 1991, 12, 6],
+    elecequip: ["Electrical equipment", "Monthly euro area production index, 2005 = 100", 1996, 12],
+    uschange: ["US consumption growth", "Quarterly change in US consumption (%)", 1970, 4],
+    tourism: ["Australian tourism", "Quarterly overnight trips in thousands, all regions and purposes", 1998, 4],
+    gasoline: ["US gasoline supply", "Weekly supply in millions of barrels per day", 1991, 52],
+    elecdemand: ["Victorian electricity demand", "Half-hourly electricity demand in GW, 2014", 2014, 48],
     bike_sharing: ["Bike rentals", "Daily rentals, 2011–2012", 2011, 365],
     old_faithful: [
       "Old Faithful",
@@ -77,8 +83,18 @@
         : Number(v.toPrecision(5)).toLocaleString("en-US", {
             maximumFractionDigits: 6,
           });
+  const demandMonth = new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" });
+  const demandTime = new Intl.DateTimeFormat("en-US", {
+    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+    hourCycle: "h23", timeZone: "UTC",
+  });
   const date = (data, i, short = false) => {
-    const [, , start, freq] = metadata[data];
+    const [, , start, freq, offset = 0] = metadata[data];
+    i += offset;
+    if (data === "elecdemand")
+      return (short ? demandMonth : demandTime).format(Date.UTC(start, 0, 1, 0, i * 30));
+    if (data === "gasoline")
+      return new Date(Date.UTC(start, 1, 2 + 7 * i)).toISOString().slice(0, short ? 4 : 10);
     if (!start) return String(i + 1);
     if (data === "bike_sharing") {
       const day = new Date(start, 0, i + 1);
@@ -695,7 +711,10 @@
       base = recipes[method.selectedIndex];
     }
     dataset.replaceChildren(
-      ...choices.map((id) => new Option(metadata[id][0], id)),
+      ...choices.map((id) => new Option(
+        metadata[id][0] + (id === "co2_12" && choices.includes("co2") ? " · 12 years" : ""),
+        id,
+      )),
     );
     dataset.value = name;
     status.textContent = "";

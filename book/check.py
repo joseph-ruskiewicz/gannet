@@ -166,6 +166,28 @@ for chapter in chapters:
             choices[r["label"]].append(name)
             for snippet in r["code"][2:]:
                 compile(snippet, chapter, "exec")
+    if chapter == "stl":
+        series = data["series"] | alternatives["series"]
+        for name, rows in {"air_passengers": items, **alternatives["pages"]["stl"]}.items():
+            assert [r["label"] for r in rows] == ["Trend", "Seasonal", "Residual", "MSTL trend"]
+            assert all(len(r["out"]) == len(series[name]) for r in rows)
+            for i, value in enumerate(series[name]):
+                # Each component is rounded independently to nine significant digits.
+                parts = [r["out"][i] for r in rows[:3]]
+                tolerance = 1e-8 * (abs(value) + sum(map(abs, parts)))
+                assert abs(sum(parts) - value) <= tolerance, (name, i)
+        for name, period, cycles in [
+            ("co2", 12, [6, 12]),
+            ("uschange", 4, [2, 4]),
+            ("bike_sharing", 7, [7, 365]),
+            ("gasoline", 52, [26, 52]),
+            ("elecdemand", 48, [48, 336]),
+        ]:
+            *components, mstl = alternatives["pages"]["stl"][name]
+            assert all(f"gt.stl(y, {period})" in r["code"][2] for r in components)
+            assert all(str(cycles) in code for code in mstl["code"])
+        for name in ("nile", "lynx", "sunspots"):
+            assert all("exploratory" in r["note"] for r in alternatives["pages"]["stl"][name])
     if chapter == "smoothing":
         assert 'id="strength"' in html
         for i, default in enumerate(items):
