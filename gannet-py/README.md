@@ -32,6 +32,21 @@ test = gt.adf(y)
 test.statistic, test.p_value, test.reject_unit_root
 ```
 
+### Irregular observations
+
+```python
+from gannet_ts import datasets, loess, loess_at
+
+d = datasets.co2_observed()
+fit = loess(d.values, 0.06, timestamps=d.timestamps)
+march_1964 = loess_at(d.values, 62, 0.06, timestamps=d.timestamps)
+```
+
+The same fields are available on `old_faithful()`, `online_retail()`,
+`bike_sharing_hourly()` and `irregular_sampling(120, seed=7)`. The generator
+also returns the noise-free signal as `d.truth`. Use strictly increasing
+numeric times. In Polars pass `timestamps="t"` after sorting within groups.
+
 ### Forecasts
 
 | Function | Model |

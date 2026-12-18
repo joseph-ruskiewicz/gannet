@@ -73,7 +73,7 @@ pub use scaler::{
     MinMaxScaler, OutputDistribution, QuantileTransformer, RobustScaler, StandardScaler,
     min_max_scale, quantile_transform, robust_scale, standardize,
 };
-pub use smoothing::{ewma, loess, loess_at, sma};
+pub use smoothing::{ewma, loess, loess_at, loess_timed, loess_timed_at, sma};
 
 /// Subtract the (finite-entry) mean from every value.
 ///

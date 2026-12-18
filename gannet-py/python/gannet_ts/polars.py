@@ -1138,6 +1138,16 @@ def ewma(
     return _transform(value, _spec.ewma(alpha, span, half_life), by, every)
 
 
+def _timed_loess(value, timestamps, span, degree, query=None):
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name="timed_loess",
+        args=[_expr(value), _expr(timestamps)],
+        kwargs={"span": float(span), "degree": int(degree), "query": query},
+        returns_scalar=query is not None,
+    )
+
+
 def loess(
     value: IntoExpr,
     span: float,
@@ -1145,9 +1155,13 @@ def loess(
     degree: int = 1,
     by: IntoExpr | None = None,
     every: str | None = None,
+    timestamps: IntoExpr | None = None,
 ) -> pl.Expr:
-    """LOESS smoother. ``span`` is the fraction of the points in each
-    local fit."""
+    """Use sorted numeric timestamps for elapsed-time smoothing within each group."""
+    if timestamps is not None:
+        if by is not None or every is not None:
+            raise ValueError("timestamps cannot be combined with by or every")
+        return _timed_loess(value, timestamps, span, degree)
     spec = _spec.transform("loess", span=float(span), degree=int(degree))
     return _transform(value, spec, by, every)
 
@@ -2109,8 +2123,12 @@ def quantiles(value: IntoExpr, qs: Iterable[float]) -> pl.Expr:
     return _numeric(value, "quantiles", qs=list(qs), resize=True)
 
 
-def loess_at(value: IntoExpr, x: float, span: float, degree: int = 1) -> pl.Expr:
-    """Evaluate LOESS at a fractional or integer observation index."""
+def loess_at(
+    value: IntoExpr, x: float, span: float, degree: int = 1, *, timestamps: IntoExpr | None = None
+) -> pl.Expr:
+    """Evaluate LOESS at x in timestamp units or, by default, row positions."""
+    if timestamps is not None:
+        return _timed_loess(value, timestamps, span, degree, float(x))
     return _numeric(value, "loess_at", x=x, span=span, degree=degree, scalar=True)
 
 

@@ -1,5 +1,8 @@
 //! Locally estimated scatterplot smoothing (LOESS).
 //!
+//! Use [`loess_timed`] or [`loess_timed_at`] for explicit numeric timestamps.
+//! The index-based functions assume equally spaced rows.
+//!
 //! For each output index `i`, takes the `span * n` nearest indices in the
 //! input, weights them with the tricube `w(d) = (1 - |d|^3)^3` of the
 //! distance from `i` (normalised by the furthest window point), and fits a
@@ -41,6 +44,91 @@ pub fn loess_at(y: &[f64], xq: f64, span: f64, degree: u8) -> Result<f64, LoessE
         .max(degree_us + 2)
         .min(n);
     Ok(local_poly_fit_at_xf64(y, xq, window, degree_us))
+}
+
+/// Smooth at the supplied observation times. Times must be finite and strictly
+/// increasing. Span selects a fraction of observations, not a fixed duration.
+/// Distances and the local polynomial use elapsed time. Ties favor earlier samples.
+pub fn loess_timed(
+    y: &[f64],
+    timestamps: &[f64],
+    span: f64,
+    degree: u8,
+) -> Result<Vec<f64>, LoessError> {
+    let k = timed_window(y, timestamps, span, degree)?;
+    let fit = |&q: &f64| timed_fit(y, timestamps, q, k, degree as usize);
+    Ok(if y.len() > 512 {
+        timestamps.par_iter().map(fit).collect()
+    } else {
+        timestamps.iter().map(fit).collect()
+    })
+}
+
+/// Evaluate timestamp-aware LOESS at a time in the same units as the observations.
+/// Queries outside the data extrapolate from the nearest boundary window.
+pub fn loess_timed_at(
+    y: &[f64],
+    timestamps: &[f64],
+    query: f64,
+    span: f64,
+    degree: u8,
+) -> Result<f64, LoessError> {
+    let k = timed_window(y, timestamps, span, degree)?;
+    if !(query - timestamps[0]).is_finite() || !(query - timestamps[y.len() - 1]).is_finite() {
+        return Err(LoessError::InvalidTimestamps);
+    }
+    Ok(timed_fit(y, timestamps, query, k, degree as usize))
+}
+
+fn timed_window(y: &[f64], t: &[f64], span: f64, degree: u8) -> Result<usize, LoessError> {
+    validate_loess_args(y, span, degree)?;
+    if t.len() != y.len() {
+        return Err(LoessError::LengthMismatch);
+    }
+    if !(t[t.len() - 1] - t[0]).is_finite()
+        || t.windows(2).any(|w| !w[0].is_finite() || w[0] >= w[1])
+    {
+        return Err(LoessError::InvalidTimestamps);
+    }
+    Ok(((span * y.len() as f64).ceil() as usize)
+        .max(degree as usize + 2)
+        .min(y.len()))
+}
+
+fn timed_fit(y: &[f64], t: &[f64], q: f64, k: usize, degree: usize) -> f64 {
+    if k == 1 {
+        return y[0];
+    }
+    // Slide right while the next point is closer than the left endpoint.
+    let (mut lo, mut end) = (0, t.len() - k);
+    while lo < end {
+        let mid = lo + (end - lo) / 2;
+        if q - t[mid] > t[mid + k] - q {
+            lo = mid + 1;
+        } else {
+            end = mid;
+        }
+    }
+    let hi = lo + k;
+    let radius = (q - t[lo]).abs().max((t[hi - 1] - q).abs());
+    // One mean local spacing beyond the last neighbor, as in the index smoother.
+    // Normalize before forming powers to keep seconds and milliseconds equivalent.
+    let width = 1.0 + (t[hi - 1] - t[lo]) / radius / (k - 1) as f64;
+    let near = lo + t[lo..hi].partition_point(|&x| x < q);
+    let nearest = if near == hi || (near > lo && q - t[near - 1] <= t[near] - q) {
+        near - 1
+    } else {
+        near
+    };
+    weighted_fit(
+        y,
+        lo..hi,
+        degree,
+        nearest,
+        |i| (t[i] - q) / radius,
+        width,
+        None,
+    )
 }
 
 // Internal helpers below are `pub(crate)` so `transforms::decomposition::stl` (Task 4)
@@ -105,11 +193,32 @@ pub(crate) fn local_poly_fit_at_xf64_weighted(
         left.max(right).max(1.0) + 1.0
     };
 
+    let nearest = xq.round().max(0.0).min((n - 1) as f64) as usize;
+    weighted_fit(
+        y,
+        lo..hi,
+        degree,
+        nearest,
+        |i| i as f64 - xq,
+        max_dist,
+        weights,
+    )
+}
+
+fn weighted_fit(
+    y: &[f64],
+    range: std::ops::Range<usize>,
+    degree: usize,
+    nearest: usize,
+    offset: impl Fn(usize) -> f64,
+    max_dist: f64,
+    weights: Option<&[f64]>,
+) -> f64 {
+    let (lo, hi) = (range.start, range.end);
     let m = degree + 1;
-    let nearest_idx = || -> usize { xq.round().max(0.0).min((n - 1) as f64) as usize };
 
     let tricube = |i: usize| -> f64 {
-        let d = (i as f64 - xq).abs() / max_dist;
+        let d = offset(i).abs() / max_dist;
         let w_tri = if d >= 1.0 {
             0.0
         } else {
@@ -130,11 +239,7 @@ pub(crate) fn local_poly_fit_at_xf64_weighted(
             wsum += w;
             wysum += w * yi;
         }
-        return if wsum > 0.0 {
-            wysum / wsum
-        } else {
-            y[nearest_idx()]
-        };
+        return if wsum > 0.0 { wysum / wsum } else { y[nearest] };
     }
 
     let mut xtwx = vec![0.0; m * m];
@@ -144,7 +249,7 @@ pub(crate) fn local_poly_fit_at_xf64_weighted(
 
     let mut wsum = 0.0;
     for (i, &yi) in y.iter().enumerate().take(hi).skip(lo) {
-        let dx = i as f64 - xq;
+        let dx = offset(i);
         let w = tricube(i);
         if w == 0.0 {
             continue;
@@ -164,7 +269,7 @@ pub(crate) fn local_poly_fit_at_xf64_weighted(
     }
 
     if wsum == 0.0 {
-        return y[nearest_idx()];
+        return y[nearest];
     }
 
     match gauss_solve_n(m, xtwx, xtwy) {
@@ -178,11 +283,7 @@ pub(crate) fn local_poly_fit_at_xf64_weighted(
                 wsum += w;
                 wysum += w * yi;
             }
-            if wsum > 0.0 {
-                wysum / wsum
-            } else {
-                y[nearest_idx()]
-            }
+            if wsum > 0.0 { wysum / wsum } else { y[nearest] }
         }
     }
 }

@@ -1243,6 +1243,75 @@ if errors:
 inline = build_inline(pages, programs)
 
 
+def timed_example(name, n, span, note):
+    simulated = name == "irregular_sampling"
+    args = "120, 7" if simulated else ""
+    data = getattr(gd, name)(120, 7) if simulated else getattr(gd, name)()
+    loader = f"{name}({args})"
+    rust = f"""    let d = gannet::datasets::{loader}{'?' if simulated else ''};
+    let t = &d.timestamps[..{n}];
+    let y = &d.values[..{n}];"""
+    python = f"""import gannet_ts.datasets as gd
+
+d = gd.{loader}
+t = d.timestamps[:{n}]
+y = d.values[:{n}]"""
+    code = [
+        f"""fn main() -> Result<(), Box<dyn std::error::Error>> {{
+{rust}
+    let fit = gannet::loess_timed(y, t, {span}, 1)?;
+    println!("{{fit:?}}");
+    Ok(())
+}}""",
+        f"""use gannet::polars_compat::analysis::loess_timed;
+use polars::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {{
+{rust}
+    let df = df!("t" => t, "y" => y)?;
+    let out = df.lazy()
+        .select([loess_timed(col("y"), col("t"), {span}, 1).alias("fit")])
+        .collect()?;
+    let fit: Vec<_> = out.column("fit")?.f64()?.into_no_null_iter().collect();
+    println!("{{fit:?}}");
+    Ok(())
+}}""",
+        f"""import gannet_ts as gt
+{python}
+fit = gt.loess(y, {span}, timestamps=t)
+print(fit.tolist())""",
+        f"""import polars as pl
+import gannet_ts.polars as gp
+{python}
+df = pl.DataFrame({{"t": t, "y": y}})
+fit = df.select(gp.loess("y", {span}, timestamps="t"))
+print(fit.to_series().to_list())""",
+    ]
+    y, t = data.values[:n], data.timestamps[:n]
+    series[name] = values(y)
+    return dict(label="LOESS · elapsed time", data=name, code=code,
+                times=values(t), out=values(gt.loess(y, span, timestamps=t)),
+                note=f"{note} Local linear fit using {span:.0%} of observations.")
+
+
+timed = [
+    timed_example("old_faithful", 272, 0.12, "Time starts at the first eruption. Each wait sets the next horizontal gap."),
+    timed_example("co2_observed", 120, 0.06, "The first 120 readings skip months 61 to 63. The line connects observations across the gap."),
+    timed_example("bike_sharing_hourly", 168, 0.06, "First 168 recorded hours. Missing hours have no input row."),
+    timed_example("online_retail", 120, 0.15, "First 120 active minutes. Purchases sharing a minute are summed."),
+    timed_example("irregular_sampling", 120, 0.09, "Seed 7. Compare against the noise-free sine wave in d.truth."),
+]
+pages["smoothing"].append(timed[0])
+alternatives[id(timed[0])] = timed[1:]
+for item in timed:
+    extra_series[item["data"]] = series[item["data"]]
+    preview = item | {"label": "Timed LOESS · " + item["data"].replace("_", " ")}
+    pages["datasets"].append(preview)
+    alternatives[id(preview)] = []
+
+
+
+
 for chapter, items in pages.items():
     for item in items:
         complete(item["code"], chapter, item["label"], pending)

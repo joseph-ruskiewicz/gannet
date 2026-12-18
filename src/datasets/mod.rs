@@ -16,6 +16,10 @@
 //! | [`ausbeer`] | Quarterly Australian beer production, 1956–2010 | 218 | 4 |
 //! | [`bike_sharing`] | Daily Capital Bikeshare rentals, 2011–2012 | 731 | 7 |
 //!
+//! For explicit elapsed times see [`old_faithful`], [`online_retail`],
+//! [`bike_sharing_hourly`], [`co2_observed`] and [`irregular_sampling`].
+//! These return a [`TimedSeries`] separately from the regular series in [`list`].
+//!
 //! [`cbf`] generates the Cylinder-Bell-Funnel set, three labeled classes
 //! of series, for clustering and distances.
 //!
@@ -29,13 +33,17 @@ mod activity;
 mod cbf;
 mod rng;
 mod synthetic;
+mod timed;
+pub use timed::{
+    TimedSeries, bike_sharing_hourly, co2_observed, irregular_sampling, old_faithful, online_retail,
+};
 
 pub use activity::{ActivityDataset, Split, human_activity, human_activity_from};
 pub use synthetic::{
     Anomalies, Changes, Sales, anomalies, change_points, hierarchical_sales, intermittent_demand,
 };
 
-/// Attribution and preparation notes for the two UCI datasets.
+/// Attribution and preparation notes for the UCI datasets.
 pub const UCI_ATTRIBUTION: &str = include_str!("data/UCI.md");
 
 pub use cbf::{LabeledDataset, cbf};

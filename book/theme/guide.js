@@ -42,6 +42,11 @@
       4,
     ],
     bike_sharing: ["Bike rentals", "Daily rentals, 2011–2012", 2011, 365],
+    old_faithful: ["Old Faithful", "Eruption duration (minutes) · elapsed minutes"],
+    co2_observed: ["CO₂ with gaps", "CO₂ (ppm) · months since January 1959"],
+    online_retail: ["Online retail", "Units purchased · minutes since 1 Dec 2010, 08:26"],
+    bike_sharing_hourly: ["Hourly bike rentals", "Rental count · hours since 1 Jan 2011, midnight"],
+    irregular_sampling: ["Irregular sine wave", "Amplitude · elapsed time units"],
     orders: ["Simulated orders", "Daily demand over 90 days · seed 7"],
     sunspots: ["Sunspots", "Annual sunspot number, 1700–2008", 1700, 1],
     nile: ["Nile", "Annual river flow in 10⁸ m³, 1871–1970", 1871, 1],
@@ -106,8 +111,7 @@
 
     frequency: "Cycles per observation",
   };
-  // Topcoat centers each category in an equal-width band, for lines and bars.
-  function chart(graph, label, data, tick, color) {
+  function chart(graph, label, data, tick, color, times) {
     graph.classList.add("series", color);
     const legend = document.createElement("div");
     legend.className = "legend";
@@ -117,7 +121,18 @@
     const tip = plot.querySelector("output");
     const axis = graph.querySelector('[data-chart="category-axis"]');
     const n = data.length;
-    const center = (i) => (i + 0.5) / n;
+    const center = times
+      ? (i) => (times[i] - times[0]) / (times[n - 1] - times[0])
+      : (i) => (i + 0.5) / n;
+    function nearest(x) {
+      let lo = 0, hi = n - 1;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (x > (center(mid) + center(mid + 1)) / 2) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    }
     plot.setAttribute("aria-label", label);
     plot.setAttribute("aria-roledescription", "interactive chart");
     let cursor = 0;
@@ -138,7 +153,7 @@
     }
     plot.onpointermove = plot.onpointerdown = (event) => {
       const rect = plot.getBoundingClientRect();
-      show(Math.floor((n * (event.clientX - rect.left)) / rect.width));
+      show(nearest((event.clientX - rect.left) / rect.width));
     };
     plot.onpointerleave = plot.onblur = () => {
       tip.hidden = true;
@@ -163,7 +178,8 @@
       );
       axis.replaceChildren();
       for (let j = 0; j <= steps; j++) {
-        const i = steps ? Math.round((j * (n - 1)) / steps) : 0;
+        const i = steps ? nearest(j / steps) : 0;
+        if (times && j && center(i) - center(nearest((j - 1) / steps)) < 0.5 / steps) continue;
         const span = document.createElement("span");
         span.dataset.chart = "category";
         span.textContent = tick(i, true);
@@ -188,6 +204,7 @@
           : "Install gannet-ts and NumPy.",
         "Install gannet-ts and polars.",
       ][lang] +
+      (active.times ? " These APIs require Gannet 0.1.2 or later." : "") +
       (key === "arrow" && lang !== 3
         ? lang < 2
           ? " Also enable arrow and add arrow 59."
@@ -200,7 +217,8 @@
     if (r.gap) input.fill(null, ...r.gap);
     const [, units, startYear] = metadata[r.data];
     $("#units").textContent = units;
-    $("#attribution").hidden = r.data !== "bike_sharing";
+    $("#attribution").hidden = !["bike_sharing", "bike_sharing_hourly"].includes(r.data);
+    $("#retail-credit").hidden = r.data !== "online_retail";
     const plots = $("#plots");
     const source = alternate?.fragment ?? document;
     const options = alternate
@@ -212,8 +230,11 @@
         source.querySelector("#graph-" + id).content.cloneNode(true),
       ),
     );
-    const inputTick = (i, short) => date(r.data, i, short);
+    const inputTick = (i, short) => r.times
+      ? String(Number(r.times[i].toFixed(short ? 1 : 4)))
+      : date(r.data, i, short);
     const outputTick = (i, short) => {
+      if (r.times) return inputTick(i, short);
       switch (r.axis) {
         case "forecast":
           return date(r.data, input.length + i);
@@ -266,6 +287,7 @@
         original,
         originalTick,
         "original",
+        r.times,
       ),
     ];
     if (r.out) {
@@ -277,14 +299,14 @@
             ? "Forecast · next 12 periods"
             : r.label + (r.axis ? " · " + axes[r.axis] : "");
       labelAxes.push(
-        chart(plots.lastElementChild, label, r.out, outputTick, "result"),
+        chart(plots.lastElementChild, r.times ? "LOESS · elapsed time" : label, r.out, outputTick, "result", r.times),
       );
     }
     $("#score").textContent =
       r.score == null ? "" : r.label + " = " + fmt(r.score);
     $("#annotation").textContent = r.note || explanations[r.label] || "";
     const table = (label, row, tick) =>
-      `<div class="table-wrapper"><table><caption>${label}</caption><thead><tr><th>Index</th><th>Value</th></tr></thead><tbody>${row.map((v, i) => `<tr><td data-value="${i}">${tick(i)}</td><td data-value="${v}">${fmt(v)}</td></tr>`).join("")}</tbody></table></div>`;
+      `<div class="table-wrapper"><table><caption>${label}</caption><thead><tr><th>${r.times ? "Elapsed time" : "Index"}</th><th>Value</th></tr></thead><tbody>${row.map((v, i) => `<tr><td data-value="${r.times?.[i] ?? i}">${tick(i)}</td><td data-value="${v}">${fmt(v)}</td></tr>`).join("")}</tbody></table></div>`;
     const details = $("#explorer details");
     function populate() {
       if (!details.open) return;
@@ -437,7 +459,7 @@
   // Topcoat's compact search_select uses the native options as its source.
   function searchableMethod() {
     if (
-      recipes.length < 10 ||
+      catalog || recipes.length < 10 ||
       !HTMLElement.prototype.showPopover ||
       !crypto.randomUUID
     )

@@ -66,6 +66,13 @@ pub fn map_with(
     )
 }
 
+/// Smooth numeric elapsed times in ascending order within each group.
+pub fn loess_timed(input: Expr, timestamps: Expr, span: f64, degree: u8) -> Expr {
+    map_with(input, [timestamps], move |v| {
+        Ok(crate::loess_timed(v[0], v[1], span, degree)?)
+    })
+}
+
 /// Compute one scalar per group from a Gannet kernel.
 pub fn reduce(
     input: Expr,
@@ -142,6 +149,13 @@ unary!(
 pub fn quantiles(input: Expr, qs: Vec<f64>) -> Expr {
     map(input, move |y| Ok(stats::try_quantiles(y, &qs)?))
 }
+/// Evaluate timestamp-aware LOESS at a single time per group.
+pub fn loess_timed_at(input: Expr, timestamps: Expr, query: f64, span: f64, degree: u8) -> Expr {
+    reduce_with(input, [timestamps], move |v| {
+        Ok(crate::loess_timed_at(v[0], v[1], query, span, degree)?)
+    })
+}
+
 /// Fit a local polynomial at one possibly fractional position per group.
 pub fn loess_at(input: Expr, x: f64, span: f64, degree: u8) -> Expr {
     reduce(input, move |y| Ok(crate::loess_at(y, x, span, degree)?))

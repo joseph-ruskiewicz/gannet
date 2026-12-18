@@ -154,9 +154,15 @@ def ewma(
     return _apply(y, _spec.ewma(alpha, span, half_life))
 
 
-def loess(y: ArrayLike, span: float, *, degree: int = 1) -> Array:
+def loess(
+    y: ArrayLike, span: float, *, degree: int = 1, timestamps: ArrayLike | None = None
+) -> Array:
     """LOESS smoother. ``span`` is the fraction of the points used in
-    each local fit, in ``(0, 1]``. ``degree`` is 0, 1, or 2."""
+    each local fit, in ``(0, 1]``. ``degree`` is 0, 1, or 2.
+    Supply strictly increasing numeric timestamps to weight by elapsed time.
+    """
+    if timestamps is not None:
+        return _internal.loess_timed(_series(y), _series(timestamps), span, degree)
     return _apply(y, _spec.transform("loess", span=float(span), degree=int(degree)))
 
 

@@ -1032,6 +1032,7 @@ body:has(dialog[open]) {
 #explorer #units {
   margin-top: 10px;
 }
+#explorer #retail-credit[hidden],
 #explorer #attribution[hidden] {
   display: none;
 }

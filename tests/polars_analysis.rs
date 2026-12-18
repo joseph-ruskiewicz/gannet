@@ -35,3 +35,22 @@ fn invalid_quantile_is_a_query_error() {
             .is_err()
     );
 }
+
+#[test]
+fn grouped_timed_queries_use_each_groups_clock() -> PolarsResult<()> {
+    let df = df!("id" => [0,0,0,1,1,1], "t" => [0,1,4,0,3,4], "y" => [1,3,9,0,9,12])?;
+    let out = df
+        .lazy()
+        .group_by_stable([col("id")])
+        .agg([ga::loess_timed_at(col("y"), col("t"), 2., 1., 1).alias("estimate")])
+        .collect()?;
+    for (observed, expected) in out
+        .column("estimate")?
+        .f64()?
+        .into_no_null_iter()
+        .zip([5., 6.])
+    {
+        assert!((observed - expected).abs() < 1e-10);
+    }
+    Ok(())
+}

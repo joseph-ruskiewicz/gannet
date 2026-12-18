@@ -14,5 +14,5 @@ mod sma;
 pub(crate) mod loess_batch;
 
 pub use ewma::{alpha_from_half_life, alpha_from_span, ewma};
-pub use loess::{loess, loess_at};
+pub use loess::{loess, loess_at, loess_timed, loess_timed_at};
 pub use sma::sma;

@@ -66,7 +66,11 @@ def check_graphs(html, items, series):
         assert [int(n) for n in re.findall(r'aria-valuemax="(\d+)"', markup)] == counts
         assert markup.count("<svg ") == len(counts)
         assert "NaN" not in markup and "Infinity" not in markup
-        if paired:
+        if "times" in item:
+            t = item["times"]
+            assert len(t) == counts[0] == counts[1]
+            assert all(a < b for a, b in zip(t, t[1:]))
+        if paired or "times" in item:
             axes = re.findall(r'<div data-chart="value-axis".*?</div>', markup)
             assert len(axes) == 2 and axes[0] == axes[1]
         if item.get("axis") in ("year", "feature", "fold"):

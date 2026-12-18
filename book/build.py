@@ -137,7 +137,9 @@ def graph_templates(recipes, series, renderer):
             start, end = recipe["gap"]
             original = original.copy()
             original[start:end] = [None] * (end - start)
-        if axis in ("compare", "holdout"):
+        if "times" in recipe:
+            ids = [graph("timed", recipe["times"], original, recipe["out"])]
+        elif axis in ("compare", "holdout"):
             sample = original[:12] if axis == "compare" else original[132:]
             ids = [graph("line", sample, recipe["out"])]
         else:
@@ -160,7 +162,8 @@ def graph_templates(recipes, series, renderer):
     plots = iter(rendered.stdout.splitlines())
     templates = []
     for request, index in requests.items():
-        content = "".join(next(plots) for _ in range(request.count("|") + 1))
+        count = request.count("|") + (0 if request.startswith("timed ") else 1)
+        content = "".join(next(plots) for _ in range(count))
         templates.append(f'<template id="graph-{index}">{content}</template>')
     return "".join(options), "\n".join(templates)
 

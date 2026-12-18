@@ -1407,6 +1407,25 @@ fn dtw_knn(inputs: &[Series], kwargs: KnnKwargs) -> PolarsResult<Series> {
 }
 
 #[derive(Deserialize)]
+struct TimedLoess {
+    span: f64,
+    degree: u8,
+    query: Option<f64>,
+}
+
+#[polars_expr(output_type=Float64)]
+fn timed_loess(inputs: &[Series], kwargs: TimedLoess) -> PolarsResult<Series> {
+    let y = Values::strict(&inputs[0])?;
+    let t = Values::strict(&inputs[1])?;
+    let result = match kwargs.query {
+        Some(q) => gannet::loess_timed_at(&y, &t, q, kwargs.span, kwargs.degree).map(|v| vec![v]),
+        None => gannet::loess_timed(&y, &t, kwargs.span, kwargs.degree),
+    }
+    .map_err(|e| compute_error(e.to_string()))?;
+    Ok(Series::new(inputs[0].name().clone(), result))
+}
+
+#[derive(Deserialize)]
 struct NumericKwargs {
     settings: String,
 }

@@ -48,7 +48,7 @@ Everything ships in one crate, and Cargo features choose the parts:
 | `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `models`. |
 | `polars` | no | `gannet::polars_compat` | Polars adapters. Turns on `models`. |
 | `polars-lazy` | no | `gannet::polars_compat::GannetExpr` | Lazy transforms, smoothing, gap filling, decomposition, ARIMA forecasts and forecast metrics. Enables `polars` and `models`. |
-| `datasets` | no | `gannet::datasets` | Classic series, bike demand, smartphone activity windows and five seeded generators. |
+| `datasets` | no | `gannet::datasets` | Classic series, bike demand, smartphone activity windows and timestamped series and six seeded generators. |
 
 `gannet::transforms` (scalers, power transforms, differencing, LOESS,
 and the STL, MSTL, and classical decompositions), the rest of
@@ -205,6 +205,11 @@ let parts = stl(&air.values, StlOpts::new(period)).unwrap();
 `ausbeer`, `co2`, `sunspots`, `lynx`, and `nile` load the same way, and
 `datasets::cbf(n_per_class, seed)` generates the labeled
 Cylinder-Bell-Funnel set for clustering.
+
+For irregular observations use `datasets::old_faithful()`, `online_retail()`,
+`bike_sharing_hourly()`, `co2_observed()` or `irregular_sampling(120, 7)?`.
+Pass the resulting `TimedSeries` to `gannet::loess_timed(&d.values, &d.timestamps, 0.12, 1)?`.
+Use `loess_timed_at` for one query time. Both expect strictly increasing numeric times.
 
 `bike_sharing()` provides 731 daily rental counts with 11 predictors.
 `human_activity(Split::Train)` and `human_activity(Split::Test)` load

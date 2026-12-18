@@ -1,6 +1,6 @@
 <h1 id="bundled-datasets"><a class="header" href="#bundled-datasets">Bundled datasets</a></h1>
-<p class="intro">Switch datasets to compare the original values with their standardized scores.</p>
-<p><code>gannet::datasets</code> holds real time series and five seeded
+<p class="intro">Select a regular series to see standardized values or a timestamped series to see a local trend.</p>
+<p><code>gannet::datasets</code> holds real time series and six seeded
 generators, for examples, docs, and tests. The series are compiled into
 the crate, so loading one needs no file and no network. Turn the module
 on with the <code>datasets</code> feature:</p>
@@ -16,8 +16,25 @@ on with the <code>datasets</code> feature:</p>
 <tr><td><code>bike_sharing</code></td><td>Daily Capital Bikeshare rentals, 2011–2012</td><td>731</td><td>7</td><td>Demand forecasting with calendar and weather features</td></tr>
 </tbody></table>
 </div>
+<h2 id="elapsed-time"><a class="header" href="#elapsed-time">Observations at uneven intervals</a></h2>
+<p>The following loaders return a <code>TimedSeries</code> in Rust and Python. Pair
+<code>timestamps[i]</code> with <code>values[i]</code>. The <code>unit</code> field tells you how to read elapsed time.
+The chart connects consecutive readings across gaps. Open <strong>View data</strong> to see which times were recorded.</p>
+<div class="table-wrapper"><table><thead><tr><th>Loader</th><th>Rows</th><th>Time axis</th><th>Measurement</th></tr></thead><tbody>
+<tr><td><code>old_faithful()</code></td><td>272</td><td>Minutes since the first eruption, from cumulative waits</td><td><a href="https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/faithful.html">Eruption duration</a> in minutes</td></tr>
+<tr><td><code>online_retail()</code></td><td>19,052</td><td>Active minutes since 1 Dec 2010 at 08:26</td><td>Units per minute, summing positive quantities and excluding cancellations</td></tr>
+<tr><td><code>bike_sharing_hourly()</code></td><td>17,379</td><td>Recorded calendar hours since midnight on 1 Jan 2011</td><td>Total rentals in each recorded hour</td></tr>
+<tr><td><code>co2_observed()</code></td><td>465</td><td>Months since January 1959</td><td>CO₂ in ppm. February through April 1964 are absent. The regular <code>co2()</code> fills them.</td></tr>
+<tr><td><code>irregular_sampling(120, 7)</code></td><td>120</td><td>Random steps between 0.25 and 1.75 units</td><td>A noisy sine wave with period 24. The second argument seeds the generator.</td></tr>
+</tbody></table></div>
+<p>The explorer previews 168 bike observations and 120 retail or CO₂ observations.
+The loaders return the full series. Each recorded minute has equal standing as one observation.
+An absent minute has no row. Only insert zeroes if the data source confirms zero activity.</p>
+<p>Try <a href="./smoothing.html?example=LOESS+%C2%B7+elapsed+time">LOESS with elapsed time</a>.
+For simulated data, measure smoothing error against <code>truth</code>, the clean signal at those same times.
+Real series have no <code>truth</code> field value.</p>
 <h2 id="loading-a-series"><a class="header" href="#loading-a-series">Loading a series</a></h2>
-<p>Each loader returns a <code>Dataset</code>: the values and the details you would
+<p>Each regular loader returns a <code>Dataset</code>: the values and the details you would
 otherwise look up.</p>
 <div data-example="loading-a-series">
 <pre><code class="language-rust">use gannet::datasets;
@@ -40,7 +57,7 @@ let parts = stl(&amp;co2.values, StlOpts::new(period))?;
 </code></pre>
 </div>
 <p><code>datasets::load("nile")</code> finds a series by name and returns <code>None</code> for a
-name it doesn't know. <code>datasets::list()</code> returns every series.</p>
+name it doesn't know. <code>datasets::list()</code> returns the regular series.</p>
 <p>Sunspots and lynx have <code>period: None</code>. They cycle, but the cycle length
 drifts, so no fixed seasonal period fits them.</p>
 <h2 id="labeled-series-cylinder-bell-funnel"><a class="header" href="#labeled-series-cylinder-bell-funnel">Labeled series: Cylinder-Bell-Funnel</a></h2>
@@ -100,7 +117,7 @@ people. Each row holds 128 X-axis readings at 50 Hz. The activity code
 in <code>y</code> indexes <code>class_names</code>. To use all windows from this channel, pass
 the extracted UCI HAR Dataset directory and a split to
 <code>datasets::human_activity_from</code>.</p>
-<p><a href="https://doi.org/10.24432/C5W894">UCI Bike Sharing</a> and
+<p><a href="https://doi.org/10.24432/C5W894">UCI Bike Sharing</a>, <a href="https://doi.org/10.24432/C5BW33">UCI Online Retail</a> and
 <a href="https://doi.org/10.24432/C54S4K">UCI Human Activity Recognition</a>
 use <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
 See <code>datasets::UCI_ATTRIBUTION</code> for authors and changes.</p>

@@ -10,6 +10,23 @@ a weighted polynomial of degree 0, 1, or 2.</p>
 let smoothed: Vec&lt;f64&gt; = loess(&amp;y, 0.3, 1)?;   // 30% window, linear local fit
 </code></pre>
 </div>
+<h2 id="elapsed-time"><a class="header" href="#elapsed-time">LOESS with elapsed time</a></h2>
+<p>Choose <strong>LOESS · elapsed time</strong> above. On Old Faithful, the first three
+eruptions start at minutes 0, 79 and 133. At the second eruption, the third
+is closer than the first. A row-based fit treats both neighbors as equally distant.</p>
+<p>Rust’s <code>loess_timed(y, t, span, degree)</code> and Python’s
+<code>gt.loess(y, span, timestamps=t)</code> select neighbors by time and weight
+them by elapsed distance. The span still controls the fraction of observations,
+so a window covers more time in sparse regions. The fit can bridge long gaps.
+Split the series first if you want to keep separate recording sessions apart.</p>
+<p>Sort time and value together and combine duplicate times before fitting.
+Use finite numeric offsets in one unit, such as seconds since the first measurement.
+For grouped Polars data, sort within each group before passing the time column.
+<a href="./datasets.html#elapsed-time">Explore the five time axes</a>.</p>
+<p>To estimate the CO₂ level at month 62 inside the 1964 gap, use
+<code>loess_timed_at(y, t, 62.0, 0.06, 1)</code> or
+<code>gt.loess_at(y, 62, 0.06, timestamps=t)</code> on <code>co2_observed()</code>.
+Queries beyond the observed range extrapolate the boundary fit.</p>
 <h2 id="parameters"><a class="header" href="#parameters">Parameters</a></h2>
 <div class="table-wrapper"><table><thead><tr><th>Parameter</th><th>Type</th><th>Meaning</th></tr></thead><tbody>
 <tr><td><code>y</code></td><td><code>&amp;[f64]</code></td><td>The series to smooth (length <code>n</code>).</td></tr>
@@ -69,6 +86,8 @@ enabled, <code>arrow_compat::loess_batch</code> routes through a hand-rolled
 <ul>
 <li><code>InvalidSpan(f64)</code> — <code>span ≤ 0</code> or <code>span &gt; 1</code>.</li>
 <li><code>InvalidDegree(u8)</code> — <code>degree ∉ {0, 1, 2}</code>.</li>
+<li><code>LengthMismatch</code> — the timed fit needs one timestamp per observation.</li>
+<li><code>InvalidTimestamps</code> — check for unsorted, duplicated or nonfinite times and nonfinite query distances.</li>
 <li><code>Empty</code> — <code>y.len() == 0</code>.</li>
 <li><code>NonFinite</code> — <code>y</code> contains a <code>NaN</code> or <code>±Inf</code>. Clean the input first
 (see <a href="./transforms.html">transforms</a>) or use the <a href="./polars.html">Polars adapter</a>

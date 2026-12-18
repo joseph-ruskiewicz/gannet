@@ -37,6 +37,12 @@ from gannet_ts import _internal
 UCI_ATTRIBUTION = _internal.UCI_ATTRIBUTION
 
 __all__ = [
+    "TimedSeries",
+    "old_faithful",
+    "online_retail",
+    "bike_sharing_hourly",
+    "co2_observed",
+    "irregular_sampling",
     "UCI_ATTRIBUTION",
     "ActivityDataset",
     "Anomalies",
@@ -101,14 +107,14 @@ class LabeledDataset:
 
 
 def list_datasets() -> list[Dataset]:
-    """Every bundled series, in the order of the table above."""
+    """Every regular series, in the order of the table above."""
     return [
         Dataset(*fields[:-1], tuple(fields[-1])) for fields in _internal.dataset_list()
     ]
 
 
 def load(name: str) -> Dataset:
-    """The bundled series called ``name``."""
+    """The regular series called ``name``."""
     fields = _internal.dataset(name)
     if fields is None:
         names = ", ".join(d.name for d in list_datasets())
@@ -266,3 +272,38 @@ def hierarchical_sales(
         n, regions, stores_per_region, seed
     )
     return Sales(values, tuple(names), np.asarray(parents, dtype=np.int64))
+
+
+@dataclass(frozen=True)
+class TimedSeries:
+    """Elapsed times, measurements, time unit and optional noise-free signal."""
+
+    timestamps: np.ndarray
+    values: np.ndarray
+    unit: str
+    truth: np.ndarray | None
+
+
+def old_faithful() -> TimedSeries:
+    """Eruption durations in minutes, timed from the first eruption."""
+    return TimedSeries(*_internal.timed_dataset("old_faithful", 0, 0))
+
+
+def online_retail() -> TimedSeries:
+    """Positive non-cancelled units per active minute from 2010-12-01 08:26."""
+    return TimedSeries(*_internal.timed_dataset("online_retail", 0, 0))
+
+
+def bike_sharing_hourly() -> TimedSeries:
+    """Rentals by recorded calendar hour from 2011-01-01 midnight."""
+    return TimedSeries(*_internal.timed_dataset("bike_sharing_hourly", 0, 0))
+
+
+def co2_observed() -> TimedSeries:
+    """Monthly CO₂ from January 1959 with February–April 1964 omitted."""
+    return TimedSeries(*_internal.timed_dataset("co2_observed", 0, 0))
+
+
+def irregular_sampling(n: int, seed: int = 0) -> TimedSeries:
+    """Noisy sine wave with period 24, randomized spacings and known truth."""
+    return TimedSeries(*_internal.timed_dataset("irregular_sampling", n, seed))

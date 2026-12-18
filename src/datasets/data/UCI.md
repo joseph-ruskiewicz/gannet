@@ -18,3 +18,15 @@ each group in source order. The loader maps activity IDs 1–6 to 0–5.
 
 Run prepare_uci.py with the two downloaded archives in the order above
 to reproduce the bundled files. The script verifies both SHA-256 digests.
+
+The hourly Bike Sharing series retains all 17,379 rows from hour.csv as
+elapsed calendar hours since 2011-01-01 00:00 and total rentals (cnt).
+No missing hours are inserted.
+
+Daqing Chen (2015). [Online Retail](https://doi.org/10.24432/C5BW33).
+UCI Machine Learning Repository, CC BY 4.0. From the
+[original archive](https://archive.ics.uci.edu/static/public/352/online+retail.zip),
+exclude invoices starting with C and nonpositive quantities. Sum the remaining
+quantities per recorded minute, measured from 2010-12-01 08:26. The output
+contains only elapsed minutes and aggregate units, with no customer identifiers.
+See prepare_timed.py for both conversions.

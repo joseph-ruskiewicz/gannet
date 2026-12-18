@@ -7,6 +7,13 @@ polars = { version = "0.54", default-features = false }
 <p>Same shape as the <a href="./arrow.html">Arrow adapter</a>, but the input is a
 Polars <code>Series</code> or <code>DataFrame</code> and the output is too. Cost: one
 <code>rechunk</code> per call (free for single-chunk, no-null <code>Series</code>).</p>
+<h2 id="uneven-times"><a class="header" href="#uneven-times">Uneven observation times</a></h2>
+<p>Sort each series by time. Use <code>gp.loess("y", 0.12, timestamps="t").over("site")</code>
+to smooth each site using distances along a numeric time column.
+Use <code>timestamps</code> on its own. The <code>by</code> and <code>every</code> arguments
+handle ordering and regular frequency checks separately.
+The <a href="./smoothing.html?example=LOESS+%C2%B7+elapsed+time">elapsed-time example</a>
+includes the Rust expression <code>polars_compat::analysis::loess_timed</code>.</p>
 <h2 id="fill-a-gap-before-smoothing"><a class="header" href="#fill-a-gap-before-smoothing">Fill a gap before smoothing</a></h2>
 <p>The missing second reading falls halfway between 18 and 22. Filling it
 with 20 keeps all four hours in the series before exponential smoothing.</p>

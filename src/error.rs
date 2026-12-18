@@ -5,6 +5,12 @@ use thiserror::Error;
 /// Errors returned by [`loess`](crate::transforms::smoothing::loess()) and related smoothers.
 #[derive(Debug, Error, PartialEq)]
 pub enum LoessError {
+    /// One timestamp is required per observation.
+    #[error("timestamps and observations must have equal length")]
+    LengthMismatch,
+    /// The numeric time axis must have a representable range.
+    #[error("timestamps must be finite, strictly increasing and have finite range")]
+    InvalidTimestamps,
     /// The smoothing span fell outside the valid `(0, 1]` range.
     #[error("span must be in (0, 1]; got {0}")]
     InvalidSpan(f64),

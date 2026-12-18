@@ -28,3 +28,13 @@ The Cylinder-Bell-Funnel set (Saito, 1994) is not stored here. The
 crate generates it from a seed.
 
 See [UCI attribution and preparation](UCI.md) for Bike Sharing and Human Activity Recognition.
+
+## Explicit time axes
+
+Old Faithful uses the 272 [R faithful observations](https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/faithful.html)
+from [Rdatasets](https://raw.githubusercontent.com/vincentarelbundock/Rdatasets/master/csv/datasets/faithful.csv).
+Each eruption starts at the sum of the preceding waits, in minutes relative
+to the first eruption. The second column gives duration in minutes.
+The observed CO₂ loader removes the three documented interpolations in 1964
+and keeps the original month offsets. See [UCI.md](UCI.md) for hourly
+bike rentals and retail quantities. Run prepare_timed.py to recreate the CSVs.

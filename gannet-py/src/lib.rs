@@ -31,6 +31,26 @@ fn value_error(message: String) -> PyErr {
     PyValueError::new_err(message)
 }
 
+#[pyfunction]
+#[pyo3(signature = (y, timestamps, span, degree, query=None))]
+fn loess_timed<'py>(
+    py: Python<'py>,
+    y: PyReadonlyArray1<'py, f64>,
+    timestamps: PyReadonlyArray1<'py, f64>,
+    span: f64,
+    degree: u8,
+    query: Option<f64>,
+) -> PyResult<Array<'py>> {
+    let (y, t) = (y.as_slice()?, timestamps.as_slice()?);
+    let result = py
+        .detach(|| match query {
+            Some(q) => gannet::loess_timed_at(y, t, q, span, degree).map(|v| vec![v]),
+            None => gannet::loess_timed(y, t, span, degree),
+        })
+        .map_err(|e| value_error(e.to_string()))?;
+    Ok(result.into_pyarray(py))
+}
+
 /// `(mean, lower, upper)` forecasts that repeat the last season.
 #[pyfunction]
 fn seasonal_naive_forecast<'py>(
@@ -717,6 +737,7 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(numeric, m)?)?;
     m.add_function(wrap_pyfunction!(frequencies, m)?)?;
     m.add_class::<CatchWorkspace>()?;
+    m.add_function(wrap_pyfunction!(loess_timed, m)?)?;
     arrow::register(m)?;
     m.add_function(wrap_pyfunction!(seasonal_naive_forecast, m)?)?;
     m.add_function(wrap_pyfunction!(stl, m)?)?;

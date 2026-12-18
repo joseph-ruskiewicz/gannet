@@ -144,7 +144,7 @@ pub use transforms::{
     StandardScaler, StlOpts, YeoJohnson, YeoJohnsonOutput, backward_fill, box_cox, center,
     deseasonalize, detrend, difference, ewma,
     features::{LagMatrix, lag_matrix},
-    forward_fill, inv_box_cox, inv_yeo_johnson, linear_interpolate, loess, loess_at, min_max_scale,
-    mstl, quantile_transform, robust_scale, seasonal_decompose, seasonal_difference, sma,
-    standardize, stl, yeo_johnson,
+    forward_fill, inv_box_cox, inv_yeo_johnson, linear_interpolate, loess, loess_at, loess_timed,
+    loess_timed_at, min_max_scale, mstl, quantile_transform, robust_scale, seasonal_decompose,
+    seasonal_difference, sma, standardize, stl, yeo_johnson,
 };

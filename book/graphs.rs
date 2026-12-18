@@ -7,13 +7,12 @@ mod components {
 use components::topcoat_graph::{
     fmt::num,
     layout::{BarOptions, Tick, XyOptions, bar_layout, xy_layout},
+    path::{Curve, line},
 };
 use std::io::{self, BufRead};
 
 fn plot(ticks: &[Tick], count: usize, draw: impl FnOnce()) {
-    print!(
-        r#"<div class="graph"><div data-chart="value-axis" aria-hidden="true">"#
-    );
+    print!(r#"<div class="graph"><div data-chart="value-axis" aria-hidden="true">"#);
     for tick in ticks {
         print!(
             r#"<span data-chart="tick" style="top:{}%">{}</span>"#,
@@ -48,7 +47,12 @@ fn main() {
             .collect();
         let n = rows[0].len();
         assert!(n > 0 && rows.iter().all(|row| row.len() == n));
-        let series: Vec<_> = rows.iter().map(Vec::as_slice).collect();
+        let (times, measurements) = if kind == "timed" {
+            (Some(&rows[0]), &rows[1..])
+        } else {
+            (None, &rows[..])
+        };
+        let series: Vec<_> = measurements.iter().map(Vec::as_slice).collect();
         match kind {
             "bar" => {
                 let layout = bar_layout(
@@ -72,7 +76,7 @@ fn main() {
                     }
                 });
             }
-            "line" => {
+            "line" | "timed" => {
                 let layout = xy_layout(
                     n,
                     &series,
@@ -81,7 +85,15 @@ fn main() {
                         ..Default::default()
                     },
                 );
-                for shape in layout.series {
+                for mut shape in layout.series {
+                    if let Some(t) = times {
+                        for (point, x) in shape.points.iter_mut().zip(t) {
+                            if let Some((px, _)) = point {
+                                *px = 100.0 * (x - t[0]) / (t[n - 1] - t[0]);
+                            }
+                        }
+                        shape.line = line(&shape.points, Curve::Linear);
+                    }
                     plot(&layout.ticks, n, || {
                         print!(
                             r#"<path data-chart="line" d="{}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>"#,

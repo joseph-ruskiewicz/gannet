@@ -40,7 +40,7 @@ fn dataset<'py>(py: Python<'py>, name: &str) -> Option<Series<'py>> {
     datasets::load(name).map(|d| series(py, d))
 }
 
-/// Every bundled series.
+/// Every regular series.
 #[pyfunction]
 fn dataset_list(py: Python<'_>) -> Vec<Series<'_>> {
     datasets::list()
@@ -163,7 +163,35 @@ fn hierarchical_sales(
     ))
 }
 
+type Timed<'py> = (
+    crate::Array<'py>,
+    crate::Array<'py>,
+    &'static str,
+    Option<crate::Array<'py>>,
+);
+
+#[pyfunction]
+fn timed_dataset<'py>(py: Python<'py>, name: &str, n: usize, seed: u64) -> PyResult<Timed<'py>> {
+    let d = match name {
+        "old_faithful" => datasets::old_faithful(),
+        "online_retail" => datasets::online_retail(),
+        "bike_sharing_hourly" => datasets::bike_sharing_hourly(),
+        "co2_observed" => datasets::co2_observed(),
+        "irregular_sampling" => {
+            datasets::irregular_sampling(n, seed).map_err(crate::value_error)?
+        }
+        _ => return Err(crate::value_error(format!("unknown timed dataset: {name}"))),
+    };
+    Ok((
+        d.timestamps.into_pyarray(py),
+        d.values.into_pyarray(py),
+        d.unit,
+        d.truth.map(|v| v.into_pyarray(py)),
+    ))
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(timed_dataset, m)?)?;
     m.add_function(wrap_pyfunction!(dataset, m)?)?;
     m.add_function(wrap_pyfunction!(dataset_list, m)?)?;
     m.add_function(wrap_pyfunction!(cbf, m)?)?;

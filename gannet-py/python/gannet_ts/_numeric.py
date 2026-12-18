@@ -53,8 +53,12 @@ def quantiles(y: ArrayLike, qs: Iterable[float]) -> Array:
     return _numeric(y, "quantiles", qs=list(qs))
 
 
-def loess_at(y: ArrayLike, x: float, span: float, degree: int = 1) -> float:
-    """Evaluate LOESS at a fractional or integer observation index."""
+def loess_at(
+    y: ArrayLike, x: float, span: float, degree: int = 1, *, timestamps: ArrayLike | None = None
+) -> float:
+    """Evaluate LOESS at x in timestamp units or, by default, row positions."""
+    if timestamps is not None:
+        return float(_internal.loess_timed(_series(y), _series(timestamps), span, degree, x)[0])
     return float(_numeric(y, "loess_at", x=x, span=span, degree=degree)[0])
 
 
