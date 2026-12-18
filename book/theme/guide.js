@@ -42,17 +42,31 @@
       4,
     ],
     bike_sharing: ["Bike rentals", "Daily rentals, 2011–2012", 2011, 365],
-    old_faithful: ["Old Faithful", "Eruption duration (minutes) · elapsed minutes"],
+    old_faithful: [
+      "Old Faithful",
+      "Eruption duration (minutes) · elapsed minutes",
+    ],
     co2_observed: ["CO₂ with gaps", "CO₂ (ppm) · months since January 1959"],
-    online_retail: ["Online retail", "Units purchased · minutes since 1 Dec 2010, 08:26"],
-    bike_sharing_hourly: ["Hourly bike rentals", "Rental count · hours since 1 Jan 2011, midnight"],
-    irregular_sampling: ["Irregular sine wave", "Amplitude · elapsed time units"],
+    online_retail: [
+      "Online retail",
+      "Units purchased · minutes since 1 Dec 2010, 08:26",
+    ],
+    bike_sharing_hourly: [
+      "Hourly bike rentals",
+      "Rental count · hours since 1 Jan 2011, midnight",
+    ],
+    irregular_sampling: [
+      "Irregular sine wave",
+      "Amplitude · elapsed time units",
+    ],
     orders: ["Simulated orders", "Daily demand over 90 days · seed 7"],
     sunspots: ["Sunspots", "Annual sunspot number, 1700–2008", 1700, 1],
     nile: ["Nile", "Annual river flow in 10⁸ m³, 1871–1970", 1871, 1],
     lynx: ["Canadian lynx", "Annual trappings, 1821–1934", 1821, 1],
     demand: ["Intermittent demand", "Units sold per period"],
     sample: ["Sample series", "Twelve observations"],
+    cbf_13: ["Cylinder–Bell–Funnel · seed 13"],
+    cbf_7: ["Cylinder–Bell–Funnel · seed 7"],
     cbf: ["Cylinder, bell and funnel", "Synthetic series of 128 observations"],
   };
   const fmt = (v) =>
@@ -111,7 +125,7 @@
 
     frequency: "Cycles per observation",
   };
-  function chart(graph, label, data, tick, color, times) {
+  function chart(graph, label, data, tick, color, times, reading) {
     graph.classList.add("series", color);
     const legend = document.createElement("div");
     legend.className = "legend";
@@ -125,7 +139,8 @@
       ? (i) => (times[i] - times[0]) / (times[n - 1] - times[0])
       : (i) => (i + 0.5) / n;
     function nearest(x) {
-      let lo = 0, hi = n - 1;
+      let lo = 0,
+        hi = n - 1;
       while (lo < hi) {
         const mid = Math.floor((lo + hi) / 2);
         if (x > (center(mid) + center(mid + 1)) / 2) lo = mid + 1;
@@ -137,6 +152,7 @@
     plot.setAttribute("aria-roledescription", "interactive chart");
     let cursor = 0;
     function describe(i) {
+      if (reading) return tick(i) + " · " + reading(i);
       return tick(i) + " · " + (data[i] == null ? "Missing" : fmt(data[i]));
     }
     plot.setAttribute("aria-valuetext", describe(0));
@@ -179,7 +195,12 @@
       axis.replaceChildren();
       for (let j = 0; j <= steps; j++) {
         const i = steps ? nearest(j / steps) : 0;
-        if (times && j && center(i) - center(nearest((j - 1) / steps)) < 0.5 / steps) continue;
+        if (
+          times &&
+          j &&
+          center(i) - center(nearest((j - 1) / steps)) < 0.5 / steps
+        )
+          continue;
         const span = document.createElement("span");
         span.dataset.chart = "category";
         span.textContent = tick(i, true);
@@ -189,6 +210,125 @@
       if (!tip.hidden) show(cursor);
     };
   }
+  function clusterPlots(plots, r, rows) {
+    const { labels, truth, centers, indices, kind } = r.clusters;
+    const shapes = ["Cylinder", "Bell", "Funnel"];
+    const signals = rows.map((row) => {
+      if (!r.standardized) return row;
+      const mean = row.reduce((a, b) => a + b) / row.length;
+      const sd = Math.sqrt(
+        row.reduce((s, v) => s + (v - mean) ** 2, 0) / row.length,
+      );
+      return row.map((v) => (v - mean) / sd);
+    });
+    const id = (i) => "S" + String(i + 1).padStart(2, "0");
+    const groups = centers.map((_, k) =>
+      labels.flatMap((v, i) => (v === k ? [i] : [])),
+    );
+    const titles = centers.map((_, k) =>
+      r.label === "DTW nearest neighbor"
+        ? "Predicted " + shapes[k].toLowerCase()
+        : "Cluster " + k,
+    );
+    const names = centers.map((_, k) =>
+      indices ? kind + " " + id(indices[k]) : kind,
+    );
+    const memberName = (i) =>
+      id(i) +
+      " · " +
+      shapes[truth[i]] +
+      (r.silhouettes ? " · silhouette " + r.silhouettes[i].toFixed(3) : "");
+    $("#units").textContent =
+      rows.length +
+      " signals · 128 samples each · " +
+      (r.standardized ? "standardized amplitude" : "amplitude") +
+      " · thick line = " +
+      kind.toLowerCase();
+    const graphs = [...plots.children];
+    const axes = groups.map((members, k) => {
+      const graph = graphs[k];
+      const paths = [...graph.querySelectorAll("path")];
+      const legend = document.createElement("div");
+      legend.className = "cluster-heading";
+      const title = document.createElement("strong");
+      title.textContent = titles[k] + " · " + members.length + " signals";
+      const counts = document.createElement("span");
+      counts.textContent = shapes
+        .map((name, j) => {
+          const n = members.filter((i) => truth[i] === j).length;
+          return n ? n + " " + name.toLowerCase() + (n === 1 ? "" : "s") : "";
+        })
+        .filter(Boolean)
+        .join(" · ");
+      const field = document.createElement("label");
+      field.className = "tb-native-select";
+      const select = document.createElement("select");
+      select.dataset.slot = "select";
+      select.setAttribute("aria-label", "Highlight a signal in " + titles[k]);
+      select.add(new Option("All signals", ""));
+      for (const i of members) select.add(new Option(memberName(i), i));
+      field.append(select);
+      legend.append(title, counts, field);
+      const update = chart(
+        graph,
+        names[k],
+        centers[k],
+        (i, short) => (short ? String(i + 1) : "Sample " + (i + 1)),
+        "cluster",
+        null,
+        (i) => {
+          const selected = select.value;
+          const member =
+            selected === ""
+              ? ""
+              : " · " + id(+selected) + " " + fmt(signals[selected][i]);
+          return names[k] + " " + fmt(centers[k][i]) + member;
+        },
+      );
+      graph.style.setProperty(
+        "--cluster-color",
+        ["var(--blue)", "var(--teal)", "var(--purple)"][k],
+      );
+      graph.before(legend);
+      select.onchange = () => {
+        graph.classList.toggle("inspecting", select.value !== "");
+        members.forEach((m, j) =>
+          paths[j].classList.toggle("chosen", String(m) === select.value),
+        );
+        update();
+      };
+      return update;
+    });
+    return {
+      axes,
+      table: () =>
+        groups
+          .map((members, k) => {
+            const head = [names[k], ...members.map(memberName)]
+              .map((n) => "<th>" + n + "</th>")
+              .join("");
+            const body = centers[k]
+              .map((v, j) => {
+                const cells = [v, ...members.map((m) => signals[m][j])]
+                  .map((x) => '<td data-value="' + x + '">' + fmt(x) + "</td>")
+                  .join("");
+                return "<tr><td>" + (j + 1) + "</td>" + cells + "</tr>";
+              })
+              .join("");
+            return (
+              '<div class="table-wrapper"><table><caption>' +
+              titles[k] +
+              "</caption><thead><tr><th>Sample</th>" +
+              head +
+              "</tr></thead><tbody>" +
+              body +
+              "</tbody></table></div>"
+            );
+          })
+          .join(""),
+    };
+  }
+
   let labelAxes = [];
   function resizeAxes() {
     labelAxes.forEach((update) => update());
@@ -217,7 +357,10 @@
     if (r.gap) input.fill(null, ...r.gap);
     const [, units, startYear] = metadata[r.data];
     $("#units").textContent = units;
-    $("#attribution").hidden = !["bike_sharing", "bike_sharing_hourly"].includes(r.data);
+    $("#attribution").hidden = ![
+      "bike_sharing",
+      "bike_sharing_hourly",
+    ].includes(r.data);
     $("#retail-credit").hidden = r.data !== "online_retail";
     const plots = $("#plots");
     const source = alternate?.fragment ?? document;
@@ -230,9 +373,10 @@
         source.querySelector("#graph-" + id).content.cloneNode(true),
       ),
     );
-    const inputTick = (i, short) => r.times
-      ? String(Number(r.times[i].toFixed(short ? 1 : 4)))
-      : date(r.data, i, short);
+    const inputTick = (i, short) =>
+      r.times
+        ? String(Number(r.times[i].toFixed(short ? 1 : 4)))
+        : date(r.data, i, short);
     const outputTick = (i, short) => {
       if (r.times) return inputTick(i, short);
       switch (r.axis) {
@@ -280,27 +424,58 @@
       : holdout
         ? "Actual · " + (startYear + 11)
         : "Original";
-    labelAxes = [
-      chart(
-        plots.firstElementChild,
-        originalTitle,
-        original,
-        originalTick,
-        "original",
-        r.times,
-      ),
-    ];
-    if (r.out) {
-      const label = compare
-        ? String(startYear + 1)
-        : holdout
-          ? "Seasonal naive forecast · " + (startYear + 11)
-          : r.axis === "forecast"
-            ? "Forecast · next 12 periods"
-            : r.label + (r.axis ? " · " + axes[r.axis] : "");
-      labelAxes.push(
-        chart(plots.lastElementChild, r.times ? "LOESS · elapsed time" : label, r.out, outputTick, "result", r.times),
-      );
+    const grouped = r.clusters ? clusterPlots(plots, r, input) : null;
+    if (r.overlay) {
+      const [originalGraph, fit] = plots.children;
+      fit.querySelector("svg").prepend(originalGraph.querySelector("path"));
+      originalGraph.remove();
+      labelAxes = [
+        chart(
+          fit,
+          "Smoothed",
+          r.out,
+          outputTick,
+          "overlay",
+          r.times,
+          (i) => "Original " + fmt(input[i]) + " · Smoothed " + fmt(r.out[i]),
+        ),
+      ];
+      const raw = document.createElement("span");
+      raw.className = "legend";
+      raw.textContent = "Original";
+      fit.querySelector(".legend").append(raw);
+    } else {
+      labelAxes = grouped
+        ? grouped.axes
+        : [
+            chart(
+              plots.firstElementChild,
+              originalTitle,
+              original,
+              originalTick,
+              "original",
+              r.times,
+            ),
+          ];
+      if (r.out) {
+        const label = compare
+          ? String(startYear + 1)
+          : holdout
+            ? "Seasonal naive forecast · " + (startYear + 11)
+            : r.axis === "forecast"
+              ? "Forecast · next 12 periods"
+              : r.label + (r.axis ? " · " + axes[r.axis] : "");
+        labelAxes.push(
+          chart(
+            plots.lastElementChild,
+            r.times ? "LOESS · elapsed time" : label,
+            r.out,
+            outputTick,
+            "result",
+            r.times,
+          ),
+        );
+      }
     }
     $("#score").textContent =
       r.score == null ? "" : r.label + " = " + fmt(r.score);
@@ -311,15 +486,20 @@
     function populate() {
       if (!details.open) return;
       const container = $("#data-table");
-      container.innerHTML =
-        table(originalTitle, original, originalTick) +
-        (r.out
-          ? table(
-              holdout ? "Forecast" : compare ? String(startYear + 1) : r.label,
-              r.out,
-              outputTick,
-            )
-          : "");
+      container.innerHTML = grouped
+        ? grouped.table()
+        : table(originalTitle, original, originalTick) +
+          (r.out
+            ? table(
+                holdout
+                  ? "Forecast"
+                  : compare
+                    ? String(startYear + 1)
+                    : r.label,
+                r.out,
+                outputTick,
+              )
+            : "");
       container.dispatchEvent(new Event("gridready", { bubbles: true }));
     }
     details.ontoggle = populate;
@@ -361,6 +541,71 @@
     }
     return cache.get(name);
   }
+  // The static guide loads one method and dataset at a time. Each stop contains
+  // the native Gannet output, Topcoat graph and the four matching programs.
+  const adjust = $("#adjust");
+  const strengths = new Map();
+  async function enableSlider(request, base) {
+    const methodIndex = method.selectedIndex;
+    const data = active.data;
+    const file = "steps-" + data + "-" + methodIndex;
+    let settings;
+    try {
+      settings = await loadDataset(file);
+    } catch {
+      if (request === latest)
+        status.textContent =
+          "Couldn’t load adjustments. Showing the default setting.";
+      return;
+    }
+    if (request !== latest) return;
+    const { steps, param } = settings;
+    const slider = $("#strength");
+    const readout = adjust.querySelector("output");
+    const labels = adjust.querySelectorAll("span");
+    const format = (v) =>
+      param === "span"
+        ? Math.round(v * 100) + "%"
+        : param === "alpha"
+          ? v.toFixed(2)
+          : String(v);
+    adjust.querySelector("label").textContent = {
+      span: "LOESS span",
+      alpha: "Alpha · weight on the newest value",
+      window: "Window size",
+    }[param];
+    labels[0].textContent = format(steps[0]);
+    labels[1].textContent = format(steps.at(-1));
+    slider.min = steps[0];
+    slider.max = steps.at(-1);
+    slider.step = steps[0];
+    const current = strengths.get(base.label) ?? settings.default;
+    slider.value = steps.includes(current) ? current : settings.default;
+    adjust.hidden = false;
+    slider.oninput = () => {
+      const i = steps.indexOf(slider.valueAsNumber);
+      const value = steps[i];
+      strengths.set(base.label, value);
+      const count =
+        param === "span"
+          ? Math.max(3, Math.ceil(value * settings.values.length))
+          : value;
+      readout.textContent =
+        param === "alpha"
+          ? format(value)
+          : (param === "span" ? format(value) + " · " : "") +
+            count +
+            (count === 1 ? " observation" : " observations");
+      slider.setAttribute("aria-valuetext", readout.textContent);
+      active = settings.recipes[i];
+      render(settings, i);
+      const url = new URL(location.href);
+      url.searchParams.set("example", base.label);
+      url.searchParams.set(param, value);
+      history.replaceState(history.state, "", url);
+    };
+    slider.oninput();
+  }
   const dataset = $("#dataset");
   const status = $("#dataset-status");
   const catalog = key === "datasets";
@@ -376,6 +621,10 @@
   let latest = 0;
   async function choose(name, updateURL = true) {
     const request = ++latest;
+    if (adjust) {
+      adjust.hidden = true;
+      $("#strength").oninput = null;
+    }
     let base = recipes[method.selectedIndex];
     const choices = catalog
       ? recipes.map((r) => r.data)
@@ -417,20 +666,33 @@
     if (updateURL || alternate || index !== 0) {
       const url = new URL(location.href);
       url.searchParams.set("example", base.label);
+      if (adjust)
+        for (const p of ["window", "span", "alpha"]) url.searchParams.delete(p);
       if (!catalog && (alternate || active.data === preferredDataset))
         url.searchParams.set("dataset", active.data);
       else url.searchParams.delete("dataset");
       history.replaceState(history.state, "", url);
     }
+    if (adjust) await enableSlider(request, base);
   }
   const params = new URLSearchParams(location.search);
+  const example = params.get("example");
+  const preset =
+    adjust && /^LOESS · (10|30|60)% span$/.exec(example || savedExample);
   const match = recipes.findIndex(
-    (recipe) => recipe.label === params.get("example"),
+    (recipe) => recipe.label === (preset ? "LOESS" : example),
   );
   const selected =
     match >= 0 ? match : recipes.findIndex((r) => r.label === savedExample);
   method.selectedIndex = Math.max(0, selected);
   active = recipes[method.selectedIndex];
+  if (adjust) {
+    if (preset) strengths.set("LOESS", Number(preset[1]) / 100);
+    for (const param of ["window", "alpha", "span"]) {
+      if (params.has(param))
+        strengths.set(active.label, Number(params.get(param)));
+    }
+  }
   // A shared link overrides the preference for this page only. The dataset
   // catalog also encodes its selection in the example name.
   const requested =
@@ -459,7 +721,8 @@
   // Topcoat's compact search_select uses the native options as its source.
   function searchableMethod() {
     if (
-      catalog || recipes.length < 10 ||
+      catalog ||
+      recipes.length < 10 ||
       !HTMLElement.prototype.showPopover ||
       !crypto.randomUUID
     )

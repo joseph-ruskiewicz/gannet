@@ -36,6 +36,13 @@ fn plot(ticks: &[Tick], count: usize, draw: impl FnOnce()) {
     );
 }
 
+fn draw_line(path: &str) {
+    print!(
+        r#"<path data-chart="line" d="{}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>"#,
+        path
+    );
+}
+
 fn main() {
     // One request per line. Paired series share a value axis but get separate plots.
     for request in io::stdin().lock().lines() {
@@ -53,6 +60,28 @@ fn main() {
             (None, &rows[..])
         };
         let series: Vec<_> = measurements.iter().map(Vec::as_slice).collect();
+        if let Some(sizes) = kind.strip_prefix("groups:") {
+            // Compute one domain for every member and prototype in this fit.
+            let layout = xy_layout(
+                n,
+                &series,
+                &XyOptions {
+                    tick_target: 3,
+                    ..Default::default()
+                },
+            );
+            let mut shapes = layout.series.iter();
+            for size in sizes.split(',') {
+                let count = size.parse::<usize>().unwrap();
+                plot(&layout.ticks, n, || {
+                    for _ in 0..count {
+                        draw_line(&shapes.next().unwrap().line);
+                    }
+                });
+            }
+            assert!(shapes.next().is_none());
+            continue;
+        }
         match kind {
             "bar" => {
                 let layout = bar_layout(
@@ -95,10 +124,7 @@ fn main() {
                         shape.line = line(&shape.points, Curve::Linear);
                     }
                     plot(&layout.ticks, n, || {
-                        print!(
-                            r#"<path data-chart="line" d="{}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>"#,
-                            shape.line
-                        );
+                        draw_line(&shape.line);
                     });
                 }
             }

@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 from string import Template
 
+from smoothing_controls import adjust
+
 ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "book"
 STYLES = [
@@ -54,8 +56,16 @@ def text(fragment):
     return " ".join(unescape(re.sub("<[^>]+>", " ", fragment)).split())
 
 
-def read_chapter(key):
+def read_chapter(key, snippets):
     source = (ROOT / "src" / f"{key}.html").read_text()
+
+    # Reuse the verified Rust program for print and script-free copies.
+    def fallback(match):
+        tag = match[1]
+        rust = escape(snippets[tag][0], quote=False)
+        return f'<div data-example="{tag}">\n<pre><code class="language-rust">{rust}</code></pre>\n</div>'
+
+    source = re.sub(r'<div data-example="([\w-]+)"></div>', fallback, source)
 
     def include(match):
         path = ROOT.parent / "examples" / match[1]
@@ -119,6 +129,12 @@ def tabs(tag, programs, arrow=None):
 </div>"""
 
 
+def standardize(row):
+    mean = sum(row) / len(row)
+    scale = (sum((v - mean) ** 2 for v in row) / len(row)) ** 0.5
+    return [(v - mean) / scale for v in row]
+
+
 def graph_templates(recipes, series, renderer):
     """Render repeated inputs once per chapter and share scales for comparisons."""
     requests = {}
@@ -137,8 +153,23 @@ def graph_templates(recipes, series, renderer):
             start, end = recipe["gap"]
             original = original.copy()
             original[start:end] = [None] * (end - start)
-        if "times" in recipe:
+        if "clusters" in recipe:
+            groups = recipe["clusters"]
+            rows = []
+            sizes = []
+            for j, center in enumerate(groups["centers"]):
+                members = [
+                    row for row, label in zip(original, groups["labels"]) if label == j
+                ]
+                if recipe.get("standardized"):
+                    members = [standardize(row) for row in members]
+                rows.extend([*members, center])
+                sizes.append(str(len(members) + 1))
+            ids = [graph("groups:" + ",".join(sizes), *rows)]
+        elif "times" in recipe:
             ids = [graph("timed", recipe["times"], original, recipe["out"])]
+        elif recipe.get("overlay"):
+            ids = [graph("line", original, recipe["out"])]
         elif axis in ("compare", "holdout"):
             sample = original[:12] if axis == "compare" else original[132:]
             ids = [graph("line", sample, recipe["out"])]
@@ -163,6 +194,8 @@ def graph_templates(recipes, series, renderer):
     templates = []
     for request, index in requests.items():
         count = request.count("|") + (0 if request.startswith("timed ") else 1)
+        if request.startswith("groups:"):
+            count = request.split(" ", 1)[0].count(",") + 1
         content = "".join(next(plots) for _ in range(count))
         templates.append(f'<template id="graph-{index}">{content}</template>')
     return "".join(options), "\n".join(templates)
@@ -183,6 +216,24 @@ def chart_data(item):
     }
 
 
+def write_payload(directory, filename, items, series, renderer, highlighter, **extra):
+    options, graphs = graph_templates(items, series, renderer)
+    programs = "".join(program_template(i, r) for i, r in enumerate(items))
+    payload = dict(
+        recipes=[chart_data(item) for item in items],
+        values=series[items[0]["data"]],
+        markup=f"<select>{options}</select>"
+        + graphs
+        + code_blocks(programs, highlighter),
+        **extra,
+    )
+    (directory / f"{filename}.js").write_text(
+        "document.currentScript.payload = "
+        + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        + ";\n"
+    )
+
+
 def write_catalog(key, data, variants, renderer, highlighter):
     """Load the current chapter first. Other series are self-contained classic scripts
     so file:// previews don't need fetch, CORS or an application server.
@@ -195,20 +246,32 @@ def write_catalog(key, data, variants, renderer, highlighter):
     for name, items in variants["pages"].get(key, {}).items():
         for item in items:
             by_label[item["label"]]["choices"].append(name)
-        options, graphs = graph_templates(items, variants["series"], renderer)
-        programs = "".join(program_template(i, r) for i, r in enumerate(items))
-        payload = dict(
-            recipes=[chart_data(item) for item in items],
-            values=variants["series"][name],
-            markup=f"<select>{options}</select>"
-            + graphs
-            + code_blocks(programs, highlighter),
+        write_payload(
+            directory, f"{key}-{name}", items, variants["series"], renderer, highlighter
         )
-        (directory / f"{key}-{name}.js").write_text(
-            "document.currentScript.payload = "
-            + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-            + ";\n"
-        )
+    if key == "smoothing":
+        sources = variants["series"] | data["series"]
+        by_method = {r["label"]: i for i, r in enumerate(defaults)}
+        for name, settings in variants["smoothing"].items():
+            base = {r["label"]: r for r in defaults if r["data"] == name}
+            base.update({r["label"]: r for r in variants["pages"][key].get(name, [])})
+            for label, control in settings.items():
+                item = base[label]
+                results = "score" if "score" in item else "out"
+                steps = [
+                    adjust(item, value) | {results: output}
+                    for value, output in zip(control["steps"], control["outputs"])
+                ]
+                filename = f"smoothing-steps-{name}-{by_method[label]}"
+                write_payload(
+                    directory,
+                    filename,
+                    steps,
+                    sources,
+                    renderer,
+                    highlighter,
+                    **{k: v for k, v in control.items() if k != "outputs"},
+                )
     catalog = dict(
         recipes=recipes, series={r["data"]: data["series"][r["data"]] for r in defaults}
     )
@@ -240,6 +303,17 @@ def interactive(key, source, data, explorer, renderer):
     chart = explorer.substitute(
         options=options, graphs=graphs, tabs=tabs("chart", recipes[0]["code"])
     )
+    if key == "smoothing":
+        chart = chart.replace(
+            '<div id="plots">',
+            """
+    <div id="adjust" class="tf-slider" hidden>
+      <label for="strength"></label><output for="strength"></output>
+      <input id="strength" type="range" class="tf-range" min="0" step="1">
+      <div class="tf-slider-labels"><span style="left:0"></span><span style="left:100%"></span></div>
+    </div>
+    <div id="plots">""",
+        )
     # Keep the other programs inert until their recipe is selected.
     for i, recipe in enumerate(recipes[1:], start=1):
         chart += program_template(i, recipe)
@@ -313,7 +387,7 @@ def build_pages(renderer, highlighter):
     index = []
     printable = []
     for i, (key, meta) in enumerate(chapters.items()):
-        source = read_chapter(key)
+        source = read_chapter(key, data["inline"].get(key, {}))
         (OUTPUT / "src" / f"{key}.html").write_text(
             f'<!doctype html><html lang="en"><meta charset="utf-8"><title>{escape(meta["label"])}</title>\n'
             + source

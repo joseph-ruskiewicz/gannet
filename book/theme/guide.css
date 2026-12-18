@@ -1039,3 +1039,102 @@ body:has(dialog[open]) {
 #dataset-status:not(:empty) {
   margin-top: 6px;
 }
+
+/* Each cluster shares the fitted model's scale and member order. */
+.cluster-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  font-size: 14px;
+}
+.cluster-heading span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.cluster-heading label {
+  margin-left: auto;
+  max-width: 100%;
+}
+.cluster-heading select {
+  background: var(--bg);
+  color: var(--fg);
+  border-color: var(--rule);
+  max-width: 100%;
+  font-size: 13px;
+}
+.graph.cluster {
+  color: var(--cluster-color);
+  grid-template-rows: auto 124px auto;
+  margin-top: 4px;
+}
+.cluster .legend:before {
+  background: var(--cluster-color);
+}
+.cluster path {
+  stroke-width: 1.25;
+  stroke: var(--muted);
+  opacity: 0.4;
+}
+.cluster.inspecting path {
+  opacity: 0.12;
+}
+.cluster path.chosen {
+  opacity: 1;
+  stroke: var(--fg);
+  stroke-width: 2;
+}
+.cluster path:last-child {
+  opacity: 1;
+  stroke: var(--cluster-color);
+  stroke-width: 3;
+}
+.cluster.inspecting path:last-child {
+  stroke-dasharray: 8 3;
+}
+
+#adjust[hidden] {
+  display: none;
+}
+#adjust {
+  margin: 16px 0 20px;
+  padding: 12px 10px 0;
+  border-top: 1px solid var(--rule);
+  font: 500 14px system-ui;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+#adjust output {
+  color: var(--teal);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#strength {
+  color: var(--links);
+  cursor: pointer;
+}
+#adjust .tf-slider-labels {
+  color: var(--muted);
+  margin-inline: 10px;
+}
+.graph.overlay {
+  color: var(--teal);
+  grid-template-rows: auto 205px auto;
+}
+.overlay > .legend:before {
+  background: var(--teal);
+}
+.overlay .legend span {
+  margin-left: 18px;
+}
+.overlay .legend span:before,
+.overlay path:first-child {
+  color: var(--blue);
+  opacity: 0.48;
+  stroke-width: 1.4;
+}
+#adjust .tf-slider-labels span {
+  white-space: nowrap;
+}

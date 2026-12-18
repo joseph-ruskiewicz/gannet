@@ -1,5 +1,7 @@
 <h1 id="loess"><a class="header" href="#loess">Smoothing</a></h1>
-<p class="intro">Change the span or the smoothing method to see how much short-term variation remains.</p>
+<p class="intro">Choose a method and move the slider to see how the fitted line responds to short-term changes.</p>
+<h2 id="local-regression"><a class="header" href="#local-regression">LOESS</a></h2>
+<p><a href="./smoothing.html?example=LOESS#explorer">Adjust the span</a> to change how much of the series contributes to each local fit.</p>
 <p><code>loess</code> is a non-parametric local-polynomial smoother. For each output
 position it takes the nearest <code>span * n</code> points, weights them with the
 tricube <code>w(d) = (1 − |d|³)³</code> of the distance from the centre, and fits
@@ -10,7 +12,7 @@ a weighted polynomial of degree 0, 1, or 2.</p>
 let smoothed: Vec&lt;f64&gt; = loess(&amp;y, 0.3, 1)?;   // 30% window, linear local fit
 </code></pre>
 </div>
-<h2 id="elapsed-time"><a class="header" href="#elapsed-time">LOESS with elapsed time</a></h2>
+<h3 id="elapsed-time"><a class="header" href="#elapsed-time">LOESS with elapsed time</a></h3>
 <p>Choose <strong>LOESS · elapsed time</strong> above. On Old Faithful, the first three
 eruptions start at minutes 0, 79 and 133. At the second eruption, the third
 is closer than the first. A row-based fit treats both neighbors as equally distant.</p>
@@ -27,14 +29,14 @@ For grouped Polars data, sort within each group before passing the time column.
 <code>loess_timed_at(y, t, 62.0, 0.06, 1)</code> or
 <code>gt.loess_at(y, 62, 0.06, timestamps=t)</code> on <code>co2_observed()</code>.
 Queries beyond the observed range extrapolate the boundary fit.</p>
-<h2 id="parameters"><a class="header" href="#parameters">Parameters</a></h2>
+<h3 id="parameters"><a class="header" href="#parameters">Parameters</a></h3>
 <div class="table-wrapper"><table><thead><tr><th>Parameter</th><th>Type</th><th>Meaning</th></tr></thead><tbody>
 <tr><td><code>y</code></td><td><code>&amp;[f64]</code></td><td>The series to smooth (length <code>n</code>).</td></tr>
 <tr><td><code>span</code></td><td><code>f64 ∈ (0, 1]</code></td><td>Fraction of points in each local window.</td></tr>
 <tr><td><code>degree</code></td><td><code>u8 ∈ {0, 1, 2}</code></td><td>Local polynomial degree.</td></tr>
 </tbody></table>
 </div>
-<h2 id="picking-degree"><a class="header" href="#picking-degree">Picking <code>degree</code></a></h2>
+<h3 id="picking-degree"><a class="header" href="#picking-degree">Picking <code>degree</code></a></h3>
 <ul>
 <li><strong><code>degree = 0</code></strong> — tricube-weighted moving average. Cheapest. Use
 for noise reduction when you don't care about preserving the slope at
@@ -45,8 +47,8 @@ window. The right default for most workloads.</li>
 window. Slightly more expensive; the right choice when the underlying
 signal bends inside a typical span.</li>
 </ul>
-<h2 id="picking-span"><a class="header" href="#picking-span">Picking <code>span</code></a></h2>
-<p><code>span</code> is the only knob that really matters. A small <code>span</code> follows the
+<h3 id="picking-span"><a class="header" href="#picking-span">Picking <code>span</code></a></h3>
+<p>A small <code>span</code> follows the
 data closely (low bias, high variance); a large <code>span</code> is smoother
 (higher bias, lower variance).</p>
 <p>Rules of thumb:</p>
@@ -58,10 +60,10 @@ data closely (low bias, high variance); a large <code>span</code> is smoother
 the trend but not the seasonal pattern — usually
 <code>span ≈ 2 × period / n</code>, snapped to give an odd window.</li>
 </ul>
-<h2 id="edge-behaviour"><a class="header" href="#edge-behaviour">Edge behaviour</a></h2>
+<h3 id="edge-behaviour"><a class="header" href="#edge-behaviour">Edge behaviour</a></h3>
 <p>LOESS uses the same fit at the boundary as in the interior — the
 window just stops being centred. No special treatment, no NaN padding.</p>
-<h2 id="single-point-queries"><a class="header" href="#single-point-queries">Single-point queries</a></h2>
+<h3 id="single-point-queries"><a class="header" href="#single-point-queries">Single-point queries</a></h3>
 <p>If you only need the smoother at one (possibly fractional) location:</p>
 <div data-example="single-point-queries">
 <pre><code class="language-rust">use gannet::loess_at;
@@ -73,7 +75,7 @@ let y_hat: f64 = loess_at(&amp;y, 17.5, 0.3, 1)?;
 boundary slice, giving an extrapolation by extension of the boundary
 fit. STL uses this for one-period extrapolation in the cycle-subseries
 smoother.</p>
-<h2 id="performance"><a class="header" href="#performance">Performance</a></h2>
+<h3 id="performance"><a class="header" href="#performance">Performance</a></h3>
 <p>The 22 input points → 22 weights → 22-point weighted polynomial fit
 loop is parallelised across output positions with <code>rayon</code>. At
 <code>n = 5 000</code>, we're ~10× faster than <code>statsmodels.lowess</code> and ~5× faster
@@ -81,7 +83,7 @@ than R's <code>stats::lowess</code>.</p>
 <p>When you're smoothing many series at once and the <code>arrow</code> feature is
 enabled, <code>arrow_compat::loess_batch</code> routes through a hand-rolled
 <code>core::arch</code> cross-column SIMD kernel — see the <a href="./arrow.html">Arrow chapter</a>.</p>
-<h2 id="errors"><a class="header" href="#errors">Errors</a></h2>
+<h3 id="errors"><a class="header" href="#errors">Errors</a></h3>
 <p><code>loess</code> returns <code>LoessError</code>:</p>
 <ul>
 <li><code>InvalidSpan(f64)</code> — <code>span ≤ 0</code> or <code>span &gt; 1</code>.</li>
@@ -94,6 +96,7 @@ enabled, <code>arrow_compat::loess_batch</code> routes through a hand-rolled
 with <code>Missing::Interpolate</code>.</li>
 </ul>
 <h2 id="simple-moving-average"><a class="header" href="#simple-moving-average">Simple moving average</a></h2>
+<p><a href="./smoothing.html?example=Moving+average#explorer">Adjust the window</a> to compare a local average over 3 observations with one over 12. On daily bike rentals, a window of 7 averages a week.</p>
 <p><code>sma(y, window)</code> is a centred moving average the same length as <code>y</code>,
 with <code>NaN</code> at the first and last <code>window / 2</code> positions. An even
 <code>window</code> uses the 2×m form, which weights the two end points by half so
@@ -106,7 +109,10 @@ estimate inside <a href="./seasonal_decompose.html"><code>seasonal_decompose</co
 let trend = sma(&amp;y, 12);</code></pre>
 </div>
 <p>For a trailing window, use <code>gannet::stats::rolling_mean</code>.</p>
-<h2 id="exponentially-weighted-moving-average"><a class="header" href="#exponentially-weighted-moving-average">Exponentially weighted moving average</a></h2>
+<h2 id="exponentially-weighted-moving-average"><a class="header" href="#exponentially-weighted-moving-average">Exponential smoothing</a></h2>
+<p><a href="./smoothing.html?example=Exponential+smoothing#explorer">Adjust alpha</a> to control how quickly the exponentially weighted moving average responds.
+Try 0.10 for a slower response, then 0.80 to track recent changes.
+Unlike a fixed window, older observations lose weight gradually. At 1 the result follows the input exactly.</p>
 <p><code>ewma(y, alpha)</code> starts at the first observation and then moves a
 fraction <code>alpha</code> of the way toward each new value:</p>
 <pre><code class="language-text">s[0] = y[0]

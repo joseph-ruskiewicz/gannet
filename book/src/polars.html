@@ -291,29 +291,7 @@ Labels follow column order (wide) or row order (list).
 <code>labels_series</code> turns them into a UInt32 <code>Series</code> named <code>"cluster"</code>,
 and <code>centroids_frame</code> puts the centroids in a <code>DataFrame</code> with one
 column per cluster.</p>
-<div data-example="clustering">
-<pre><code class="language-rust">use gannet::models::clustering::{KMeansOpts, KMedoidsOpts};
-use gannet::polars_compat;
-use gannet::stats::Metric;
-use polars::prelude::*;
-
-// prices: one Float64 column per ticker, all the same length
-let fit = polars_compat::kmeans_columns(&amp;prices, KMeansOpts::new(3).with_seed(7))?;
-// fit.labels[j] is the cluster of prices.columns()[j]
-let centroids = polars_compat::centroids_frame(&amp;fit.centroids)?;
-// centroids has columns cluster_0, cluster_1, cluster_2
-
-// sessions: a List(Float64) column, one series per row, uneven lengths
-let fit = polars_compat::kmedoids_series(
-    sessions.column("curve")?.as_materialized_series(),
-    KMedoidsOpts::new(4).with_metric(Metric::Dtw { window: Some(10) }),
-)?;
-let sessions = sessions.hstack(&amp;[polars_compat::labels_series(&amp;fit.labels).into_column()])?;
-
-// Square distance matrix, columns named after the input columns
-let dist = polars_compat::pairwise_distances_columns(&amp;prices, Metric::dtw())?;
-</code></pre>
-</div>
+<div data-example="clustering"></div>
 <p>Nulls in any column, any row, or inside a row return <code>HasNulls</code>. A
 <code>*_series</code> input that is not <code>List(Float64)</code> returns <code>NotFloat64List</code>.
 Fixed-size <code>Array</code> columns are not read yet: cast them to <code>List</code>

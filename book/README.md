@@ -119,3 +119,16 @@ isolated mode. The verifier compares every pair of outputs for identical
 shapes and missing positions, with relative tolerance 1e-8 and absolute
 tolerance 1e-9. Pass a CSV path to save the results or omit it to print
 only the counts and any failures.
+
+## Interactive smoothing and clustering
+
+The smoothing controls load a script for the selected method and dataset.
+`smoothing_controls.py` runs both Python variants at each slider setting
+during catalog generation. The static builder turns those results into
+Topcoat graphs and matching code tabs. Keep the controls in sync with
+the numeric arguments in the examples. The URL records the current value.
+
+`cluster_examples.py` fits each model on complete Cylinder–Bell–Funnel
+signals. Row IDs are one-based in the explorer. Model labels start at zero.
+The graph renderer shares a scale across the groups. For a medoid, the
+checker verifies the highlighted line equals the corresponding input row.

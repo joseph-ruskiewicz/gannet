@@ -54,24 +54,7 @@ and k-medoids accept. Euclidean k-means and k-Shape need equal lengths.</p>
 <p>The fits are the core <code>KMeansFit</code>, <code>KShapeFit</code>, and <code>KMedoidsFit</code>, with
 labels in column order (batch) or row order (list). <code>labels_array</code>
 turns labels into a <code>UInt32Array</code>.</p>
-<div data-example="clustering">
-<pre><code class="language-rust">use gannet::arrow_compat;
-use gannet::models::clustering::{KMeansOpts, KShapeOpts};
-use gannet::stats::Metric;
-
-// stocks: a RecordBatch with one Float64 column per ticker
-let fit = arrow_compat::kshape_batch(&amp;stocks, KShapeOpts::new(3).with_seed(7))?;
-let labels = arrow_compat::labels_array(&amp;fit.labels);
-// labels.value(j) is the cluster of column j
-
-// curves: a ListArray of Float64, one series per row, uneven lengths
-let opts = KMeansOpts::new(4).with_metric(Metric::Dtw { window: Some(10) });
-let fit = arrow_compat::kmeans_list(&amp;curves, opts)?;
-
-// Square distance matrix with the input schema
-let dist = arrow_compat::pairwise_distances_batch(&amp;stocks, Metric::dtw())?;
-</code></pre>
-</div>
+<div data-example="clustering"></div>
 <p>A null row or a null inside a row returns <code>ArrowError::HasNulls</code>, and a
 list whose values are not <code>Float64</code> returns <code>ArrowError::WrongType</code>.</p>
 <h2 id="simd-kernel"><a class="header" href="#simd-kernel">SIMD kernel</a></h2>

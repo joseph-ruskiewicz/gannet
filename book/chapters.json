@@ -9,7 +9,7 @@
   },
   "smoothing": {
     "group": "Smoothing",
-    "label": "LOESS"
+    "label": "Smoothing"
   },
   "stl": {
     "group": "Decomposition",

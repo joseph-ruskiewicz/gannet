@@ -1,8 +1,8 @@
 //! Time-series clustering: k-means (Euclidean, DTW, soft-DTW), k-Shape,
 //! and k-medoids on synthetic series with known classes.
 //!
-//! Three shapes (a bump, one sine cycle, and a dip) are drawn at a
-//! random position, slightly stretched, with noise. Each model is scored
+//! The Cylinder–Bell–Funnel generator draws five signals per shape.
+//! Each model is scored
 //! against the true classes with the adjusted Rand index (1 is a perfect
 //! match, 0 is chance). Then the silhouette picks `k` without looking at
 //! the classes, a fitted model labels new series, and DBA averages one
@@ -10,7 +10,7 @@
 //!
 //! Run with:
 //!
-//!   cargo run --release --example clustering
+//!   cargo run --release --features datasets --example clustering
 
 use gannet::models::clustering::{
     BarycenterOpts, adjusted_rand_index, dba, euclidean_barycenter, kmedoids_precomputed,
@@ -19,60 +19,20 @@ use gannet::models::clustering::{
 use gannet::stats::{Metric, pairwise_distances};
 use gannet::{KMeansOpts, KMedoidsOpts, KShapeOpts, kmeans, kmedoids, kshape};
 
-/// xorshift64, mapped to [0, 1).
-struct Rng(u64);
-
-impl Rng {
-    fn uniform(&mut self) -> f64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 >> 11) as f64 / (1u64 << 53) as f64
-    }
-}
-
-/// `per` series of each of three shapes, length `len`. Returns the series
-/// and their true classes.
-fn shapes(per: usize, len: usize, rng: &mut Rng) -> (Vec<Vec<f64>>, Vec<usize>) {
-    let pi = std::f64::consts::PI;
-    let mut series = Vec::new();
-    let mut classes = Vec::new();
-    for class in 0..3 {
-        for _ in 0..per {
-            let start = len as f64 / 3.0 + (rng.uniform() - 0.5) * len as f64 / 4.0;
-            let width = len as f64 / 3.0 * (1.0 + 0.2 * (rng.uniform() - 0.5));
-            let s: Vec<f64> = (0..len)
-                .map(|t| {
-                    let u = (t as f64 - start) / width;
-                    let shape = if (0.0..1.0).contains(&u) {
-                        match class {
-                            0 => (pi * u).sin(),
-                            1 => (2.0 * pi * u).sin(),
-                            _ => -(pi * u).sin(),
-                        }
-                    } else {
-                        0.0
-                    };
-                    shape + 0.1 * (rng.uniform() - 0.5)
-                })
-                .collect();
-            series.push(s);
-            classes.push(class);
-        }
-    }
-    (series, classes)
-}
-
-/// DTW with a Sakoe-Chiba radius of 12 steps, wide enough for the shifts above.
+/// DTW with a Sakoe-Chiba radius of 12 samples.
 const DTW: Metric = Metric::Dtw { window: Some(12) };
 
 fn main() {
-    let mut rng = Rng(0x5EED);
-    let (series, classes) = shapes(15, 60, &mut rng);
-    println!("{} series of length 60, 3 true classes\n", series.len());
+    let data = gannet::datasets::cbf(5, 13);
+    let (series, classes) = (data.x, data.y);
+    println!(
+        "{} series of length {}, 3 true classes\n",
+        series.len(),
+        series[0].len()
+    );
 
     // ── 1. k-means under three distances. ───────────────────────────
-    //    Euclidean compares point by point, so shifted bumps look far
+    //    Euclidean compares point by point, so shifted signals look far
     //    apart. DTW lines them up first. Soft-DTW is a smooth DTW.
     println!("k-means, k = 3:");
     for (name, metric) in [
@@ -125,12 +85,25 @@ fn main() {
     );
 
     // ── 3. k-medoids: centres are real series. ──────────────────────
-    let km = kmedoids(&series, KMedoidsOpts::new(3).with_metric(DTW)).unwrap();
+    let km = kmedoids(&series, KMedoidsOpts::new(3)).unwrap();
     println!(
-        "\nk-medoids (DTW, window 12): ARI {:.3}, medoids are series {:?}",
-        adjusted_rand_index(&km.labels, &classes).unwrap(),
-        km.medoid_indices
+        "\nk-medoids (DTW): ARI {:.3}",
+        adjusted_rand_index(&km.labels, &classes).unwrap()
     );
+    for (group, &medoid) in km.medoid_indices.iter().enumerate() {
+        let members: Vec<_> = km
+            .labels
+            .iter()
+            .enumerate()
+            .filter(|&(_, &label)| label == group)
+            .map(|(i, _)| format!("S{:02} ({})", i + 1, data.class_names[classes[i]]))
+            .collect();
+        println!(
+            "  Cluster {group}, medoid S{:02}: {}",
+            medoid + 1,
+            members.join(", ")
+        );
+    }
 
     // ── 4. Choosing k with the silhouette. ──────────────────────────
     //    One distance matrix, reused for every k.
@@ -155,7 +128,8 @@ fn main() {
     }
 
     // ── 5. Labelling new series. ────────────────────────────────────
-    let (fresh, fresh_classes) = shapes(2, 60, &mut rng);
+    let unseen = gannet::datasets::cbf(2, 42);
+    let (fresh, fresh_classes) = (unseen.x, unseen.y);
     let predicted = fit.predict(&fresh).unwrap();
     println!("\npredict on 6 new series:");
     println!("  true classes  {fresh_classes:?}");
@@ -165,7 +139,7 @@ fn main() {
     let ragged: Vec<Vec<f64>> = series
         .iter()
         .enumerate()
-        .map(|(i, s)| s[..60 - 2 * (i % 5)].to_vec())
+        .map(|(i, s)| s[..s.len() - 2 * (i % 5)].to_vec())
         .collect();
     let rag = kmeans(
         &ragged,
@@ -177,22 +151,22 @@ fn main() {
     .unwrap();
     let lens: Vec<usize> = rag.centroids.iter().map(|c| c.len()).collect();
     println!(
-        "\nk-means (DTW) on lengths 52 to 60: ARI {:.3}, centroid lengths {:?}",
+        "\nk-means (DTW) on lengths 120 to 128: ARI {:.3}, centroid lengths {:?}",
         adjusted_rand_index(&rag.labels, &classes).unwrap(),
         lens
     );
 
     // ── 7. Averaging one class: DBA against the pointwise mean. ─────
-    let bumps: Vec<&Vec<f64>> = series
+    let cylinders: Vec<&Vec<f64>> = series
         .iter()
         .zip(&classes)
         .filter(|&(_, &c)| c == 0)
         .map(|(s, _)| s)
         .collect();
-    let mean = euclidean_barycenter(&bumps).unwrap();
-    let center = dba(&bumps, BarycenterOpts::new().with_window(Some(10))).unwrap();
+    let mean = euclidean_barycenter(&cylinders).unwrap();
+    let center = dba(&cylinders, BarycenterOpts::new().with_window(Some(10))).unwrap();
     let peak = |v: &[f64]| v.iter().cloned().fold(f64::MIN, f64::max);
-    println!("\naveraging the 15 bump series:");
+    println!("\naveraging the 5 cylinder series:");
     println!("  pointwise mean peak {:.3}", peak(&mean));
     println!("  DBA peak            {:.3}", peak(&center));
 }

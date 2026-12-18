@@ -1,5 +1,7 @@
 """Build interactive examples from Gannet's Python bindings. See book/README.md."""
 
+import cluster_examples
+import smoothing_controls
 from inline_examples import build_inline
 from polars_examples import complete
 import json
@@ -416,10 +418,7 @@ for f in ("forward_fill", "backward_fill", "linear_interpolate"):
         ),
         note="Observations 5 through 7 are hidden before filling the gap.",
     )
-for span in (0.3, 0.1, 0.6):
-    transform(
-        "smoothing", f"LOESS · {span:.0%} span", "loess", f"{span}, 1", str(span), "?"
-    )
+transform("smoothing", "LOESS", "loess", "0.3, 1", "0.3", "?")
 transform("smoothing", "Moving average", "sma", "12", "12")
 transform("smoothing", "Exponential smoothing", "ewma", "0.3", "0.3")
 for page, f, opt in [
@@ -554,23 +553,11 @@ add(
     "gt.lag_regression_forecast(y, 12, lags=[1, 2, 12]).mean",
     axis="forecast",
 )
-for f, opt in [
-    ("kmeans", "KMeansOpts"),
-    ("kshape", "KShapeOpts"),
-    ("kmedoids", "KMedoidsOpts"),
-]:
-    add(
-        "clustering",
-        f,
-        f"{f}(&years, {opt}::new(2).with_seed(7))?.labels",
-        f"gt.{f}(years, 2, seed=7).labels",
-        setup=(
-            "let years: Vec<_> = y.chunks(12).map(|row| row.to_vec()).collect();\n",
-            "years = y.reshape(-1, 12)\n",
-        ),
-        axis="year",
-        note="Each year is a separate series. Cluster numbers identify groups and have no numerical order.",
-    )
+pages["clustering"] = cluster_examples.recipes(13, series, values)
+other_clusters = cluster_examples.recipes(7, extra_series, values)
+for item, other in zip(pages["clustering"], other_clusters):
+    alternatives[id(item)] = [other]
+
 for f in ("catch22", "catch24"):
     add(
         "catch22",
@@ -973,59 +960,6 @@ add(
     plot=lambda x: x[:, 0],
     note="The first catch22 feature for each year, using five histogram bins.",
 )
-for f, arg in [
-    ("euclidean_barycenter", ""),
-    ("shape_extraction", ", None"),
-    ("dba", ", BarycenterOpts::new()"),
-    ("soft_dtw_barycenter", ", 1.0, BarycenterOpts::new()"),
-]:
-    add(
-        "clustering",
-        f.replace("_", " ").capitalize(),
-        f"{f}(&years{arg})?",
-        f"gt.{f}(years)",
-        module="models::clustering",
-        setup=years,
-        axis="month",
-        note="One representative 12-month profile for the collection of annual series.",
-    )
-matrix = (
-    years[0]
-    + "let dist = gannet::stats::pairwise_distances(&years, gannet::stats::Metric::Euclidean)?;\n",
-    years[1] + 'dist = gt.pairwise_distances(years, metric="euclidean")\n',
-)
-add(
-    "clustering",
-    "Precomputed k-medoids",
-    "kmedoids_precomputed(&dist, KMedoidsOpts::new(2))?.labels",
-    "gt.kmedoids_precomputed(dist, 2).labels",
-    module="models::clustering",
-    setup=matrix,
-    axis="year",
-)
-for f in ("silhouette_samples", "silhouette_score", "adjusted_rand_index"):
-    labels = (
-        matrix[0]
-        + "let labels = kmedoids_precomputed(&dist, KMedoidsOpts::new(2))?.labels;\n",
-        matrix[1] + "labels = gt.kmedoids_precomputed(dist, 2).labels\n",
-    )
-    rand = f == "adjusted_rand_index"
-    add(
-        "clustering",
-        f.replace("_", " ").capitalize(),
-        f"{f}(&labels, &kmeans(&years, KMeansOpts::new(2))?.labels)?"
-        if rand
-        else f"{f}(&dist, &labels)?",
-        f"gt.{f}(labels, gt.kmeans(years, 2).labels)"
-        if rand
-        else f"gt.{f}(dist, labels)",
-        module="models::clustering",
-        setup=labels,
-        axis="year" if f == "silhouette_samples" else "",
-        note="Agreement between k-means and k-medoids."
-        if rand
-        else "Separation of two k-medoids clusters using Euclidean distance.",
-    )
 for title, r, p in [
     (
         "Pairwise distances",
@@ -1209,19 +1143,6 @@ add(
     plugin='gp.change_points("y", penalty=50000.0)',
     note="Each value is the index of a change in the mean.",
 )
-add(
-    "clustering",
-    "DTW nearest neighbor",
-    "years[8..].iter().map(|row| model.predict(row)).collect::<Result<Vec<_>,_>>()?",
-    "model.predict(years[8:])",
-    setup=(
-        "let years: Vec<_> = y.chunks(12).collect();\nlet model = DtwKnn::fit(&years[..8], &[0,0,0,0,1,1,1,1], 1, None, false)?;\n",
-        "years = y.reshape(-1, 12)\nmodel = gt.dtw_knn(years[:8], [0,0,0,0,1,1,1,1], k=1)\n",
-    ),
-    note="Train on the first eight years and classify the last four.",
-    axis="year",
-)
-
 for page, keys in {
     "introduction": [("stl", 0), ("baselines", 1), ("smoothing", 0), ("transforms", 0)],
     "installation": [("transforms", 2), ("smoothing", 0)],
@@ -1289,17 +1210,47 @@ print(fit.to_series().to_list())""",
     ]
     y, t = data.values[:n], data.timestamps[:n]
     series[name] = values(y)
-    return dict(label="LOESS · elapsed time", data=name, code=code,
-                times=values(t), out=values(gt.loess(y, span, timestamps=t)),
-                note=f"{note} Local linear fit using {span:.0%} of observations.")
+    return dict(
+        label="LOESS · elapsed time",
+        data=name,
+        code=code,
+        times=values(t),
+        out=values(gt.loess(y, span, timestamps=t)),
+        note=f"{note} Local linear fit using {span:.0%} of observations.",
+    )
 
 
 timed = [
-    timed_example("old_faithful", 272, 0.12, "Time starts at the first eruption. Each wait sets the next horizontal gap."),
-    timed_example("co2_observed", 120, 0.06, "The first 120 readings skip months 61 to 63. The line connects observations across the gap."),
-    timed_example("bike_sharing_hourly", 168, 0.06, "First 168 recorded hours. Missing hours have no input row."),
-    timed_example("online_retail", 120, 0.15, "First 120 active minutes. Purchases sharing a minute are summed."),
-    timed_example("irregular_sampling", 120, 0.09, "Seed 7. Compare against the noise-free sine wave in d.truth."),
+    timed_example(
+        "old_faithful",
+        272,
+        0.12,
+        "Time starts at the first eruption. Each wait sets the next horizontal gap.",
+    ),
+    timed_example(
+        "co2_observed",
+        120,
+        0.06,
+        "The first 120 readings skip months 61 to 63. The line connects observations across the gap.",
+    ),
+    timed_example(
+        "bike_sharing_hourly",
+        168,
+        0.06,
+        "First 168 recorded hours. Missing hours have no input row.",
+    ),
+    timed_example(
+        "online_retail",
+        120,
+        0.15,
+        "First 120 active minutes. Purchases sharing a minute are summed.",
+    ),
+    timed_example(
+        "irregular_sampling",
+        120,
+        0.09,
+        "Seed 7. Compare against the noise-free sine wave in d.truth.",
+    ),
 ]
 pages["smoothing"].append(timed[0])
 alternatives[id(timed[0])] = timed[1:]
@@ -1308,8 +1259,6 @@ for item in timed:
     preview = item | {"label": "Timed LOESS · " + item["data"].replace("_", " ")}
     pages["datasets"].append(preview)
     alternatives[id(preview)] = []
-
-
 
 
 for chapter, items in pages.items():
@@ -1425,7 +1374,13 @@ for chapter, recipes in pages.items():
             by_dataset.setdefault(variant["data"], []).append(variant)
 (ROOT / "variants.json").write_text(
     json.dumps(
-        dict(pages=variants, series=extra_series),
+        dict(
+            pages=variants,
+            series=extra_series,
+            smoothing=smoothing_controls.generate(
+                pages["smoothing"], alternatives, values
+            ),
+        ),
         ensure_ascii=False,
         allow_nan=False,
         separators=(",", ":"),

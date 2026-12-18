@@ -1,5 +1,7 @@
 """Topcoat reference panels keyed by chapter and section anchor."""
 
+import cluster_examples
+
 
 def build_inline(pages, demo):
     def chart(page, label):
@@ -93,7 +95,7 @@ import gannet_ts.polars as gp
             ),
         },
         "smoothing": {
-            "loess": chart("smoothing", "LOESS · 30% span"),
+            "loess": chart("smoothing", "LOESS"),
             "single-point-queries": demo(
                 "loess_at(&y, 17.5, 0.3, 1)?",
                 "gt.loess_at(y, 17.5, 0.3)",
@@ -239,67 +241,7 @@ import gannet_ts.polars as gp
                 ),
             ),
         },
-        "clustering": {
-            "time-series-clustering": demo(
-                "kmeans(&years, KMeansOpts::new(2).with_metric(gannet::stats::Metric::dtw()))?.labels",
-                'gt.kmeans(years, 2, metric="dtw").labels',
-                setup=(
-                    "let years: Vec<_> = y.chunks(12).collect();\n\n",
-                    "years = y.reshape(-1, 12)\n\n",
-                ),
-                module="models::clustering",
-            ),
-            "k-means": demo(
-                "kmeans(&years, opts)?.labels",
-                'gt.kmeans(years, 3, metric="dtw", window=6, n_init=5, seed=42).labels',
-                setup=(
-                    "let years: Vec<_> = y.chunks(12).collect();\nlet opts = KMeansOpts::new(3).with_metric(gannet::stats::Metric::Dtw { window: Some(6) })\n    .with_n_init(5).with_seed(42);\n",
-                    "years = y.reshape(-1, 12)\n\n",
-                ),
-                module="models::clustering",
-            ),
-            "k-shape": chart("clustering", "kshape"),
-            "k-medoids": demo(
-                "kmedoids(&years, KMedoidsOpts::new(3).with_metric(gannet::stats::Metric::Sbd))?.labels",
-                'gt.kmedoids(years, 3, metric="sbd").labels',
-                setup=(
-                    "let years: Vec<_> = y.chunks(12).collect();\n\n",
-                    "years = y.reshape(-1, 12)\n\n",
-                ),
-                module="models::clustering",
-            ),
-            "from-a-distance-matrix": chart("clustering", "Precomputed k-medoids"),
-            "averaging-on-its-own": chart("clustering", "Dba"),
-            "averaging-on-its-own-2": demo(
-                "dba_with_init(&years[..2], years[0], Some(&[3.0, 1.0]), BarycenterOpts::new())?",
-                "gt.dba(years[:2], init=years[0], weights=[3., 1.])",
-                setup=(
-                    "let years: Vec<_> = y.chunks(12).collect();\n\n",
-                    "years = y.reshape(-1, 12)\n\n",
-                ),
-                module="models::clustering",
-            ),
-            "choosing-k": chart("clustering", "Silhouette score"),
-            "scoring-against-known-classes": chart("clustering", "Adjusted rand index"),
-            "labelling-new-series": demo(
-                "fit.predict(&years[11..])?",
-                "fit.predict(years[11:])",
-                setup=(
-                    "let years: Vec<_> = y.chunks(12).collect();\nlet fit = kmeans(&years[..11], KMeansOpts::new(3).with_metric(gannet::stats::Metric::dtw()))?;\n",
-                    'years = y.reshape(-1, 12)\nfit = gt.kmeans(years[:-1], 3, metric="dtw")\n',
-                ),
-                module="models::clustering",
-            ),
-            "unequal-lengths": demo(
-                "kmeans(&ragged, KMeansOpts::new(3).with_metric(gannet::stats::Metric::dtw()))?.labels",
-                'gt.kmeans(ragged, 3, metric="dtw").labels',
-                setup=(
-                    "let years: Vec<_> = y.chunks(12).collect();\nlet ragged: Vec<_> = years.iter().enumerate().map(|(i,row)| &row[..12-i%3]).collect();\n",
-                    "years = y.reshape(-1, 12)\nragged = [row[:12-i%3] for i,row in enumerate(years)]\n",
-                ),
-                module="models::clustering",
-            ),
-        },
+        "clustering": cluster_examples.inline(chart),
         "catch22": {
             "compute-the-whole-vector": chart("catch22", "catch22"),
             "many-series-at-once": chart("catch22", "Batch by year"),
@@ -625,14 +567,7 @@ import gannet_ts.polars as gp
                     'import gannet_ts.arrow as ga\nimport pyarrow as pa\nbatch = pa.record_batch({f"sensor_{i}": row for i,row in enumerate(y.reshape(-1, 72))})\n',
                 ),
             ),
-            "clustering": demo(
-                "gannet::arrow_compat::kshape_batch(&batch, KShapeOpts::new(3).with_seed(7))?.labels",
-                "ga.kshape_batch(batch, 3, seed=7)",
-                setup=(
-                    'use arrow::array::{ArrayRef, Float64Array};\nuse arrow::record_batch::RecordBatch;\nuse std::sync::Arc;\nlet columns = y.chunks(12).enumerate().map(|(i, row)| {\n    let array: ArrayRef = Arc::new(Float64Array::from(row.to_vec()));\n    (format!("sensor_{i}"), array)\n});\nlet batch = RecordBatch::try_from_iter(columns)?;\n',
-                    'import gannet_ts.arrow as ga\nimport pyarrow as pa\nbatch = pa.record_batch({f"sensor_{i}": row for i,row in enumerate(y.reshape(-1, 12))})\n',
-                ),
-            ),
+            "clustering": cluster_examples.arrow(chart),
             "transforms": chart("arrow", "Standardize"),
         },
         "installation": {
@@ -798,7 +733,7 @@ out = history.group_by("store", maintain_order=True).agg(fc.struct.field("mean")
 result = out["fc"].to_list()""",
             ),
             "keep-training-and-test-rows-separate": chart("metrics", "MASE"),
-            "single-series": chart("polars", "LOESS · 30% span"),
+            "single-series": chart("polars", "LOESS"),
             "batched-multi-column": polars(
                 demo(
                     "y.chunks(72).map(|row| stl(row, StlOpts::new(12)).unwrap().trend).collect::<Vec<_>>()",

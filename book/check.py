@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from build import STYLES, script_paths, chart_data
+from smoothing_controls import adjust
 
 book = Path(__file__).resolve().parent
 output = book / "book"
@@ -61,6 +62,19 @@ def check_graphs(html, items, series):
         markup = "".join(templates[key] for key in refs.split())
         paired = item.get("axis") in ("compare", "holdout")
         counts = [12 if paired else len(series[item["data"]])]
+        if "clusters" in item:
+            groups = item["clusters"]
+            rows = series[item["data"]]
+            assert len(groups["labels"]) == len(groups["truth"]) == len(rows)
+            assert set(groups["labels"]) == set(range(len(groups["centers"])))
+            assert all(len(row) == 128 for row in rows + groups["centers"])
+            for j, i in enumerate(groups.get("indices", [])):
+                assert groups["labels"][i] == j and groups["centers"][j] == rows[i]
+            counts = [128] * len(groups["centers"])
+            plots = re.findall(r"<svg .*?</svg>", markup)
+            assert [p.count('data-chart="line"') for p in plots] == [
+                groups["labels"].count(i) + 1 for i in range(len(counts))
+            ]
         if "out" in item:
             counts.append(len(item["out"]))
         assert [int(n) for n in re.findall(r'aria-valuemax="(\d+)"', markup)] == counts
@@ -70,6 +84,12 @@ def check_graphs(html, items, series):
             t = item["times"]
             assert len(t) == counts[0] == counts[1]
             assert all(a < b for a, b in zip(t, t[1:]))
+        if "clusters" in item:
+            assert (
+                len(set(re.findall(r'<div data-chart="value-axis".*?</div>', markup)))
+                == 1
+            )
+            continue
         if paired or "times" in item:
             axes = re.findall(r'<div data-chart="value-axis".*?</div>', markup)
             assert len(axes) == 2 and axes[0] == axes[1]
@@ -126,6 +146,39 @@ for chapter in chapters:
             choices[r["label"]].append(name)
             for snippet in r["code"][2:]:
                 compile(snippet, chapter, "exec")
+    if chapter == "smoothing":
+        assert 'id="strength"' in html
+        for i, default in enumerate(items):
+            for name in [default["data"], *choices[default["label"]]]:
+                source = (
+                    default
+                    if name == default["data"]
+                    else next(
+                        r
+                        for r in alternatives["pages"][chapter][name]
+                        if r["label"] == default["label"]
+                    )
+                )
+                path = output / f"data/smoothing-steps-{name}-{i}.js"
+                payload = json.loads(path.read_text().split(" = ", 1)[1].rstrip(";\n"))
+                control = alternatives["smoothing"][name][default["label"]]
+                steps = control["steps"]
+                assert steps == sorted(set(steps)) and control["default"] in steps
+                assert all(
+                    payload[k] == control[k] for k in ("steps", "param", "default")
+                )
+                outputs = control["outputs"]
+                result = "out" if "out" in source else "score"
+                assert outputs[steps.index(control["default"])] == source[result]
+                assert len(outputs) == len(steps)
+                adjusted = [
+                    adjust(source, v) | {result: y} for v, y in zip(steps, outputs)
+                ]
+                assert payload["recipes"] == [chart_data(r) for r in adjusted]
+                assert programs(payload["markup"]) == [
+                    code for r in adjusted for code in r["code"]
+                ]
+                check_graphs(payload["markup"], adjusted, {name: payload["values"]})
     assert catalog["recipes"] == [
         chart_data(r) | {"choices": choices[r["label"]]} for r in items
     ]
@@ -145,7 +198,10 @@ for chapter in chapters:
     assert 'class="tk-keyword"' in html
     for item in items:
         assert data["series"][item["data"]]
-        assert item.get("out") or "score" in item, (chapter, item["label"])
+        assert item.get("out") or "score" in item or "clusters" in item, (
+            chapter,
+            item["label"],
+        )
         if item.get("axis") == "feature":
             assert len(item["out"]) == len(item["names"])
     for code in [item["code"] for item in items] + list(entries.values()):

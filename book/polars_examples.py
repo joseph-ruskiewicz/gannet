@@ -137,24 +137,6 @@ def rust_program(call, setup, output, module, data, rank, tag):
             + setup.strip().split(" = ")[1].rstrip(";")
             + ", 6)"
         )
-    elif (
-        function in ("kmeans", "kshape", "kmedoids")
-        and call.startswith(function + "(&years, ")
-        and "opts" not in call
-    ):
-        options = call.split("&years, ")[1].split(")?.labels")[0]
-        return (
-            imports
-            + f"""
-fn main() -> Result<(), Box<dyn std::error::Error>> {{
-    let y = {data};
-    let rows: Vec<_> = y.chunks(12).map(|row| Series::new("year".into(), row)).collect();
-    let series = Series::new("years".into(), rows);
-    let fit = polars_compat::{function}_series(&series, {options})?;
-    println!("{{:?}}", fit.labels);
-    Ok(())
-}}"""
-        )
     elif call.startswith("irfft("):
         op = 'ga::irfft(ga::rfft(col("y")), 144)'
     elif call.startswith("rfftfreq("):
@@ -416,7 +398,7 @@ def python_program(page, tag, call, setup, data, rank):
             )
     if "_forecast(y," in call:
         return show(fc(call))
-    if page == "arrow" and tag != "clustering":
+    if page == "arrow":
         if "batch" in call:
             size = 5 if "loess" in call else 72
             op = (
@@ -436,43 +418,13 @@ def python_program(page, tag, call, setup, data, rank):
                 "Standardize": 'gp.standardize("y")',
             }[tag]
         )
-    if page == "clustering" or "distances(years" in call or tag == "clustering":
-        panel = f"years = {data}.reshape(-1, 12)\n"
-        if tag == "DTW nearest neighbor":
-            return show(
-                'gp.dtw_knn("year", model)',
-                source=panel
-                + 'model = gt.dtw_knn(years[:8], [0,0,0,0,1,1,1,1], k=1)\ndf = pl.DataFrame({"year": years[8:].tolist()})\n',
-            )
-        if "ragged" in call:
-            panel += "years = [row[:12-i%3].tolist() for i, row in enumerate(years)]\n"
-        panel += (
-            'df = pl.DataFrame({"year": years})\n'
-            if "ragged" in call
-            else 'df = pl.DataFrame({"year": years.tolist()})\n'
-        )
+    if "distances(years" in call:
+        panel = f'years = {data}.reshape(-1, 12)\ndf = pl.DataFrame({{"year": years.tolist()}})\n'
         expr = (
             call.replace("gt.", "gp.")
             .replace("years[:1]", 'pl.col("year").head(1)')
-            .replace("years[:2]", 'pl.col("year").head(2)')
-            .replace("years[0]", "init_row")
             .replace("years", '"year"')
-            .replace("ragged", '"year"')
-            .replace(".labels", "")
         )
-        if "init_row" in expr:
-            panel += "init_row = years[0].tolist()\n"
-        if tag == "clustering":
-            expr = 'gp.kshape("year", 3, seed=7)'
-        if tag == "labelling-new-series":
-            expr = 'gp.kmeans_predict(pl.col("year").head(11), pl.col("year").tail(1), 3, metric="dtw")'
-        if "dist = " in setup:
-            panel += 'df = df.with_columns(dist=gp.pairwise_distances("year"))\n'
-            if "labels =" in setup:
-                panel += (
-                    'df = df.with_columns(labels=gp.kmedoids_precomputed("dist", 2))\n'
-                )
-            expr = expr.replace("(dist,", '("dist",').replace("labels", '"labels"')
         return show(expr, source=panel)
     if page == "catch22":
         if rank == 2:

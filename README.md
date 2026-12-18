@@ -171,7 +171,8 @@ cargo run --no-default-features --features polars-lazy --example polars_time
 | --- | --- | --- |
 | None | `stationarity`, `loess_smoothing`, `distances` | Differencing decisions, smoother settings and distances between signals |
 | None | `standard_scaler`, `min_max_scaler` | Fit a scaler and invert the transformation |
-| `models` | `arima_workflow`, `arimax`, `clustering` | Model diagnostics, external predictors and clustering by shape |
+| `models` | `arima_workflow`, `arimax` | Model diagnostics and external predictors |
+| `models,datasets` | `clustering` | Group Cylinder–Bell–Funnel signals and inspect the medoids |
 | `catch22` | `catch22_features` | Compare fingerprints of four simulated signals |
 | `spectral` | [`spectral_cycle`](examples/spectral_cycle.rs) | Recover a 24-hour cycle and check the inverse FFT |
 | `datasets` | `decomposition` | Compare classical decomposition and STL on CO2 and AirPassengers |

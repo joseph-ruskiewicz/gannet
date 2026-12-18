@@ -1,30 +1,27 @@
 <h1 id="time-series-clustering"><a class="header" href="#time-series-clustering">Time-series clustering</a></h1>
-<p class="intro">Group years with similar monthly patterns.</p>
+<p class="intro">Compare 15 independent signals. Each thin line is one signal, and the bold line represents its group.</p>
+<h2 id="reading-the-clusters"><a class="header" href="#reading-the-clusters">Reading the clusters</a></h2>
+<p>Each signal has 128 samples. The generator makes five cylinders with a raised plateau,
+five bells that rise gradually, and five funnels that taper down. Their starting times,
+durations, heights and noise vary. The horizontal axis shows sample position.
+All panels share the same vertical scale.</p>
+<p>In the clustering examples the model sees only the measurements. The shape counts
+above each panel let you check its assignments afterward. Choose a signal to trace it
+against the bold line. The same ID follows that signal when you change methods
+on the same dataset. S01 is the first row, at index 0 in code. Cluster numbers can change between fits.
+Use <code>fit.medoids</code> for k-medoids or <code>fit.centroids</code> for k-means and k-Shape in the Rust and NumPy examples.</p>
+<p>Start with <strong>kmedoids</strong> and seed 13. Cluster 2 contains five funnels
+and one cylinder. Select S03 to see that cylinder alongside the medoid.
+Switch to <strong>kmeans</strong> to see how a pointwise mean differs from a real signal.</p>
 <p><code>gannet::models::clustering</code> groups series by shape, with no labels.
 Each model takes a collection of series, one slice per series, and
 returns a fit with a label per series and one representative per
 cluster. It needs the <code>models</code> feature, which is on by default.
 <code>kmeans</code>, <code>kshape</code>, <code>kmedoids</code>, and their options and fit types are
 also re-exported at the crate root.</p>
-<div data-example="time-series-clustering">
-<pre><code class="language-rust">use gannet::stats::Metric;
-use gannet::{kmeans, KMeansOpts};
-
-// Two shapes, each seen at three different speeds.
-let rise = |n: usize| -&gt; Vec&lt;f64&gt; { (0..n).map(|t| t as f64 / n as f64).collect() };
-let peak = |n: usize| -&gt; Vec&lt;f64&gt; {
-    (0..n).map(|t| 1.0 - (2.0 * t as f64 / n as f64 - 1.0).abs()).collect()
-};
-let series = vec![rise(20), peak(20), rise(25), peak(25), rise(30), peak(30)];
-
-let fit = kmeans(&amp;series, KMeansOpts::new(2).with_metric(Metric::dtw()))?;
-// fit.labels: rises in one cluster, peaks in the other.
-let new_label = fit.predict(&amp;[rise(22)])?[0];
-</code></pre>
-</div>
+<div data-example="time-series-clustering"></div>
 <p>The distances these models use are covered in
-<a href="./distances.html">Distances between series</a>. <code>cargo run --example clustering</code> runs every model in this chapter on synthetic series with
-known classes.</p>
+<a href="./distances.html">Distances between series</a>. <code>cargo run --features datasets --example clustering</code> prints the members and medoid of each group for seed 13.</p>
 <h2 id="which-one-to-use"><a class="header" href="#which-one-to-use">Which one to use</a></h2>
 <div class="table-wrapper"><table><thead><tr><th>Your series</th><th>Model</th><th>Why</th></tr></thead><tbody>
 <tr><td>Aligned in time, equal length</td><td><code>kmeans</code> with <code>Metric::Euclidean</code></td><td>Fastest. A pointwise mean is a fine average when nothing is shifted.</td></tr>
@@ -50,21 +47,7 @@ replace each centroid with the average of its members. The metric decides what
 <tr><td><code>Metric::SoftDtw { gamma }</code></td><td>soft-DTW barycenter, by L-BFGS</td><td>may differ</td></tr>
 </tbody></table>
 </div>
-<div data-example="k-means">
-<pre><code class="language-rust">use gannet::stats::Metric;
-use gannet::{kmeans, KMeansOpts};
-
-let opts = KMeansOpts::new(3)
-    .with_metric(Metric::Dtw { window: Some(6) })
-    .with_n_init(5)
-    .with_seed(42);
-let fit = kmeans(&amp;series, opts)?;
-
-println!("labels   {:?}", fit.labels);
-println!("inertia  {:.3}", fit.inertia);
-println!("{} iterations, converged: {}", fit.n_iter, fit.converged);
-</code></pre>
-</div>
+<div data-example="k-means"></div>
 <p>Options:</p>
 <div class="table-wrapper"><table><thead><tr><th>Method</th><th>Default</th><th>Meaning</th></tr></thead><tbody>
 <tr><td><code>with_metric(m)</code></td><td><code>Metric::Euclidean</code></td><td>The distance. <code>Metric::Sbd</code> is refused: use <code>kshape</code>.</td></tr>
@@ -107,22 +90,7 @@ fits with the same metric and the same <code>gamma</code>.</p>
 which ignores where in time a shape sits and how large it is. Every
 series is standardised to zero mean and unit variance first, so level
 and scale drop out too. All series must be the same length.</p>
-<div data-example="k-shape">
-<pre><code class="language-rust">use gannet::{kshape, KShapeOpts};
-
-// A bump and a step, each at three positions.
-let bump = |at: usize| -&gt; Vec&lt;f64&gt; {
-    (0..32).map(|t| if (at..at + 4).contains(&amp;t) { 1.0 } else { 0.0 }).collect()
-};
-let step = |at: usize| -&gt; Vec&lt;f64&gt; {
-    (0..32).map(|t| if t &gt;= at { 1.0 } else { 0.0 }).collect()
-};
-let series = vec![bump(4), step(10), bump(12), step(14), bump(20), step(18)];
-
-let fit = kshape(&amp;series, KShapeOpts::new(2).with_n_init(3))?;
-// fit.labels groups the bumps together and the steps together.
-</code></pre>
-</div>
+<div data-example="k-shape"></div>
 <p>Each centroid is the shape that correlates best with its members once
 they are shifted into line (<a href="#averaging-on-its-own"><code>shape_extraction</code></a>),
 standardised. The inertia is the summed SBD to the centroids.
@@ -138,16 +106,7 @@ rounds without a new best. Like <code>kmeans</code>, it returns
 medoid is the member with the smallest total distance to the rest. It
 works with any <code>Metric</code>, the centres are series you can plot and read,
 and outliers pull them less than they pull a mean.</p>
-<div data-example="k-medoids">
-<pre><code class="language-rust">use gannet::stats::Metric;
-use gannet::{kmedoids, KMedoidsOpts};
-
-let fit = kmedoids(&amp;series, KMedoidsOpts::new(3).with_metric(Metric::Sbd))?;
-
-println!("medoids are series {:?}", fit.medoid_indices);
-let first_centre: &amp;Vec&lt;f64&gt; = &amp;fit.medoids[0]; // a copy of an input
-</code></pre>
-</div>
+<div data-example="k-medoids"></div>
 <p>The default metric is unconstrained DTW. <code>KMedoidsOpts</code> also takes
 <code>with_n_init</code>, <code>with_max_iter</code> (most swaps per start, default 100), and
 <code>with_seed</code>, and <code>with_init</code>. The inertia is the summed distance to the medoids, not
@@ -166,16 +125,7 @@ never touches the series again.</p>
 <h3 id="from-a-distance-matrix"><a class="header" href="#from-a-distance-matrix">From a distance matrix</a></h3>
 <p><code>kmedoids_precomputed</code> skips the distance step. Pass any square,
 symmetric matrix with finite, non-negative entries.</p>
-<div data-example="from-a-distance-matrix">
-<pre><code class="language-rust">use gannet::models::clustering::kmedoids_precomputed;
-use gannet::stats::{pairwise_distances, Metric};
-use gannet::KMedoidsOpts;
-
-let dist = pairwise_distances(&amp;series, Metric::Dtw { window: Some(6) })?;
-let fit = kmedoids_precomputed(&amp;dist, KMedoidsOpts::new(3))?;
-// fit.medoids holds row indices; fit.labels the cluster of each row.
-</code></pre>
-</div>
+<div data-example="from-a-distance-matrix"></div>
 <p>It returns a <code>KMedoidsAssignment</code> with <code>labels</code>, <code>medoids</code> (row
 indices), <code>inertia</code>, <code>n_iter</code>, and <code>converged</code>. The metric in the
 options is ignored.</p>
@@ -189,19 +139,7 @@ summarise a group of series you already have.</p>
 <tr><td><code>shape_extraction(&amp;series, reference)</code></td><td>the k-Shape centroid: largest total squared correlation with the aligned inputs</td><td>must agree</td></tr>
 </tbody></table>
 </div>
-<div data-example="averaging-on-its-own">
-<pre><code class="language-rust">use gannet::models::clustering::{dba, euclidean_barycenter, BarycenterOpts};
-
-// One bump, at three different times.
-let bump = |at: usize| -&gt; Vec&lt;f64&gt; {
-    (0..12).map(|t| if t == at { 1.0 } else { 0.0 }).collect()
-};
-let series = vec![bump(3), bump(5), bump(7)];
-
-let mean = euclidean_barycenter(&amp;series)?;  // three bumps of height 1/3
-let center = dba(&amp;series, BarycenterOpts::new())?; // one bump of height 1
-</code></pre>
-</div>
+<div data-example="averaging-on-its-own"></div>
 <p>The pointwise mean of series that are out of step smears their common
 shape flat. DBA (Petitjean, Ketterlin and Gançarski, 2011) aligns every
 input to the current average by DTW, then replaces each point of the
@@ -218,15 +156,7 @@ the gradient norm falls below it.</p>
 takes the start's length. <code>dba_with_init</code> and
 <code>soft_dtw_barycenter_with_init</code> take a start you choose, which also
 fixes the length, and optional per-series weights:</p>
-<div data-example="averaging-on-its-own-2">
-<pre><code class="language-rust">use gannet::models::clustering::{dba_with_init, BarycenterOpts};
-
-let series = vec![vec![0.0; 10], vec![4.0; 10]];
-let init = vec![1.0; 10];
-let skewed = dba_with_init(&amp;series, &amp;init, Some(&amp;[3.0, 1.0]), BarycenterOpts::new())?;
-// every value is 1.0: the first series counts three times
-</code></pre>
-</div>
+<div data-example="averaging-on-its-own-2"></div>
 <p><code>shape_extraction</code> standardises its inputs, shifts each one into line
 with <code>reference</code> by its best cross-correlation, and returns the
 standardised shape that fits them best. With <code>None</code> as the reference
@@ -239,27 +169,9 @@ silhouette is <code>(b − a) / max(a, b)</code>, and the score is the mean over
 series. Near <code>1</code> means tight, well-separated clusters, near <code>0</code> means
 series sit on boundaries, and below <code>0</code> means many are closer to
 another cluster than their own.</p>
-<p>Fit several values of <code>k</code> and keep the one that scores highest. Compute
-the distance matrix once and reuse it:</p>
-<div data-example="choosing-k">
-<pre><code class="language-rust">use gannet::models::clustering::silhouette_score;
-use gannet::stats::{pairwise_distances, Metric};
-use gannet::{kmeans, KMeansOpts};
-
-let metric = Metric::Dtw { window: Some(6) };
-let dist = pairwise_distances(&amp;series, metric)?;
-
-let mut best = (0, f64::NEG_INFINITY);
-for k in 2..=8 {
-    let fit = kmeans(&amp;series, KMeansOpts::new(k).with_metric(metric).with_n_init(3))?;
-    let score = silhouette_score(&amp;dist, &amp;fit.labels)?;
-    println!("k = {k}: silhouette {score:.3}");
-    if score &gt; best.1 {
-        best = (k, score);
-    }
-}
-</code></pre>
-</div>
+<p>The example scores three clusters. To compare several values of <code>k</code>,
+reuse the same distance matrix and look for a high silhouette score.</p>
+<div data-example="choosing-k"></div>
 <p>Measure the silhouette with the distance the model clustered by. It
 needs at least two non-empty clusters, and a series alone in its
 cluster scores <code>0</code>. <code>silhouette_samples</code> returns the per-series values,
@@ -273,14 +185,7 @@ score better merged than apart.</p>
 says how well a clustering recovers them. It counts the pairs of series
 that the two labelings treat the same way (together in both, or apart
 in both) and corrects for chance.</p>
-<div data-example="scoring-against-known-classes">
-<pre><code class="language-rust">use gannet::models::clustering::adjusted_rand_index;
-
-// The same grouping under different names.
-let ari = adjusted_rand_index(&amp;[0, 0, 1, 1, 2], &amp;[2, 2, 0, 0, 1])?;
-// ari == 1.0
-</code></pre>
-</div>
+<div data-example="scoring-against-known-classes"></div>
 <p><code>1</code> means the labelings agree up to renaming the clusters. Random labels
 score near <code>0</code>, and it can go negative. The cluster numbers themselves
 carry no meaning, so never compare <code>labels</code> with <code>classes</code> element by
@@ -289,16 +194,7 @@ element.</p>
 <p>Every fit has <code>predict</code>, which returns the nearest cluster for each new
 series, and <code>distances</code>, which returns the distance from each new series
 to every centroid or medoid, one row per series.</p>
-<div data-example="labelling-new-series">
-<pre><code class="language-rust">use gannet::stats::Metric;
-use gannet::{kmeans, KMeansOpts};
-
-let fit = kmeans(&amp;series, KMeansOpts::new(3).with_metric(Metric::dtw()))?;
-
-let labels = fit.predict(&amp;new_series)?;
-let d = fit.distances(&amp;new_series)?; // d[i][c]: series i to centroid c
-</code></pre>
-</div>
+<div data-example="labelling-new-series"></div>
 <p><code>KMeansFit::distances</code> returns distances, not the squared costs summed
 in the inertia, and soft-DTW values under soft-DTW. <code>KShapeFit</code>
 standardises the new series first. Under <code>Metric::Euclidean</code> and for
@@ -317,19 +213,7 @@ included, is a random draw from the seed.</p>
 <p>DTW and soft-DTW compare series of different lengths, so <code>kmeans</code> under
 those metrics, <code>kmedoids</code> under DTW, soft-DTW, or SBD, <code>dba</code>, and
 <code>soft_dtw_barycenter</code> all accept a ragged collection:</p>
-<div data-example="unequal-lengths">
-<pre><code class="language-rust">use gannet::stats::Metric;
-use gannet::{kmeans, KMeansOpts};
-
-// Trim each series to a different length between 52 and 60.
-let ragged: Vec&lt;Vec&lt;f64&gt;&gt; = series
-    .iter()
-    .enumerate()
-    .map(|(i, s)| s[..60 - 2 * (i % 5)].to_vec())
-    .collect();
-let fit = kmeans(&amp;ragged, KMeansOpts::new(3).with_metric(Metric::dtw()))?;
-</code></pre>
-</div>
+<div data-example="unequal-lengths"></div>
 <p>A k-means centroid takes the length of the series it was seeded from,
 so centroids can differ in length from each other. Euclidean k-means,
 <code>kshape</code>, <code>shape_extraction</code>, and <code>euclidean_barycenter</code> need equal

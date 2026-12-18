@@ -80,7 +80,7 @@ required-features = ["models"]
 
 [[example]]
 name = "clustering"
-required-features = ["models"]
+required-features = ["models", "datasets"]
 
 [[example]]
 name = "bench_stats"
