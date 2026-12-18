@@ -129,7 +129,11 @@ function mountSearchSelect(root, compact = false) {
       $(".current").scrollIntoView({ block: "nearest" });
     }
   };
-  if (compact) return;
+  if (compact) return (label) => {
+    chosen.clear();
+    chosen.add(label);
+    input.value = label;
+  };
   $("[data-clear]").onclick = () => {
     chosen.clear();
     input.value = "";

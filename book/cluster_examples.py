@@ -1,4 +1,4 @@
-"""Build the clustering chapter from complete Cylinder–Bell–Funnel signals."""
+"""Build the clustering chapter from labeled signals and real series windows."""
 
 from textwrap import indent
 
@@ -12,7 +12,18 @@ let signals = Series::new("signals".into(), rows);
 FRAME = 'df = pl.DataFrame({"signal": d.x.tolist(), "truth": d.y})\n'
 
 
-def programs(seed, rust, python, rust_pl, python_pl):
+def programs(source, rust, python, rust_pl, python_pl):
+    if isinstance(source, int):
+        rs_input = f"let d = gannet::datasets::cbf(5, {source});"
+        py_input = f"d = gd.cbf(5, seed={source})"
+    else:
+        rs_input, py_input = source
+        rust, rust_pl = (body.replace("d.x", "windows") for body in (rust, rust_pl))
+        python, python_pl = (
+            body.replace("d.x", "windows").replace(', "truth": d.y', "")
+            for body in (python, python_pl)
+        )
+
     def rs(body, polars):
         imports = "use gannet::*;\nuse gannet::models::clustering::*;\n"
         if polars:
@@ -21,7 +32,7 @@ def programs(seed, rust, python, rust_pl, python_pl):
             imports
             + f"""
 fn main() -> Result<(), Box<dyn std::error::Error>> {{
-    let d = gannet::datasets::cbf(5, {seed});
+    {rs_input}
 {indent(body, "    ")}
     println!("{{result:?}}");
     Ok(())
@@ -34,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {{
             imports += "import gannet_ts as gt\n"
         if polars:
             imports += "import polars as pl\nimport gannet_ts.polars as gp\n"
-        return f"{imports}\nd = gd.cbf(5, seed={seed})\n{body}\nprint(result)"
+        return f"{imports}\n{py_input}\n{body}\nprint(result)"
 
     return [rs(rust, False), rs(rust_pl, True), py(python, False), py(python_pl, True)]
 
@@ -123,16 +134,39 @@ for i in range(3):
     )
 
 
+def windows(name, y, width, rust, python, values):
+    """Use complete, non-overlapping windows, with no invented class labels."""
+    end = len(y) // width * width
+    x = y[:end].reshape(-1, width)
+    source = (
+        f"let y = {rust};\n    let windows: Vec<Vec<f64>> = y.chunks_exact({width}).map(|r| r.to_vec()).collect();",
+        f"y = {python}\nwindows = y[:{end}].reshape(-1, {width})",
+    )
+    items = grouped(source, name, x, None, values)
+    for item in items:
+        item["clusters"]["window"] = width
+        item["note"] = (
+            f"{len(x)} consecutive windows of {width} observations. " + item["note"]
+        )
+        if end < len(y):
+            item["note"] += " The incomplete final window is omitted."
+    return items
+
+
 def recipes(seed, series, values):
     d = gd.cbf(5, seed=seed)
     key = f"cbf_{seed}"
     series[key] = [values(row) for row in d.x]
+    return grouped(seed, key, d.x, d.y, values)
+
+
+def grouped(seed, key, x, truth, values):
     items = []
 
     def add(label, code, labels, centers, kind, note, indices=None, **fields):
         group = dict(
             labels=labels.tolist(),
-            truth=d.y.tolist(),
+            truth=truth.tolist() if truth is not None else None,
             kind=kind,
             centers=[values(row) for row in centers],
         )
@@ -142,7 +176,7 @@ def recipes(seed, series, values):
             dict(label=label, code=code, data=key, clusters=group, note=note, **fields)
         )
 
-    med = gt.kmedoids(d.x, 3)
+    med = gt.kmedoids(x, 3)
     for method, opts, kind, note in [
         (
             "kmedoids",
@@ -163,7 +197,7 @@ def recipes(seed, series, values):
             "Members are standardized and shown at their original positions. The centroid accounts for shifts in time.",
         ),
     ]:
-        fit = getattr(gt, method)(d.x, 3, seed=7)
+        fit = getattr(gt, method)(x, 3, seed=7)
         centers = fit.medoids if method == "kmedoids" else fit.centroids
         add(
             method,
@@ -183,7 +217,7 @@ def recipes(seed, series, values):
         ("soft_dtw_barycenter", ", 1.0, BarycenterOpts::new()"),
     ]:
         label = name.replace("_", " ").capitalize()
-        centers = [getattr(gt, name)(d.x[med.labels == i]) for i in range(3)]
+        centers = [getattr(gt, name)(x[med.labels == i]) for i in range(3)]
         add(
             label,
             averages(seed, name, args),
@@ -196,7 +230,7 @@ def recipes(seed, series, values):
             standardized=name == "shape_extraction",
         )
 
-    dist = gt.pairwise_distances(d.x, metric="euclidean")
+    dist = gt.pairwise_distances(x, metric="euclidean")
     fit = gt.kmedoids_precomputed(dist, 3)
     for metric, note in [
         (
@@ -216,26 +250,29 @@ def recipes(seed, series, values):
             "The adjusted Rand index compares the fitted groups with the known shapes. A score of 1 means exact agreement.",
         ),
     ]:
+        if truth is None and metric == "adjusted_rand_index":
+            return items
         fields = {}
         if metric == "silhouette_samples":
             fields["silhouettes"] = values(gt.silhouette_samples(dist, fit.labels))
         elif metric:
             fields["score"] = float(
                 getattr(gt, metric)(
-                    d.y if metric == "adjusted_rand_index" else dist, fit.labels
+                    truth if metric == "adjusted_rand_index" else dist, fit.labels
                 )
             )
         add(
             metric.replace("_", " ").capitalize() or "Precomputed k-medoids",
             comparison(seed, metric),
             fit.labels,
-            d.x[fit.medoids],
+            x[fit.medoids],
             "Medoid",
             note,
             fit.medoids,
             **fields,
         )
 
+    d = gd.cbf(5, seed=seed)
     train = gd.cbf(4, seed=42)
     labels = gt.dtw_knn(train.x, train.y, k=1).predict(d.x)
     rust = """let train = gannet::datasets::cbf(4, 42);

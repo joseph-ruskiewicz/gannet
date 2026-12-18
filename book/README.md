@@ -60,7 +60,8 @@ loads a local script under `data/` for that chapter and dataset. Scripts contain
 the source values, computed outputs, SVG templates and highlighted programs.
 They work over both HTTP and local file URLs. Repeat selections reuse the
 loaded data. Selecting a dataset saves it in local storage. An incompatible
-example uses its default until a compatible example is opened. Shared links
+example opens on its default. Explicitly selecting an incompatible dataset
+shows the reason and a compatible alternative. Shared links
 can override the saved dataset for the current chapter without changing it.
 The selector retains the chosen CO₂ or electricity demand window where
 available and falls back to the other window for the same series.
@@ -72,10 +73,11 @@ days to keep the interactive charts and slider downloads small.
 `adapt_programs()` adjusts the four code samples together before computing
 the outputs. Keep the dates and units in `theme/guide.js` aligned with them.
 
-Box–Cox and logarithms require positive values. Period detection needs a
-candidate to plot. Annual examples label assumed cycles as exploratory.
-Clustering, intermittent demand and elapsed-time examples use their own
-inputs. Rebuild `catch22.json` whenever the catch22 input list changes.
+Each regular series has either a runnable recipe or an explanation from
+`limitation()`. Keep those explanations separate from valid empty results
+such as period detection without a qualifying peak. Annual examples label
+assumed cycles as exploratory. Elapsed-time LOESS measures calendar gaps
+in days on regular series. The causality examples use measured predictors. Rebuild `catch22.json` whenever the catch22 input list changes.
 
 ## Graphs
 
@@ -136,8 +138,9 @@ during catalog generation. The static builder turns those results into
 Topcoat graphs and matching code tabs. Keep the controls in sync with
 the numeric arguments in the examples. The URL records the current value.
 
-`cluster_examples.py` fits each model on complete Cylinder–Bell–Funnel
-signals. Row IDs are one-based in the explorer. Model labels start at zero.
+`cluster_examples.py` fits models on complete Cylinder–Bell–Funnel signals
+or equal-length windows from a regular series. Windowed data have no
+reference classes, so supervised examples require the simulated inputs. Row IDs are one-based in the explorer. Model labels start at zero.
 The graph renderer shares a scale across the groups. For a medoid, the
 checker verifies the highlighted line equals the corresponding input row.
 

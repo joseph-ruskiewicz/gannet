@@ -83,12 +83,18 @@ def check_graphs(html, items, series):
         if "clusters" in item:
             groups = item["clusters"]
             rows = series[item["data"]]
-            assert len(groups["labels"]) == len(groups["truth"]) == len(rows)
+            width = groups.get("window", 128)
+            if "window" in groups:
+                assert groups["truth"] is None
+                rows = [rows[i:i+width] for i in range(0, len(rows)-width+1, width)]
+            else:
+                assert len(groups["truth"]) == len(rows)
+            assert len(groups["labels"]) == len(rows)
             assert set(groups["labels"]) == set(range(len(groups["centers"])))
-            assert all(len(row) == 128 for row in rows + groups["centers"])
+            assert all(len(row) == width for row in rows + groups["centers"])
             for j, i in enumerate(groups.get("indices", [])):
                 assert groups["labels"][i] == j and groups["centers"][j] == rows[i]
-            counts = [128] * len(groups["centers"])
+            counts = [width] * len(groups["centers"])
             plots = re.findall(r"<svg .*?</svg>", markup)
             assert [p.count('data-chart="line"') for p in plots] == [
                 groups["labels"].count(i) + 1 for i in range(len(counts))
@@ -166,6 +172,53 @@ for chapter in chapters:
             choices[r["label"]].append(name)
             for snippet in r["code"][2:]:
                 compile(snippet, chapter, "exec")
+    if chapter != "datasets":
+        regular = {"air_passengers", *alternatives["pages"]["metrics"]}
+        for item in items:
+            allowed = {item["data"], *choices[item["label"]]}
+            reasons = item.get("unavailable", {})
+            assert not allowed.intersection(reasons)
+            assert all(reasons.values())
+            assert regular <= (
+                allowed
+                | set(reasons)
+                | ({"elecdemand_14"} if "elecdemand" in allowed else set())
+            ), (chapter, item["label"])
+    if chapter == "seasonality_tests":
+        for name in ("nile", "uschange", "tourism"):
+            rows = {r["label"]: r for r in alternatives["pages"][chapter][name]}
+            for label in ("Detect period", "Candidate periods"):
+                row = rows[label]
+                assert (
+                    row["empty"]
+                    and row["note"]
+                    and "score" not in row
+                    and "out" not in row
+                )
+    if chapter == "causality":
+        for row in items + alternatives["pages"][chapter]["elecdemand_14"]:
+            assert all("predictors" in code for code in row["code"])
+            assert row["predictor"] and len(row["out"]) == len(
+                alternatives["series"][row["data"]]
+            )
+    if chapter == "arima":
+        for name, label in (
+            ("lynx", "ARIMAX"),
+            ("tourism", "ARIMAX"),
+            ("tourism", "Seasonal ARIMA"),
+        ):
+            row = next(
+                r for r in alternatives["pages"][chapter][name] if r["label"] == label
+            )
+            assert "converge" in row["note"] and all(v is not None for v in row["out"])
+    if chapter == "smoothing":
+        assert len(choices["LOESS · elapsed time"]) == 18
+        timed = next(
+            r
+            for r in alternatives["pages"][chapter]["air_passengers"]
+            if r.get("calendar")
+        )
+        assert timed["times"][:3] == [0, 31, 59]
     if chapter == "datasets":
         assert len({r["data"] for r in items}) == len(items)
         assert {"a10", "elecdemand", "tourism", "gasoline", "uschange"} <= {

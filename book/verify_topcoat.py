@@ -16,8 +16,10 @@ from check import data, book, alternatives
 
 languages = ("Rust", "Rust + Polars", "Python", "Python + Polars")
 cases = []
+empty_results = set()
 for chapter, charts in data["pages"].items():
     for name, recipes in alternatives["pages"][chapter].items():
+        empty_results.update((chapter, name, r["label"]) for r in recipes if r.get("empty"))
         cases.extend((chapter, name, item["label"], item["code"]) for item in recipes)
     cases.extend((chapter, "chart", item["label"], item["code"]) for item in charts)
     cases.extend(
@@ -99,7 +101,13 @@ def verify():
         outputs = []
         for j in range(4):
             try:
-                result = parse(jobs[i, j].result())
+                text = jobs[i, j].result()
+                if (chapter, kind, tag) in empty_results:
+                    expected = "None" if tag == "Detect period" else "[]"
+                    assert text.strip() == expected, text
+                    result = np.array([])
+                else:
+                    result = parse(text)
                 for other in outputs:
                     assert result.shape == other.shape, (result.shape, other.shape)
                     np.testing.assert_allclose(

@@ -1203,3 +1203,29 @@ body:has(dialog[open]) {
 #feature-guide[aria-busy] [data-feature] {
   visibility: hidden;
 }
+
+#explorer[data-incompatible] > :not(.chart-box),
+#explorer[data-incompatible] > .chart-box > :not(.chart-top, #compatibility) {
+  display: none;
+}
+#compatibility {
+  border-inline-start: 3px solid var(--blue);
+  padding: 4px 16px;
+  margin: 18px 0 8px;
+}
+#compatibility p {
+  margin: 6px 0 12px;
+  max-width: 68ch;
+}
+#compatibility button {
+  font: inherit;
+  color: var(--blue);
+  background: transparent;
+  border: 1px solid var(--rule);
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+#compatibility button:hover {
+  text-decoration: underline;
+}

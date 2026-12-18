@@ -1,5 +1,5 @@
 <h1 id="arima--sarima--arimax"><a class="header" href="#arima--sarima--arimax">ARIMA, SARIMA and ARIMAX</a></h1>
-<p class="intro">Compare how different orders, seasonal terms and predictors change the next year’s forecast.</p>
+<p class="intro">Compare how different orders, seasonal terms and predictors change a forecast. If the original fit fails to converge, the chart explains which settings changed. Convergence alone doesn’t tell you how well a model predicts new data.</p>
 <p>Use <a href="https://docs.rs/gannet/latest/gannet/models/arima/fn.arima.html"><code>arima</code></a> to fit a series from its own history. Use <a href="https://docs.rs/gannet/latest/gannet/models/arima/fn.arima_with_predictors.html"><code>arima_with_predictors</code></a>
 to include external predictors. Both accept seasonal orders through
 <code>ArimaOpts::seasonal</code> and support the three estimation methods below.</p>

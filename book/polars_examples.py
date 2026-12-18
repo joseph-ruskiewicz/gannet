@@ -592,7 +592,7 @@ out = out.select((s.get(1)-s.get(0)).alias("train"),
             "Engle–Granger": 'gp.engle_granger("y", "x").struct.field("statistic")',
             "Johansen rank": 'gp.johansen("y", "x").struct.field("rank")',
         }[tag]
-        return show(expr, before='df = df.with_columns(x=pl.col("y").log())\n')
+        return show(expr, before=setup + 'df = df.with_columns(x=pl.Series(x))\n')
     if call.startswith("[gt."):
         return show(many(call))
     if call.startswith("gt."):

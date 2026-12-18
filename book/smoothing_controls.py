@@ -40,7 +40,7 @@ def generate(items, alternatives, values):
             if param == "window":
                 steps = list(range(1, 37))
             else:
-                increment = 1 if "times" in item else 5
+                increment = 1 if "times" in item and not item.get("calendar") else 5
                 steps = [i / 100 for i in range(increment, 101, increment)]
             outputs = []
             for value in steps:

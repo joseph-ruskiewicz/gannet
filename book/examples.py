@@ -270,17 +270,14 @@ def choices(page, label, dataset):
             "tourism",
             "bike_sharing",
         )
-    if page == "causality" or label in ("Box–Cox", "Inverse box_cox", "Fit BoxCox"):
+    if page == "causality":
+        return ("elecdemand_14",)
+    if label in ("Box–Cox", "Inverse box_cox", "Fit BoxCox"):
         names = [
             name
             for name in names
             if name not in CATALOG or min(CATALOG[name].values) > 0
         ]
-    # The optimizer fails to converge for these specific model/series pairs.
-    if label in ("ARIMAX", "Seasonal ARIMA"):
-        names.remove("tourism")
-    if label == "ARIMAX":
-        names.remove("lynx")
     return names
 
 
@@ -345,8 +342,13 @@ def adapt_programs(codes, page, label, dataset, y, note):
         )
     if page == "seasonal_decompose":
         note = f"The {label.lower()} component with a period of {period} observations."
-    if page == "causality":
-        note = "The second series is the logarithm of the first. This cannot establish causality."
+    if label == "ARIMAX" and dataset in ("lynx", "tourism"):
+        order = "0, 0, 1" if dataset == "lynx" else "0, 1, 1"
+        codes = [c.replace("(1, 0, 1)", f"({order})") for c in codes]
+        note += f" The original (1, 0, 1) fit did not converge. This example uses ({order})."
+    if label == "Seasonal ARIMA" and dataset == "tourism":
+        codes = [c.replace("0, 1, 1, 12)", "0, 1, 0, 12)") for c in codes]
+        note = "The seasonal moving-average fit did not converge. This example keeps quarterly differencing and drops the seasonal moving-average term."
     if label == "Candidate periods":
         note = "Length of the strongest candidate cycle in observations."
     if page == "distances":
@@ -386,26 +388,7 @@ def adapt_programs(codes, page, label, dataset, y, note):
     return codes, note.replace("trailing 12 months", "trailing 12 observations").strip()
 
 
-def add(
-    page,
-    label,
-    rust,
-    python,
-    *,
-    dataset="air_passengers",
-    expr=None,
-    plugin=None,
-    setup=("", ""),
-    plot=None,
-    note="",
-    axis="",
-    field=None,
-    module="",
-    source=None,
-    alternate=False,
-    rank=None,
-):
-    """A recipe pairs equivalent calls. Execute Python for the chart and verify both Polars paths."""
+def inputs(dataset, source=None):
     if dataset == "elecdemand_14":
         source = gd.elecdemand().values[:672]
     elif dataset == "tourism":
@@ -419,8 +402,6 @@ def add(
         if source is None
         else np.array(source, dtype=float)
     )
-    target = extra_series if alternate else series
-    target[dataset] = values(y)
     rdata = (
         f"gannet::datasets::{dataset}().values"
         if source is None
@@ -447,6 +428,45 @@ def add(
     elif dataset == "cbf":
         rdata = "gannet::datasets::cbf(1, 7).x.remove(0)"
         pdata = "gd.cbf(1, seed=7).x[0]"
+    return y, rdata, pdata
+
+
+def add(
+    page,
+    label,
+    rust,
+    python,
+    *,
+    dataset="air_passengers",
+    expr=None,
+    plugin=None,
+    setup=("", ""),
+    plot=None,
+    note="",
+    axis="",
+    field=None,
+    module="",
+    source=None,
+    alternate=False,
+    rank=None,
+):
+    """A recipe pairs equivalent calls. Execute Python for the chart and verify both Polars paths."""
+    y, rdata, pdata = inputs(dataset, source)
+    target = extra_series if alternate else series
+    target[dataset] = values(y)
+    if page == "causality":
+        demand = dataset == "elecdemand_14"
+        name, column = ("elecdemand", 1) if demand else ("uschange", 0)
+        setup = (
+            f"let x: Vec<f64> = gannet::datasets::{name}().predictors.into_iter().take({len(y)}).map(|row| row[{column}]).collect();\n",
+            f"x = gd.{name}().predictors[:{len(y)}, {column}]\n",
+        )
+        pair = "temperature (°C)" if demand else "income growth (%)"
+        note = (
+            f"Test whether past {pair} helps predict the selected series. Predictive power alone cannot establish causation."
+            if label == "Granger F statistic"
+            else f"Compare the selected series with {pair}. Check both for unit roots before interpreting cointegration."
+        )
     result = None
     feature_names = []
     codes = programs(
@@ -463,9 +483,12 @@ def add(
         field=field,
         axis=axis,
     )
+    if page == "causality":
+        complete(codes, page, label, pending, rank=0)
     if alternate and dataset in REGULAR and page != "stl":
         complete(codes, page, label, pending, rank=rank)
         codes, note = adapt_programs(codes, page, label, dataset, y, note)
+    no_period = False
     for polars, code in enumerate(codes[2:]):
         if code is None:
             continue
@@ -473,7 +496,7 @@ def add(
         env = {"print": printed.append}
         try:
             exec(code, env)
-            if polars and alternate and dataset in REGULAR:
+            if polars and ((alternate and dataset in REGULAR) or page == "causality"):
                 np.testing.assert_allclose(
                     np.asarray(printed[0], dtype=float), expected, rtol=1e-8, atol=1e-9
                 )
@@ -483,9 +506,12 @@ def add(
                 expected = np.asarray(printed[0], dtype=float)
                 rank = expected.ndim
                 result = env["result"]
-                if label == "Detect period" and result is None:
-                    return None
-                if label in ("Change points", "Candidate periods") and not len(result):
+                no_period = (label == "Detect period" and result is None) or (
+                    label == "Candidate periods" and not len(result)
+                )
+                if no_period:
+                    continue
+                if label == "Change points" and not len(result):
                     return None
                 if axis == "feature":
                     feature_names = list(result)
@@ -498,6 +524,22 @@ def add(
             if not polars:
                 result = []
     item = dict(label=label, data=dataset, code=codes)
+    if no_period:
+        item["note"] = (
+            "After detrending, no autocorrelation peak met the detection threshold. Weak or changing cycles may still be present."
+        )
+        item["empty"] = True
+        if label == "Detect period":
+            codes[0] = codes[0].replace("result.unwrap()", "result")
+            codes[1] = (
+                codes[1]
+                .replace("result.unwrap()", "result.unwrap_or(0)")
+                .replace(".get(0).unwrap()", ".get(0).filter(|p| *p > 0.0)")
+            )
+        return item
+    if page == "causality":
+        item["out"] = values(getattr(gd, name)().predictors[: len(y), column])
+        item["predictor"] = pair[0].upper() + pair[1:]
     if dataset == "sample":
         series[dataset][4:7] = [None] * 3
     if label == "Batch by year" and dataset == "a10":
@@ -743,6 +785,17 @@ pages["clustering"] = cluster_examples.recipes(13, series, values)
 other_clusters = cluster_examples.recipes(7, extra_series, values)
 for item, other in zip(pages["clustering"], other_clusters):
     alternatives[id(item)] = [other]
+
+for name in REGULAR:
+    y, rs, py = inputs(name)
+    width = {"bike_sharing": 28, "gasoline": 52, "elecdemand_14": 48}.get(
+        name, min(12, len(y) // 8)
+    )
+    for base, item in zip(
+        pages["clustering"], cluster_examples.windows(name, y, width, rs, py, values)
+    ):
+        assert item["label"] == base["label"]
+        alternatives[id(base)].append(item)
 
 for f in ("catch22", "catch24"):
     add(
@@ -1032,11 +1085,7 @@ for title, r, p, field in [
         p,
         module="diagnostics",
         field=field,
-        setup=(
-            "let x: Vec<_> = y.iter().map(|v| v.ln()).collect();\n",
-            "x = np.log(y)\n",
-        ),
-        note="Illustration using passengers and their logarithms. This cannot establish a causal relationship.",
+        dataset="uschange",
     )
 for dataset in [*CATALOG, "co2_12", "tourism"]:
     add(
@@ -1350,19 +1399,71 @@ if errors:
 inline = build_inline(pages, programs)
 
 
+def calendar_time(name):
+    """Elapsed days from the first observation, including leap days."""
+    if name in ("elecdemand_14", "bike_sharing", "gasoline"):
+        scale = {"elecdemand_14": "/ 48.0", "bike_sharing": "", "gasoline": "* 7.0"}[
+            name
+        ]
+        return (
+            f"(0..y.len()).map(|i| i as f64 {scale}).collect::<Vec<_>>()",
+            f"np.arange(len(y), dtype=float) {scale}".strip(),
+        )
+    if name == "tourism":
+        start, months = "1998-01", 3
+    else:
+        data = CATALOG["co2" if name == "co2_12" else name]
+        start = data.start.replace("-Q1", "-01")
+        months = {"monthly": 1, "quarterly": 3, "yearly": 12}[data.frequency]
+    python = f"""(np.datetime64("{start}", "M") + np.arange(len(y)) * {months}).astype("datetime64[D]")
+t = (t - t[0]).astype(float)"""
+    year, _, month = start.partition("-")
+    rust = f"""{{
+        // Length of each calendar month, including leap days.
+        let mut elapsed = 0.0;
+        (0..y.len()).map(|i| {{
+            let day = elapsed;
+            for j in 0..{months} {{
+                let m = {int(month or 1)-1} + i * {months} + j;
+                let year = {year} + m / 12;
+                let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+                elapsed += [31, if leap {{ 29 }} else {{ 28 }}, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m % 12] as f64;
+            }}
+            day
+        }}).collect::<Vec<_>>()
+    }}"""
+    return rust, python
+
+
 def timed_example(name, n, span, note):
-    simulated = name == "irregular_sampling"
-    args = "120, 7" if simulated else ""
-    data = getattr(gd, name)(120, 7) if simulated else getattr(gd, name)()
-    loader = f"{name}({args})"
-    rust = f"""    let d = gannet::datasets::{loader}{'?' if simulated else ''};
+    if name in REGULAR:
+        y, rs, py = inputs(name)
+        rt, pt = calendar_time(name)
+        rust = f"""    let y = &{rs}[..];
+    let t = &{rt}[..];"""
+        python = f"""import gannet_ts.datasets as gd
+import numpy as np
+
+y = {py}
+t = {pt}"""
+        env = {}
+        exec(python, env)
+        t = env["t"]
+    else:
+        simulated = name == "irregular_sampling"
+        args = "120, 7" if simulated else ""
+        data = getattr(gd, name)(120, 7) if simulated else getattr(gd, name)()
+        loader = f"{name}({args})"
+        rust = f"""    let d = gannet::datasets::{loader}{'?' if simulated else ''};
     let t = &d.timestamps[..{n}];
     let y = &d.values[..{n}];"""
-    python = f"""import gannet_ts.datasets as gd
+        python = f"""import gannet_ts.datasets as gd
 
 d = gd.{loader}
 t = d.timestamps[:{n}]
 y = d.values[:{n}]"""
+        y, t = data.values[:n], data.timestamps[:n]
+    series[name] = values(y)
     code = [
         f"""fn main() -> Result<(), Box<dyn std::error::Error>> {{
 {rust}
@@ -1394,8 +1495,6 @@ df = pl.DataFrame({{"t": t, "y": y}})
 fit = df.select(gp.loess("y", {span}, timestamps="t"))
 print(fit.to_series().to_list())""",
     ]
-    y, t = data.values[:n], data.timestamps[:n]
-    series[name] = values(y)
     return dict(
         label="LOESS · elapsed time",
         data=name,
@@ -1445,6 +1544,15 @@ for item in timed:
     preview = item | {"label": "Timed LOESS · " + item["data"].replace("_", " ")}
     pages["datasets"].append(preview)
     alternatives[id(preview)] = []
+for name in REGULAR:
+    item = timed_example(
+        name,
+        None,
+        0.3,
+        "LOESS weights neighbors by elapsed days from the first observation.",
+    )
+    item["calendar"] = True
+    alternatives[id(timed[0])].append(item)
 
 
 for chapter, items in pages.items():
@@ -1552,10 +1660,50 @@ shown.update(
     for fn in re.findall(r"gt\.(\w+)\(", code[2])
 )
 assert not calls - shown, sorted(calls - shown)
+
+
+def limitation(chapter, label, name):
+    if label in ("Box–Cox", "Fit BoxCox", "Inverse box_cox"):
+        y = CATALOG[name].values
+        reason = (
+            f"This series has {np.count_nonzero(y < 0)} negative readings. Its minimum is {min(y):.2f}."
+            if min(y) < 0
+            else f"This series includes {np.count_nonzero(y == 0)} zero readings."
+        )
+        return (
+            reason
+            + " Box–Cox requires strictly positive inputs. At λ = 0 it takes the natural logarithm, which is undefined for zero and negative real inputs. Try Yeo–Johnson, which accepts zeros and negative values."
+        )
+    if chapter == "causality":
+        return "This series has no second measured variable in the example. Choose US consumption growth with income growth, or Victorian electricity demand with temperature."
+    if chapter == "croston":
+        return "Croston’s methods model the gaps between nonzero orders. This series is not an intermittent order history. Try intermittent demand to see how the gaps affect the forecast."
+    if chapter == "clustering":
+        if label == "Adjusted rand index":
+            return "These windows have no reference class labels. This example compares clusters with known classes. Try Silhouette score to assess groups without labels."
+        return "DTW nearest neighbor needs labeled training signals. These windows are unlabeled. Try kmedoids to group them by similarity."
+    if label == "Batch by year":
+        if name == "gasoline":
+            return "Calendar years can contain 52 or 53 weekly readings. This batch needs equal-length years. Try catch22 on the full series."
+        if name == "elecdemand_14":
+            return "This preview covers only 14 days. Batch by year needs complete years. Try catch22 on the full preview."
+        return "Annual data provide only one reading per year. That is too short to measure within-year patterns. Try catch22 on the full series."
+    raise ValueError((chapter, label, name))
+
+
 variants = {}
 for chapter, recipes in pages.items():
     by_dataset = variants[chapter] = {}
     for recipe in recipes:
+        if chapter in ("transforms", "causality", "clustering", "croston", "catch22"):
+            available = {recipe["data"], *(r["data"] for r in alternatives[id(recipe)])}
+            missing = {
+                name: limitation(chapter, recipe["label"], name)
+                for name in REGULAR
+                if name not in available
+            }
+            if missing:
+                recipe["unavailable"] = missing
         for variant in alternatives[id(recipe)]:
             by_dataset.setdefault(variant["data"], []).append(variant)
 (ROOT / "variants.json").write_text(

@@ -13,6 +13,7 @@ let smoothed: Vec&lt;f64&gt; = loess(&amp;y, 0.3, 1)?;   // 30% window, linear l
 </code></pre>
 </div>
 <h3 id="elapsed-time"><a class="header" href="#elapsed-time">LOESS with elapsed time</a></h3>
+<p>Compare ordinary LOESS with elapsed-time LOESS on Air passengers. The first treats every month as one step. The second measures days between month starts, so February and March get different spacing. For equally spaced daily readings, the two fits should agree.</p>
 <p>Choose <strong>LOESS · elapsed time</strong> above. On Old Faithful, the first three
 eruptions start at minutes 0, 79 and 133. At the second eruption, the third
 is closer than the first. A row-based fit treats both neighbors as equally distant.</p>

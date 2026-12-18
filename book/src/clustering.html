@@ -1,11 +1,12 @@
 <h1 id="time-series-clustering"><a class="header" href="#time-series-clustering">Time-series clustering</a></h1>
-<p class="intro">Compare 15 independent signals. Each thin line is one signal, and the bold line represents its group.</p>
+<p class="intro">Compare simulated shapes or equal-length windows from a real series. Each thin line is one signal, and the bold line represents its group.</p>
 <h2 id="reading-the-clusters"><a class="header" href="#reading-the-clusters">Reading the clusters</a></h2>
-<p>Each signal has 128 samples. The generator makes five cylinders with a raised plateau,
+<p>Choose Air passengers to compare 12 calendar years. Each window starts in January and ends in December. Choose a signal to see its date range. Other datasets use consecutive windows of equal length and omit a partial final window. Adjacent windows can be related, and clusters can reflect changes in level as well as shape.</p>
+<p>In the simulated datasets each signal has 128 samples. The generator makes five cylinders with a raised plateau,
 five bells that rise gradually, and five funnels that taper down. Their starting times,
 durations, heights and noise vary. The horizontal axis shows sample position.
 All panels share the same vertical scale.</p>
-<p>In the clustering examples the model sees only the measurements. The shape counts
+<p>In the clustering examples the model sees only the measurements. For the simulated datasets, the shape counts
 above each panel let you check its assignments afterward. Choose a signal to trace it
 against the bold line. The same ID follows that signal when you change methods
 on the same dataset. S01 is the first row, at index 0 in code. Cluster numbers can change between fits.

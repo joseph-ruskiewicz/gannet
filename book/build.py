@@ -155,6 +155,8 @@ def graph_templates(recipes, series, renderer):
             original[start:end] = [None] * (end - start)
         if "clusters" in recipe:
             groups = recipe["clusters"]
+            if width := groups.get("window"):
+                original = [original[i:i+width] for i in range(0, len(original)-width+1, width)]
             rows = []
             sizes = []
             for j, center in enumerate(groups["centers"]):

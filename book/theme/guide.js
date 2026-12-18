@@ -247,7 +247,12 @@
   }
   function clusterPlots(plots, r, rows) {
     const { labels, truth, centers, indices, kind } = r.clusters;
-    const shapes = ["Cylinder", "Bell", "Funnel"];
+    const shapes = truth ? ["Cylinder", "Bell", "Funnel"] : [];
+    const width = r.clusters.window;
+    if (width) {
+      const source = rows;
+      rows = labels.map((_, i) => source.slice(i * width, (i + 1) * width));
+    }
     const signals = rows.map((row) => {
       if (!r.standardized) return row;
       const mean = row.reduce((a, b) => a + b) / row.length;
@@ -271,11 +276,11 @@
     const memberName = (i) =>
       id(i) +
       " · " +
-      shapes[truth[i]] +
+      (truth ? shapes[truth[i]] : date(r.data, i * width) + " – " + date(r.data, (i + 1) * width - 1)) +
       (r.silhouettes ? " · silhouette " + r.silhouettes[i].toFixed(3) : "");
     $("#units").textContent =
       rows.length +
-      " signals · 128 samples each · " +
+      " signals · " + rows[0].length + " samples each · " +
       (r.standardized ? "standardized amplitude" : "amplitude") +
       " · thick line = " +
       kind.toLowerCase();
@@ -449,7 +454,7 @@
       ),
     );
     const inputTick = (i, short) =>
-      r.times
+      r.times && !r.calendar
         ? String(Number(r.times[i].toFixed(short ? 1 : 4)))
         : date(r.data, i, short);
     const outputTick = (i, short) => {
@@ -541,7 +546,7 @@
             ? "Previous " + r.out.length + " observations"
             : r.axis === "forecast"
               ? "Forecast · next " + r.out.length + " periods"
-              : r.label + (r.axis ? " · " + axes[r.axis] : "");
+              : r.predictor ?? (r.label + (r.axis ? " · " + axes[r.axis] : ""));
         labelAxes.push(
           chart(
             plots.lastElementChild,
@@ -554,11 +559,12 @@
         );
       }
     }
-    $("#score").textContent =
-      r.score == null ? "" : r.label + " = " + fmt(r.score);
+    $("#score").textContent = r.empty
+      ? "No seasonal period detected"
+      : r.score == null ? "" : r.label + " = " + fmt(r.score);
     $("#annotation").textContent = r.note || explanations[r.label] || "";
     const table = (label, row, tick) =>
-      `<div class="table-wrapper"><table><caption>${label}</caption><thead><tr><th>${r.times ? "Elapsed time" : "Index"}</th><th>Value</th></tr></thead><tbody>${row.map((v, i) => `<tr><td data-value="${r.times?.[i] ?? i}">${tick(i)}</td><td data-value="${v}">${fmt(v)}</td></tr>`).join("")}</tbody></table></div>`;
+      `<div class="table-wrapper"><table><caption>${label}</caption><thead><tr><th>${r.calendar ? "Date" : r.times ? "Elapsed time" : "Index"}</th><th>Value</th></tr></thead><tbody>${row.map((v, i) => `<tr><td data-value="${r.times?.[i] ?? i}">${tick(i)}</td><td data-value="${v}">${fmt(v)}</td></tr>`).join("")}</tbody></table></div>`;
     const details = $("#explorer details");
     function populate() {
       if (!details.open) return;
@@ -572,7 +578,7 @@
                   ? "Forecast"
                   : compare
                     ? "Second 12 observations"
-                    : r.label,
+                    : r.predictor ?? r.label,
                 r.out,
                 outputTick,
               )
@@ -697,7 +703,7 @@
     preferredDataset = localStorage.getItem(preferenceKey);
     if (!catalog) savedExample = localStorage.getItem(exampleKey);
   } catch {}
-  let latest = 0;
+  let latest = 0, syncSearch;
   async function choose(name, updateURL = true) {
     const request = ++latest;
     if (adjust) {
@@ -707,7 +713,8 @@
     let base = recipes[method.selectedIndex];
     const choices = catalog
       ? recipes.map((r) => r.data)
-      : [base.data, ...base.choices];
+      : [base.data, ...base.choices, ...Object.keys(base.unavailable ?? {})];
+
     if (!choices.includes(name)) {
       const related = {
         co2: "co2_12",
@@ -717,18 +724,65 @@
       }[name];
       name = choices.includes(related) ? related : base.data;
     }
+    if (!updateURL && !requested && base.unavailable?.[name]) name = base.data;
     if (catalog) {
       method.selectedIndex = choices.indexOf(name);
       base = recipes[method.selectedIndex];
     }
     dataset.replaceChildren(
       ...choices.map((id) => new Option(
-        metadata[id][0] + (id === "co2_12" && choices.includes("co2") ? " · 12 years" : ""),
+        metadata[id][0] + (id === "co2_12" && choices.includes("co2") ? " · 12 years" : "") +
+          (base.unavailable?.[id] ? " · Why unavailable?" : ""),
         id,
       )),
     );
     dataset.value = name;
     status.textContent = "";
+    const reason = base.unavailable?.[name];
+    const panel = $("#compatibility");
+    const explorer = $("#explorer");
+    if (reason) {
+      explorer.setAttribute("data-incompatible", "");
+      panel.hidden = false;
+      panel.querySelector("strong").textContent = base.label + " · " + metadata[name][0];
+      panel.querySelector("p").textContent = reason;
+      const button = panel.querySelector("button");
+      const alternative = {
+        "Box–Cox": "Yeo–Johnson",
+        "Fit BoxCox": "Fit YeoJohnson",
+        "Inverse box_cox": "Inverse yeo_johnson",
+        "Adjusted rand index": "Silhouette score",
+        "DTW nearest neighbor": "kmedoids",
+        "Batch by year": "catch22",
+      }[base.label];
+      button.textContent = "Try " + (alternative ?? metadata[base.data][0]);
+      button.onclick = () => {
+        if (alternative) {
+          method.selectedIndex = recipes.findIndex((r) => r.label === alternative);
+          syncSearch?.(alternative);
+          method.onchange();
+        } else {
+          dataset.value = base.data;
+          dataset.onchange();
+        }
+      };
+      const url = new URL(location.href);
+      url.searchParams.set("example", base.label);
+      url.searchParams.set("dataset", name);
+      history.replaceState(history.state, "", url);
+      if (key === "catch22") {
+        try {
+          const payload = await loadDataset(name);
+          if (request !== latest) return;
+          labelAxes = [];
+          featureCharts(payload.features, name);
+          resizeAxes();
+        } catch {
+          if (request === latest) $("#feature-context").textContent = "Couldn’t load these features.";
+        }
+      }
+      return;
+    }
     let alternate;
     if (name !== base.data) {
       if (!updateURL) render(null, method.selectedIndex);
@@ -750,6 +804,8 @@
         updateURL = true;
       }
     }
+    panel.hidden = true;
+    explorer.removeAttribute("data-incompatible");
     const index = alternate
       ? alternate.recipes.findIndex((r) => r.label === base.label)
       : method.selectedIndex;
@@ -793,7 +849,7 @@
     requested &&
     (catalog
       ? recipes.some((r) => r.data === requested)
-      : [active.data, ...active.choices].includes(requested) ||
+      : [active.data, ...active.choices, ...Object.keys(active.unavailable ?? {})].includes(requested) ||
         (requested === "elecdemand" && active.choices.includes("elecdemand_14")))
   )
     preferredDataset = requested;
@@ -857,7 +913,7 @@
     field.innerHTML = "<span>Example</span>";
     field.append(root);
     method.parentElement.after(field);
-    mountSearchSelect(root, true);
+    syncSearch = mountSearchSelect(root, true);
     method.parentElement.hidden = true;
     root.addEventListener("selectionchange", (event) => {
       if (event.target !== root || !Array.isArray(event.detail)) return;
