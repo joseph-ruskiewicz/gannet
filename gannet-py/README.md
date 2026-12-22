@@ -518,6 +518,19 @@ fc = model.forecast(future_predictors=next_promo)
 fc = gt.lag_regression_forecast(y, 12, lags=[1, 2, 12])
 ```
 
+For backtesting, supply one predictor row per observation. Use only inputs
+known at each training cutoff, such as a published promotion schedule.
+
+```python
+bt = gt.backtest(y, "lag_regression", lags=[1, 2], predictors=promo,
+                 initial_train=24, horizon=4, gap=2, level=90)
+```
+
+Each fold forecasts six steps recursively and scores the last four.
+In Polars, `gp.backtest("sales", "lag_regression", lags=[1, 2],
+predictors=["promo"], by="date", initial_train=24, horizon=4, gap=2)`
+sorts sales and promotions together before splitting.
+
 Use `predictors` and `future_predictors` in new code. The old lag regression
 keywords `exog` and `exog_future` still work with a deprecation warning.
 The new coefficient names start at `predictor_0`. Fitting with `exog`

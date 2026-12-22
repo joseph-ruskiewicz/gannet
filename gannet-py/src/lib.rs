@@ -541,7 +541,7 @@ fn splits(
 /// lower bounds, and upper bounds, each flattened fold after fold. The
 /// bounds are empty without `level`.
 #[pyfunction]
-#[pyo3(signature = (y, model, train, horizon, step, gap, window, level))]
+#[pyo3(signature = (y, model, train, horizon, step, gap, window, level, predictors, n_predictors))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn backtest<'py>(
     py: Python<'py>,
@@ -553,13 +553,16 @@ fn backtest<'py>(
     gap: usize,
     window: &str,
     level: Option<f64>,
+    predictors: PyReadonlyArray1<'py, f64>,
+    n_predictors: usize,
 ) -> PyResult<(Vec<Fold>, Array<'py>, Array<'py>, Array<'py>)> {
     let model: core::ModelSpec = spec(model)?;
     let y = y.as_slice()?;
     let folds = core::splits(y.len(), train, horizon, step, gap, window).map_err(value_error)?;
+    let predictors = columns(predictors.as_slice()?, n_predictors)?;
     let (ranges, forecast, lower, upper) = py
         .detach(|| {
-            let run = core::backtest(y, &model, folds, level)?;
+            let run = core::backtest_with_predictors(y, &predictors, &model, folds, level)?;
             let pool = |pick: fn(&gannet::BacktestFold) -> &Vec<f64>| -> Vec<f64> {
                 run.folds
                     .iter()

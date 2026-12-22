@@ -224,25 +224,11 @@ fn panel_vector(inputs: &[Series], kwargs: Panel) -> PolarsResult<Series> {
                     "expanding",
                 )
                 .map_err(err)?;
-                polars_ensure!(columns.iter().all(|x|x.len()==y.len()),ShapeMismatch:"predictor length must match target");
-                let mut scores = Vec::new();
-                for fold in folds {
-                    let training: Vec<_> = columns.iter().map(|x| &x[fold.train.clone()]).collect();
-                    let future: Vec<_> = columns
-                        .iter()
-                        .map(|x| &x[fold.train.end..fold.test.end])
-                        .collect();
-                    let fit = core::lag_regression(&y[fold.train.clone()], &training, &lag)
-                        .map_err(err)?;
-                    let pred =
-                        core::lag_forecast(&fit, &future, fold.test.end - fold.train.end, 95.)
-                            .map_err(err)?;
-                    scores.push(gannet::metrics::mae(
-                        &y[fold.test.clone()],
-                        &pred.mean[fold.test.start - fold.train.end..],
-                    ));
-                }
-                scores
+                gannet::backtest_with_predictors(y, &columns, folds, None, |train, predictors| {
+                    core::lag_regression(train, predictors, &lag)
+                })
+                .map_err(err)?
+                .scores(gannet::metrics::mae)
             } else {
                 let fit = core::regression(
                     y,

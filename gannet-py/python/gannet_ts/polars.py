@@ -739,6 +739,7 @@ def backtest(
     gap: int = 0,
     window: str = "expanding",
     level: float | None = None,
+    predictors: Iterable[str] | None = None,
     by: IntoExpr | None = None,
     every: str | None = None,
     **params: Any,
@@ -747,6 +748,9 @@ def backtest(
     forecasts beside what happened.
 
     The folds and the settings are those of :func:`gannet_ts.backtest`.
+    For lag regression or fixed-order ARIMA, supply predictor column names.
+    They follow the time ordering of ``value`` and must be known through
+    the gap and test window at each cutoff.
     The result has one struct row per test observation, with fields
     ``fold`` (from 0), ``step`` (position in the test window, from 1),
     ``lead`` (steps from the training cutoff, equal to ``gap + step``),
@@ -763,10 +767,13 @@ def backtest(
         )
         bt.group_by("store", "fold").agg(gp.smape("actual", "forecast"))
     """
+    names = (predictors,) if isinstance(predictors, str) else tuple(predictors or ())
+    if predictors is not None and (not names or len(set(names)) != len(names)):
+        raise ValueError("expected distinct predictor column names")
     return register_plugin_function(
         plugin_path=_LIB,
         function_name="backtest",
-        args=_args(value, by, every),
+        args=[*_args(value, by, every), *(pl.col(name) for name in names)],
         kwargs={
             "every": every,
             "index": None if by is None else _expr(by).meta.output_name(),

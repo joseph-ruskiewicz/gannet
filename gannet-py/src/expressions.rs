@@ -771,12 +771,8 @@ fn backtest_fields(input_fields: &[Field], kwargs: BacktestKwargs) -> PolarsResu
         Field::new("step".into(), DataType::UInt32),
         Field::new("lead".into(), DataType::UInt32),
     ];
-    if let Some(by) = input_fields.get(1) {
-        let name = match &kwargs.index {
-            Some(name) => name.as_str().into(),
-            None => by.name().clone(),
-        };
-        fields.push(Field::new(name, by.dtype().clone()));
+    if let (Some(name), Some(by)) = (&kwargs.index, input_fields.get(1)) {
+        fields.push(Field::new(name.as_str().into(), by.dtype().clone()));
     }
     fields.push(Field::new("actual".into(), DataType::Float64));
     fields.push(Field::new("forecast".into(), DataType::Float64));
@@ -791,7 +787,17 @@ fn backtest_fields(input_fields: &[Field], kwargs: BacktestKwargs) -> PolarsResu
 /// forecasts beside what happened.
 #[polars_expr(output_type_func_with_kwargs=backtest_fields)]
 fn backtest(inputs: &[Series], kwargs: BacktestKwargs) -> PolarsResult<Series> {
+    // The optional time key precedes the predictors. Apply its permutation
+    // once to every column before slicing the folds.
+    let width = 1 + usize::from(kwargs.index.is_some());
+    polars_ensure!(inputs.len() >= width, ShapeMismatch: "missing backtest inputs");
+    let (inputs, predictors) = inputs.split_at(width);
     let Prepared { y, plan } = prepare(inputs, kwargs.every.as_deref())?;
+    let data = predictors.iter().map(|col| {
+        polars_ensure!(col.len() == y.len(), ShapeMismatch: "predictor length must match target");
+        Values::strict(&plan.sorted(col)?)
+    }).collect::<PolarsResult<Vec<_>>>()?;
+    let columns: Vec<&[f64]> = data.iter().map(|v| &**v).collect();
     let folds = core::splits(
         y.len(),
         kwargs.initial_train,
@@ -801,7 +807,8 @@ fn backtest(inputs: &[Series], kwargs: BacktestKwargs) -> PolarsResult<Series> {
         &kwargs.window,
     )
     .map_err(compute_error)?;
-    let run = core::backtest(&y, &kwargs.model, folds, kwargs.level).map_err(compute_error)?;
+    let run = core::backtest_with_predictors(&y, &columns, &kwargs.model, folds, kwargs.level)
+        .map_err(compute_error)?;
 
     let rows = run.folds.len() * kwargs.horizon;
     let mut fold = Vec::with_capacity(rows);
@@ -827,12 +834,12 @@ fn backtest(inputs: &[Series], kwargs: BacktestKwargs) -> PolarsResult<Series> {
         Series::new("step".into(), step),
         Series::new("lead".into(), lead),
     ];
-    if let Some(by) = inputs.get(1) {
-        let name = match &kwargs.index {
-            Some(name) => name.as_str().into(),
-            None => by.name().clone(),
-        };
-        fields.push(plan.sorted(by)?.take_slice(&at)?.with_name(name));
+    if let (Some(name), Some(by)) = (&kwargs.index, inputs.get(1)) {
+        fields.push(
+            plan.sorted(by)?
+                .take_slice(&at)?
+                .with_name(name.as_str().into()),
+        );
     }
     fields.push(floats_series("actual", pool(|f| &f.actual)));
     fields.push(floats_series("forecast", pool(|f| &f.forecast)));

@@ -58,7 +58,7 @@ def forecast(
     ``model`` is a name with its settings as keyword arguments, or a
     :class:`Model`: ``forecast(y, 12, "theta", period=12)``. The named
     functions (:func:`arima_forecast`, :func:`theta_forecast`, ...) do
-    the same with the settings spelled out. For ARIMAX, pass
+    the same with the settings spelled out. For ARIMAX or lag regression, pass
     ``predictors`` and ``future_predictors`` as in :func:`arima_forecast`.
 
     ``level`` is the coverage of the prediction interval, in percent.
@@ -118,7 +118,7 @@ class Fit:
     def forecast(
         self, steps: int, *, level: float = 95.0, future_predictors: ArrayLike | None = None
     ) -> Forecast:
-        """Forecast without refitting. An ARIMAX fit needs one row of
+        """Forecast without refitting. A fit with external predictors needs one row of
         future predictors per step, in training column order. Croston
         returns NaN for both interval bounds."""
         future_predictors = _future_columns(self, future_predictors)
@@ -156,7 +156,7 @@ def fit(
         f.forecast(12)
 
     ``model`` is a name with its settings as keyword arguments, or a
-    :class:`Model`. For fixed-order ARIMA, pass historical ``predictors``
+    :class:`Model`. For fixed-order ARIMA or lag regression, pass historical ``predictors``
     with one row per observation. See :class:`Fit` for the fitted parameters.
     """
     spec = _spec.model_spec(model, model_params(y, model, params))
@@ -534,6 +534,7 @@ def backtest(
     gap: int = 0,
     window: str = "expanding",
     level: float | None = None,
+    predictors: ArrayLike | None = None,
     **params: Any,
 ) -> Backtest:
     """Refit a model on each cross-validation fold and keep its
@@ -551,17 +552,23 @@ def backtest(
     result carries interval bounds, and ``coverage()`` and
     ``winkler_score()`` score them.
 
+    For lag regression or fixed-order ARIMA, pass one row of ``predictors``
+    per observation. Each fold uses training rows to fit and known future
+    rows through the gap and test window to forecast.
+
     The STL model has a setting called ``model`` too, so give it as a
     :class:`Model`: ``backtest(y, Model("stl", period=12, model="theta"),
     ...)``.
     """
     spec = _spec.forecast_spec(model, model_params(y, model, params), horizon + gap)
-    y = _series(y)
-    return _backtest_spec(y, spec, initial_train, horizon, step, gap, window, level)
+    predictors, _ = _training_columns(y, predictors)
+    return _backtest_spec(_series(y), spec, initial_train, horizon, step, gap, window, level, predictors)
 
 
-def _backtest_spec(y, spec, initial_train, horizon, step, gap, window, level=None):
+def _backtest_spec(y, spec, initial_train, horizon, step, gap, window, level=None, predictors=None):
     if _python_spec(spec):
+        if predictors is not None:
+            raise ValueError("external predictors are not supported by this model")
         folds = _splits(len(y), initial_train, horizon, step, gap, window)
         results = [
             _fit_spec(y[train], spec).forecast(
@@ -579,9 +586,10 @@ def _backtest_spec(y, spec, initial_train, horizon, step, gap, window, level=Non
                 "model has no intervals, wrap it with Bootstrap or Conformal"
             )
         return Backtest(y, folds, collect("mean"), lo, hi, level)
+    history, count = _design(predictors, len(y), "predictors")
     spec = json.dumps(spec)
     ranges, forecast, lower, upper = _internal.backtest(
-        y, spec, initial_train, horizon, step, gap, window, level
+        y, spec, initial_train, horizon, step, gap, window, level, history, count
     )
     folds = [(slice(a, b), slice(c, d)) for a, b, c, d in ranges]
     shape = (len(folds), horizon)

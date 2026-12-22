@@ -25,7 +25,7 @@ use gannet::{
     CrostonFit, CrostonOpts, CrostonVariant, DecomposeMode, Decomposition, ForecastResult,
     Forecaster, HoltWintersFit, LagRegressionFit, LagRegressionOpts, Lambda, MstlDecomposition,
     MstlOpts, OutputDistribution, RegressionFit, RegressionOpts, SeasonalDecomposeOpts,
-    StlForecast, StlOpts, ThetaFit, ThetaOpts,
+    StlForecast, StlOpts, ThetaFit, ThetaOpts, TryForecaster,
 };
 use serde::Deserialize;
 
@@ -174,13 +174,8 @@ pub fn lag_forecast(
     steps: usize,
     level: f64,
 ) -> Result<ForecastResult, String> {
-    let alpha = alpha(level)?;
-    if fit.n_predictors == 0 {
-        fit.forecast_with_intervals(steps, alpha)
-    } else {
-        fit.forecast_intervals_with_predictors(future_predictors, alpha)
-    }
-    .map_err(|e| e.to_string())
+    fit.forecast_with_intervals_checked(steps, future_predictors, alpha(level)?)
+        .map_err(text)
 }
 
 // ---- shared helpers ------------------------------------------------------
@@ -377,6 +372,9 @@ impl Forecaster for Fit {
         if let Self::Arima(f) = self {
             return f.try_forecast(steps, future);
         }
+        if let Self::Lagged(f) = self {
+            return f.forecast_checked(steps, future);
+        }
         if let Self::Multi(f) = self {
             return f.try_forecast(steps, future);
         }
@@ -403,6 +401,9 @@ impl Forecaster for Fit {
     ) -> Result<ForecastResult, gannet::ForecastInputError> {
         if let Self::Arima(f) = self {
             return f.try_forecast_with_intervals(steps, future, alpha);
+        }
+        if let Self::Lagged(f) = self {
+            return f.forecast_with_intervals_checked(steps, future, alpha);
         }
         if !future.is_empty() {
             return Err(gannet::ForecastInputError::ColumnCount {
@@ -721,8 +722,11 @@ impl ModelSpec {
         if predictors.is_empty() {
             return self.fit(y);
         }
+        if self.model == "lag_regression" {
+            return self.fit_lag(y, predictors);
+        }
         if self.model != "arima" {
-            return Err("predictors require an arima model".into());
+            return Err("predictors require an arima or lag_regression model".into());
         }
         gannet::arima_with_predictors(y, predictors, self.arima_opts()?)
             .map(Fit::Arima)
@@ -741,6 +745,14 @@ impl ModelSpec {
         let fit = self.fit_with_predictors(y, predictors)?;
         fit.try_forecast_with_intervals(steps, future, alpha)
             .map_err(text)
+    }
+
+    fn fit_lag(&self, y: &[f64], predictors: &[&[f64]]) -> Result<Fit, String> {
+        let lag = self
+            .lag
+            .as_ref()
+            .ok_or("the lag regression model needs `lags`")?;
+        lag_regression(y, predictors, lag).map(Fit::Lagged)
     }
 
     fn arima_opts(&self) -> Result<ArimaOpts, String> {
@@ -882,13 +894,7 @@ impl ModelSpec {
             "drift" => Fit::Baseline(gannet::drift(y).map_err(text)?),
             "historic_average" => Fit::Baseline(gannet::historic_average(y).map_err(text)?),
             "croston" => Fit::Croston(gannet::croston(y, self.croston_opts()?).map_err(text)?),
-            "lag_regression" => {
-                let lag = self
-                    .lag
-                    .as_ref()
-                    .ok_or("the lag regression model needs `lags`")?;
-                Fit::Lagged(lag_regression(y, &[], lag)?)
-            }
+            "lag_regression" => self.fit_lag(y, &[])?,
             "stl" => {
                 let inner = self
                     .inner
@@ -995,23 +1001,36 @@ pub fn backtest(
     folds: Vec<Split>,
     level: Option<f64>,
 ) -> Result<Backtest, String> {
+    backtest_with_predictors(y, &[], model, folds, level)
+}
+
+pub fn backtest_with_predictors(
+    y: &[f64],
+    predictors: &[&[f64]],
+    model: &ModelSpec,
+    folds: Vec<Split>,
+    level: Option<f64>,
+) -> Result<Backtest, String> {
     if folds.is_empty() {
         return Err(format!(
             "the series has {} values, too few for one fold",
             y.len()
         ));
     }
-    match level {
-        None => gannet::backtest(y, folds, |train| model.fit(train)).map_err(|e| e.to_string()),
-        Some(_) if model.point_only() => Err(format!(
+    if level.is_some() && model.point_only() {
+        return Err(format!(
             "{} has no prediction intervals; leave `level` unset",
             model.model
-        )),
-        Some(level) => {
-            gannet::backtest_with_intervals(y, folds, alpha(level)?, |train| model.fit(train))
-                .map_err(|e| e.to_string())
-        }
+        ));
     }
+    gannet::backtest_with_predictors(
+        y,
+        predictors,
+        folds,
+        level.map(alpha).transpose()?,
+        |train, columns| model.fit_with_predictors(train, columns),
+    )
+    .map_err(text)
 }
 
 // ---- transforms ----------------------------------------------------------

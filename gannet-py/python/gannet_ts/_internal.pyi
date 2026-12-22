@@ -103,6 +103,8 @@ def backtest(
     gap: int,
     window: str,
     level: float | None,
+    predictors: _Array,
+    n_predictors: int,
 ) -> tuple[list[_Fold], _Array, _Array, _Array]: ...
 def transform(y: _Array, op: str) -> tuple[_Array, float]: ...
 
