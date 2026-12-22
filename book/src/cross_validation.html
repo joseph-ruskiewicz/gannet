@@ -156,10 +156,11 @@ hit_rate = bt.group_by("store").agg(coverage=gp.coverage("actual", "lower", "upp
 parallel. Pass <code>by</code> and <code>every</code> to label each row with its timestamp.</p>
 </div>
 <p>The closure takes the training slice and returns any fitted model that
-implements <code>Forecaster</code>: ARIMA, Holt-Winters, Theta, a baseline, or an
-<code>stl_forecast</code>. A plain function such as <code>drift</code> works too. The first
+implements <code>TryForecaster</code>. Lag regression implements it directly.
+Every existing <code>Forecaster</code> implements it automatically. A plain function such as <code>drift</code> works too. The first
 fit error ends the run as <code>BacktestError::Fit</code>. Invalid predictors return
-<code>BacktestError::Predictors</code>.</p>
+<code>BacktestError::Predictors</code>. A workflow failure during forecasting
+returns <code>BacktestError::Forecast</code> with the zero-based fold and the cause.</p>
 <p><code>scores</code> and <code>mean_score</code> take any metric of <code>(actual, forecast)</code>. For
 one with more arguments, pass a closure:
 <code>bt.scores(|a, f| mase(a, f, &amp;train, 12))</code>. Each fold's <code>actual</code>,
@@ -176,9 +177,11 @@ output, expected length and actual length.</p>
 <p>With a gap, the model still forecasts from the end of its training
 data. The forecasts that land in the gap are dropped, so each kept
 forecast is the right number of steps ahead.</p>
-<p>For ARIMAX, pass predictors aligned to the full series. The fitting closure
+<p>For ARIMAX or lag regression with external predictors, pass columns aligned
+to the full series. Use only values known at each cutoff. The fitting closure
 receives each fold’s training rows. Forecasting uses future columns from the
-training cutoff through the test end, including any gap.</p>
+training cutoff through the test end, including any gap. Lag regression feeds
+its own predictions back as lags during the gap and the test window.</p>
 <div data-example="backtesting-a-model-2">
 <pre><code class="language-rust">use gannet::{arima_with_predictors, backtest_with_predictors, ArimaOpts};
 let cv = ExpandingWindowSplit::new(48, 12).with_gap(2);

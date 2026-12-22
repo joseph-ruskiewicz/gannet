@@ -88,6 +88,71 @@ pub struct ForecastResult {
     pub upper: Vec<f64>,
 }
 
+/// A fitted model that can report forecast failures without a fallback value.
+///
+/// Backtests call these methods with the entire requested horizon, including
+/// any gap. Supply one future column per fitted predictor, in training order.
+/// Each output vector must contain exactly `steps` values.
+///
+/// Every [`Forecaster`] automatically implements this trait through its
+/// checked methods. Implement this trait directly for a fallible model such
+/// as [`LagRegressionFit`](crate::LagRegressionFit). The distinct method names
+/// keep existing [`Forecaster`] calls unambiguous when both traits are in scope.
+pub trait TryForecaster {
+    /// Return point predictions or an error describing the failed request.
+    fn forecast_checked(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+    ) -> Result<Vec<f64>, ForecastInputError>;
+
+    /// Return forecasts with prediction intervals for `0 < alpha < 1`.
+    fn forecast_with_intervals_checked(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+        alpha: f64,
+    ) -> Result<ForecastResult, ForecastInputError>;
+}
+
+impl<F: Forecaster + ?Sized> TryForecaster for F {
+    fn forecast_checked(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+    ) -> Result<Vec<f64>, ForecastInputError> {
+        self.try_forecast(steps, future)
+    }
+
+    fn forecast_with_intervals_checked(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+        alpha: f64,
+    ) -> Result<ForecastResult, ForecastInputError> {
+        self.try_forecast_with_intervals(steps, future, alpha)
+    }
+}
+
+impl TryForecaster for Box<dyn TryForecaster + '_> {
+    fn forecast_checked(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+    ) -> Result<Vec<f64>, ForecastInputError> {
+        (**self).forecast_checked(steps, future)
+    }
+
+    fn forecast_with_intervals_checked(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+        alpha: f64,
+    ) -> Result<ForecastResult, ForecastInputError> {
+        (**self).forecast_with_intervals_checked(steps, future, alpha)
+    }
+}
+
 /// A fitted model that forecasts from the end of its training series.
 /// Use the checked methods in generic code when a fit may require predictors.
 ///
@@ -98,8 +163,7 @@ pub struct ForecastResult {
 /// implement it for your own type and use that with
 /// [`stl_forecast`](crate::models::composite::stl_forecast).
 ///
-/// `LagRegressionFit` is not a `Forecaster`: its forecast can fail
-/// when the model has outside predictors, so it returns a `Result`.
+/// Use [`TryForecaster`] to accept lag regression alongside these models.
 pub trait Forecaster {
     /// Point forecasts for the next `steps` periods.
     fn forecast(&self, steps: usize) -> Vec<f64>;

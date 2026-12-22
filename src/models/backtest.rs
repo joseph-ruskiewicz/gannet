@@ -3,7 +3,7 @@
 //!
 //! [`backtest`] joins the three pieces the crate already has. A
 //! [splitter](crate::splitters) says where each fold trains and tests,
-//! a closure fits any [`Forecaster`] on the training part, and the
+//! a closure fits any [`TryForecaster`] on the training part, and the
 //! [metrics](crate::metrics) score the result.
 //!
 //! ```
@@ -20,7 +20,7 @@
 //! assert!(bt.mean_score(mae) < 1e-9); // drift is exact on a line
 //! ```
 
-use crate::models::forecaster::{ForecastInputError, Forecaster, validate_alpha};
+use crate::models::forecaster::{ForecastInputError, TryForecaster, validate_alpha};
 use crate::splitters::Split;
 use std::collections::BTreeMap;
 
@@ -57,6 +57,14 @@ pub enum BacktestError<E> {
     /// Error returned by the fitting closure.
     #[error("{0}")]
     Fit(E),
+    /// The fitted model failed to generate a forecast.
+    #[error("fold {fold}: forecast failed: {source}")]
+    Forecast {
+        /// Zero-based index of the failed fold.
+        fold: usize,
+        /// Failure reported by the model.
+        source: ForecastInputError,
+    },
     /// Predictor validation error from the input data or fitted model.
     #[error(transparent)]
     Predictors(ForecastInputError),
@@ -214,7 +222,7 @@ pub fn backtest<F, E, M>(
     mut fit_model: M,
 ) -> Result<Backtest, BacktestError<E>>
 where
-    F: Forecaster,
+    F: TryForecaster,
     M: FnMut(&[f64]) -> Result<F, E>,
 {
     backtest_with_predictors(y, &[], splits, None, |train, _| fit_model(train))
@@ -231,7 +239,7 @@ pub fn backtest_with_intervals<F, E, M>(
     mut fit_model: M,
 ) -> Result<Backtest, BacktestError<E>>
 where
-    F: Forecaster,
+    F: TryForecaster,
     M: FnMut(&[f64]) -> Result<F, E>,
 {
     backtest_with_predictors(y, &[], splits, Some(alpha), |train, _| fit_model(train))
@@ -241,6 +249,21 @@ where
 /// the training rows. Forecasting receives rows from the training cutoff
 /// through the test end, including the gap. Only pass predictors that would
 /// have been known at each cutoff. Set `alpha` strictly between 0 and 1 to request intervals.
+///
+/// ```
+/// use gannet::{lag_regression_with_predictors, backtest_with_predictors, LagRegressionOpts};
+/// use gannet::splitters::SlidingWindowSplit;
+///
+/// let x: Vec<_> = (0..48).map(|i| f64::from(i % 7)).collect();
+/// let y: Vec<_> = x.iter().enumerate().map(|(i, v)| 2.0 * v + (i as f64).sin()).collect();
+/// let folds = SlidingWindowSplit::new(24, 4).with_gap(2).split_iter(y.len());
+/// let bt = backtest_with_predictors(&y, &[&x], folds, Some(0.05), |train, cols| {
+///     lag_regression_with_predictors(train, cols, LagRegressionOpts::ar(2))
+/// }).unwrap();
+/// assert_eq!(bt.folds[0].lower.len(), 4);
+/// ```
+///
+/// Fixed-order ARIMA uses the same predictor layout.
 ///
 /// ```
 /// use gannet::{arima_with_predictors, backtest_with_predictors, ArimaOpts};
@@ -264,7 +287,7 @@ pub fn backtest_with_predictors<F, E, M>(
     mut fit_model: M,
 ) -> Result<Backtest, BacktestError<E>>
 where
-    F: Forecaster,
+    F: TryForecaster,
     M: FnMut(&[f64], &[&[f64]]) -> Result<F, E>,
 {
     if let Some(alpha) = alpha {
@@ -316,14 +339,22 @@ where
             }
             Ok(())
         };
+        let forecast_error = |source| match source {
+            ForecastInputError::Workflow(_) => BacktestError::Forecast { fold, source },
+            other => other.into(),
+        };
         let (forecast, lower, upper) = match alpha {
             None => {
-                let forecast = model.try_forecast(steps, &future)?;
+                let forecast = model
+                    .forecast_checked(steps, &future)
+                    .map_err(forecast_error)?;
                 check_length("forecast", forecast.len())?;
                 (forecast[skip..].to_vec(), Vec::new(), Vec::new())
             }
             Some(alpha) => {
-                let f = model.try_forecast_with_intervals(steps, &future, alpha)?;
+                let f = model
+                    .forecast_with_intervals_checked(steps, &future, alpha)
+                    .map_err(forecast_error)?;
                 check_length("mean", f.mean.len())?;
                 check_length("variance", f.variance.len())?;
                 check_length("lower", f.lower.len())?;
@@ -349,6 +380,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Forecaster;
     use crate::metrics::{mae, rmse};
     use crate::models::baselines::{drift, naive};
     use crate::splitters::{ExpandingWindowSplit, SlidingWindowSplit};

@@ -17,7 +17,9 @@
 
 use super::linear::{RegressionFit, RegressionOpts, lasso, linear_regression, ridge};
 use crate::error::RegressionError;
-use crate::models::forecaster::ForecastResult;
+use crate::models::forecaster::{
+    ForecastInputError, ForecastResult, TryForecaster, validate_alpha, validate_predictors,
+};
 use crate::stats::distributions::{interval_z, valid_alpha};
 use crate::transforms::features::lag::check_lags;
 use crate::transforms::features::{fourier_terms, linear_trend, seasonal_dummies};
@@ -243,6 +245,27 @@ pub struct LagRegressionFit {
     /// The last observations, oldest first: the history the first
     /// forecasts draw on.
     tail: Vec<f64>,
+}
+
+impl TryForecaster for LagRegressionFit {
+    fn forecast_checked(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+    ) -> Result<Vec<f64>, ForecastInputError> {
+        validate_predictors(future, self.n_predictors, steps)?;
+        Ok(self.recurse(steps, future))
+    }
+
+    fn forecast_with_intervals_checked(
+        &self,
+        steps: usize,
+        future: &[&[f64]],
+        alpha: f64,
+    ) -> Result<ForecastResult, ForecastInputError> {
+        validate_alpha(alpha)?;
+        Ok(self.with_intervals(self.forecast_checked(steps, future)?, alpha))
+    }
 }
 
 impl LagRegressionFit {

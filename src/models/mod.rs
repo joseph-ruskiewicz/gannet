@@ -79,7 +79,7 @@ pub use clustering::{
 };
 pub use composite::{StlForecast, stl_forecast};
 pub use croston::{CrostonFit, CrostonOpts, CrostonVariant, croston};
-pub use forecaster::{ForecastInputError, ForecastResult, Forecaster};
+pub use forecaster::{ForecastInputError, ForecastResult, Forecaster, TryForecaster};
 pub use holt_winters::ets::{EtsFit, auto_ets};
 pub use holt_winters::{
     AutoHoltWintersOpts, HoltWintersFit, HoltWintersOpts, auto_holt_winters, holt_winters,

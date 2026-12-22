@@ -329,7 +329,9 @@ orders and reconciled store sales. See the [Datasets chapter](https://gannet-ts.
   errors and p-values), `ridge`, and `lasso`, all with `predict`.
   `lag_regression` regresses a series on its own lags, with optional
   rolling means, trend, seasonal dummies, Fourier terms, and outside
-  regressors, and forecasts recursively with intervals.
+  regressors, and forecasts recursively with intervals. It implements
+  `TryForecaster`, as does every existing `Forecaster`. Use `backtest`
+  for lags alone or `backtest_with_predictors` for known future inputs.
 - `auto_ets` selects smoothing models by AICc. `multi_step` forecasts
   observed lags with direct or multi-output regression.
 - `anomaly_scores` and `detect_anomalies` support Hampel, rolling

@@ -24,7 +24,7 @@
 //! # Ok::<(), String>(())
 //! ```
 
-use super::forecaster::validate_alpha;
+use super::forecaster::{TryForecaster, validate_alpha};
 use super::{Backtest, BacktestFold, ForecastInputError, ForecastResult, Forecaster, backtest};
 use crate::splitters::Split;
 
@@ -66,7 +66,7 @@ pub struct Comparison<F> {
 /// sees the training slice (for scaled losses) and held-out predictions.
 /// Ties preserve input order. Errors abort the comparison so that every
 /// candidate is evaluated on the same observations.
-pub fn compare_models<C, F: Forecaster>(
+pub fn compare_models<C, F: TryForecaster>(
     y: &[f64],
     folds: &[Split],
     candidates: &[C],
@@ -424,7 +424,7 @@ pub enum WorkflowFit<F> {
     Conformal(Calibration, F),
 }
 
-impl<F: Forecaster> WorkflowFit<F> {
+impl<F: TryForecaster> WorkflowFit<F> {
     /// Validate ensemble membership and weights before forecasting.
     pub fn ensemble(rule: Aggregation, models: Vec<F>) -> Result<Self, String> {
         rule.weights(models.len())?;
@@ -447,7 +447,7 @@ fn points(mean: Vec<f64>) -> ForecastResult {
     }
 }
 
-impl<F: Forecaster> Forecaster for WorkflowFit<F> {
+impl<F: TryForecaster> Forecaster for WorkflowFit<F> {
     fn forecast(&self, steps: usize) -> Vec<f64> {
         self.try_forecast(steps, &[])
             .unwrap_or_else(|_| vec![f64::NAN; steps])
@@ -466,17 +466,17 @@ impl<F: Forecaster> Forecaster for WorkflowFit<F> {
         use ForecastInputError::Workflow;
         match self {
             Self::Pipeline(p, m) => p
-                .inverse_forecast(m.try_forecast(steps, future)?)
+                .inverse_forecast(m.forecast_checked(steps, future)?)
                 .map_err(Workflow),
             Self::Ensemble(rule, models) => {
                 let forecasts = models
                     .iter()
-                    .map(|m| m.try_forecast(steps, future))
+                    .map(|m| m.forecast_checked(steps, future))
                     .collect::<Result<Vec<_>, _>>()?;
                 rule.combine(&forecasts).map_err(Workflow)
             }
-            Self::Search(r) => r.best.try_forecast(steps, future),
-            Self::Conformal(_, m) => m.try_forecast(steps, future),
+            Self::Search(r) => r.best.forecast_checked(steps, future),
+            Self::Conformal(_, m) => m.forecast_checked(steps, future),
         }
     }
 
@@ -490,7 +490,7 @@ impl<F: Forecaster> Forecaster for WorkflowFit<F> {
         validate_alpha(alpha)?;
         match self {
             Self::Pipeline(p, m) if !p.differences() => {
-                let f = m.try_forecast_with_intervals(steps, future, alpha)?;
+                let f = m.forecast_with_intervals_checked(steps, future, alpha)?;
                 let mut out = points(p.inverse_forecast(f.mean).map_err(Workflow)?);
                 if !f.lower.iter().all(|x| x.is_nan()) {
                     out.lower = p.inverse_forecast(f.lower).map_err(Workflow)?;
@@ -501,13 +501,13 @@ impl<F: Forecaster> Forecaster for WorkflowFit<F> {
             Self::Pipeline(..) | Self::Ensemble(..) => {
                 Ok(points(self.try_forecast(steps, future)?))
             }
-            Self::Search(r) => r.best.try_forecast_with_intervals(steps, future, alpha),
+            Self::Search(r) => r.best.forecast_with_intervals_checked(steps, future, alpha),
             Self::Conformal(cal, m) => {
                 if steps > cal.0.len() {
                     return Err(Workflow("steps exceed the calibrated horizon".into()));
                 }
                 let radii = cal.radii(1. - alpha).map_err(Workflow)?;
-                let mut out = points(m.try_forecast(steps, future)?);
+                let mut out = points(m.forecast_checked(steps, future)?);
                 for (i, (v, r)) in out.mean.iter().zip(radii).enumerate() {
                     out.lower[i] = v - r;
                     out.upper[i] = v + r;

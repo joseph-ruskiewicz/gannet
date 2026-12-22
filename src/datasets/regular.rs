@@ -195,12 +195,12 @@ impl<S: AsRef<str>> Dataset<S> {
     #[cfg(feature = "models")]
     pub fn forecast(
         &self,
-        fit: &impl crate::Forecaster,
+        fit: &impl crate::TryForecaster,
         steps: usize,
         alpha: f64,
     ) -> Result<DatedForecast, String> {
         let forecast = fit
-            .try_forecast_with_intervals(steps, &[], alpha)
+            .forecast_with_intervals_checked(steps, &[], alpha)
             .map_err(|e| e.to_string())?;
         Ok(DatedForecast {
             dates: self.dates_for(self.len(), steps)?,
