@@ -180,7 +180,7 @@ import gannet_ts.polars as gp
         "theta": {
             "theta-and-dynamic-theta": demo(
                 "[theta(&y, ThetaOpts::new())?.forecast(12), dynamic_theta(&y, ThetaOpts::new())?.forecast(12)]",
-                "[gt.theta_forecast(y, 12).mean, gt.theta_forecast(y, 12, dynamic=True).mean]",
+                "[gt.theta_forecast(y, 12, period=0).mean, gt.theta_forecast(y, 12, dynamic=True).mean]",
             ),
         },
         "croston": {
@@ -203,10 +203,10 @@ import gannet_ts.polars as gp
             ),
             "scoring-a-model-against-a-baseline": demo(
                 "[base, model]",
-                '[scores("naive"), scores("theta")]',
+                '[scores("naive"), scores("theta", period=0)]',
                 setup=(
                     "let cv = gannet::splitters::ExpandingWindowSplit::new(120, 12);\nlet base = backtest(&y, cv.split_iter(y.len()), naive)?.scores(gannet::metrics::mae);\nlet model = backtest(&y, cv.split_iter(y.len()), |train| theta(train, ThetaOpts::new()))?.scores(gannet::metrics::mae);\n",
-                    'def scores(model):\n    return gt.backtest(y, model, horizon=12, initial_train=120).scores("mae")\n',
+                    'def scores(model, **options):\n    return gt.backtest(y, model, horizon=12, initial_train=120, **options).scores("mae")\n',
                 ),
             ),
         },

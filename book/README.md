@@ -113,10 +113,10 @@ Name each Rust dependency explicitly. Add new recipe symbols to
 to catch missing or unused imports. For interactive choices, verify that
 switching models also changes the imports.
 
-From the repository root, in a Python 3.12 virtual environment, run
+From the repository root, use Node 22 or later and a Python 3.12 virtual environment.
 
 ```sh
-python -m pip install './gannet-py[polars]' pyarrow
+python -m pip install './gannet-py[polars,arrow,pandas,plot]' scikit-learn
 python book/examples.py
 python book/transform_controls.py
 python book/build.py
@@ -128,13 +128,28 @@ public API coverage. Include both `book/theme/examples.js` and
 `book/variants.json` with recipe changes. Run `python book/check.py`
 to check the built chapters, inline anchors and tabs without the bindings.
 
-The verifier reads the generated programs from the built site. It compiles
-Rust programs as separate modules in one temporary Cargo test target with
-all features enabled. Each program runs in its own process. Python uses
-isolated mode. The verifier compares every pair of outputs for identical
-shapes and missing positions, with relative tolerance 1e-8 and absolute
-tolerance 1e-9. Pass a CSV path to save the results or omit it to print
-only the counts and any failures.
+The verifier runs the chart and inline programs, every supported dataset at
+its default settings, and the precomputed transform and smoothing settings.
+It also runs standalone code blocks. Node supplies the interactive programs
+from the shipped browser templates. The Rust programs compile in batches
+with separate imports. Python runs each program in a fresh namespace.
+The four tabs must agree on shape, missing values and numeric results after
+accounting for table metadata. Relative tolerance is 1e-8 (1e-7 for inverse
+transforms) and absolute tolerance is 1e-9.
+
+## Before a release
+
+Check the **Guide examples** workflow on the exact commit before running
+`cargo publish`. The workflow runs on relevant pull requests and pushes to
+main, on Rust version tags and on manual dispatch. It builds a Python wheel,
+unpacks the Cargo package and runs the guide against both. The Python release
+workflow uses its Linux x86-64 wheel for the same check and requires success
+before publishing to PyPI. Download `guide-example-results` for the CSV.
+
+To check a local Cargo package, extract the .crate archive and pass
+`--crate /path/to/extracted/gannet-VERSION` to `book/verify_topcoat.py`.
+The default uses the current checkout. The optional CSV path records the
+four-tab comparisons.
 
 ## Interactive calculations
 

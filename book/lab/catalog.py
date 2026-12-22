@@ -188,7 +188,7 @@ let signals: Vec<Vec<f64>> = (0..list.len()).filter_map(|i| list.get_as_series(i
         )
         extract = (
             ".to_series().to_numpy()"
-            if r.get("rolling")
+            if r.get("rolling") or label == "Frequency bins"
             else ".item()"
             if page == "descriptive"
             else ".to_series().to_list()[0]"

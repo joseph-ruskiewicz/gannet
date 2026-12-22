@@ -27,6 +27,7 @@ function compare(a, b, label) {
       label + " " + a + " vs " + b,
     );
 }
+const programs = [];
 let chapters = 0,
   examples = 0,
   checked = 0;
@@ -61,6 +62,7 @@ for (const name of fs
       assert.equal(labInvalid(spec.key, state, values), undefined, label);
       const req = labRequest(spec, input, row, fields, state);
       assert.equal(req.code.length, 4);
+      if (process.argv[2]) programs.push([spec.key, dataset, req.code]);
       for (const code of req.code) assert(!/\$\w|undefined|use gannet::(?:\w+::)*\*;/.test(code), label);
       const result = JSON.parse(
         wasm_bindgen.run(req.key, req.dataset, req.args),
@@ -137,3 +139,5 @@ console.log(
   chapters,
   "chapters.",
 );
+
+if (process.argv[2]) fs.writeFileSync(process.argv[2], JSON.stringify(programs));

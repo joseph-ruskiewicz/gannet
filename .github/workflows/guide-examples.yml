@@ -1,0 +1,67 @@
+name: Guide examples
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      wheel:
+        type: string
+        description: Linux wheel artifact from the release build
+  push:
+    branches: [main]
+    tags: ["v*", "rust-v*"]
+    paths: &guide_paths
+      - "book/**"
+      - "examples/**"
+      - "src/**"
+      - "Cargo.toml"
+      - "gannet-py/**"
+      - ".github/workflows/guide-examples.yml"
+      - ".github/workflows/python.yml"
+  pull_request:
+    paths: *guide_paths
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      MPLBACKEND: Agg
+      POLARS_MAX_THREADS: "2"
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Build the guide
+        run: python book/build.py
+      - name: Download the release wheel
+        if: inputs.wheel != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.wheel }}
+          path: ${{ runner.temp }}/wheels
+      - name: Build a candidate wheel
+        if: inputs.wheel == ''
+        run: python -m pip wheel --no-deps ./gannet-py -w "$RUNNER_TEMP/wheels"
+      - name: Install the wheel and guide dependencies
+        run: |
+          python -m pip install "$RUNNER_TEMP"/wheels/gannet_ts-*.whl
+          python -m pip install 'polars>=2.2' pyarrow pandas matplotlib scikit-learn
+      - name: Package Rust and exercise both packages as consumers
+        run: |
+          cargo package --no-verify --target-dir "$RUNNER_TEMP/package-build"
+          mkdir "$RUNNER_TEMP/crate"
+          tar -xzf "$RUNNER_TEMP"/package-build/package/gannet-*.crate --strip-components=1 -C "$RUNNER_TEMP/crate"
+          python book/verify_topcoat.py --crate "$RUNNER_TEMP/crate" "$RUNNER_TEMP/results.csv"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: guide-example-results
+          path: ${{ runner.temp }}/results.csv

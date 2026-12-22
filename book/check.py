@@ -135,6 +135,13 @@ def check_graphs(html, items, series):
             assert markup.count('data-chart="line"') == len(counts)
 
 
+def programs(fragment):
+    return [
+        unescape(re.sub(r"</?span[^>]*>", "", code))
+        for code in re.findall(r"<pre><code[^>]*>(.*?)</code>", fragment, re.S)
+    ]
+
+
 with (output / "theme/lab-engine.js").open() as engine:
     assert engine.readline().strip().endswith(lab.engine_id(lab.sources(data, alternatives))), (
         "Recipe inputs changed. Run python3 book/lab/compile.py and rebuild."
@@ -163,12 +170,6 @@ for chapter in chapters:
     entries = data["inline"].get(chapter, {})
     assert re.findall(r'data-recipe="([^"]+)"', html) == ["chart", *entries], chapter
     assert html.count('role="tabpanel"') == 4 * (1 + len(entries))
-
-    def programs(fragment):
-        return [
-            unescape(re.sub(r"</?span[^>]*>", "", code))
-            for code in re.findall(r"<pre><code[^>]*>(.*?)</code>", fragment, re.S)
-        ]
 
     choices = {r["label"]: [] for r in items}
     for name, other in alternatives["pages"][chapter].items():
