@@ -118,6 +118,12 @@ class Fit:
         """Test ARIMA residuals after warmup, adjusting for fitted coefficients."""
         return LjungBoxResult(*self._inner.ljung_box(lags))
 
+    def save(self, path) -> None:
+        """Save this fit for trusted use with the same version of Gannet."""
+        from ._persistence import save_model
+
+        save_model(self, path)
+
     def __repr__(self) -> str:
         return f"Fit(model={self.model!r}, n={len(self.fitted)})"
 

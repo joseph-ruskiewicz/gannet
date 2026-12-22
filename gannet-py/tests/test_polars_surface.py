@@ -639,6 +639,11 @@ def test_lazy_schemas_match_what_comes_back(frame):
 
 def test_both_surfaces_cover_the_same_functions():
     numpy_only = {
+        # Feature classifiers predict on collections, including Polars lists
+        # converted to rows. Only DTW has a native classifier expression.
+        "Catch22Classifier", "catch22_classifier", "MiniRocketClassifier", "minirocket_classifier",
+        # Local model files.
+        "load_model", "save_model",
         # Fitted on one series and applied to another. In Polars the
         # transforms take `train=` and `inverse_transform` undoes them.
         "StandardScaler", "MinMaxScaler", "RobustScaler", "QuantileTransformer", "BoxCox",

@@ -594,6 +594,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<MiniRocket>()?;
     m.add_function(wrap_pyfunction!(matrix_profile, m)?)?;
     m.add_class::<DtwClassifier>()?;
+    m.add_class::<FeatureClassifier>()?;
+    m.add_class::<DtwRegressor>()?;
     m.add_function(wrap_pyfunction!(euclidean, m)?)?;
     m.add_function(wrap_pyfunction!(dtw, m)?)?;
     m.add_function(wrap_pyfunction!(dtw_path, m)?)?;
@@ -619,10 +621,19 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 #[pyclass(frozen)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct DtwClassifier(gannet::DtwKnn);
 
 #[pymethods]
 impl DtwClassifier {
+    fn _snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+        crate::snapshot(py, self)
+    }
+    #[staticmethod]
+    fn _restore(data: &[u8]) -> PyResult<Self> {
+        rmp_serde::from_slice(data).map_err(|e| value_error(e.to_string()))
+    }
+
     #[new]
     fn new(
         py: Python<'_>,
@@ -702,4 +713,129 @@ fn matrix_profile<'py>(
         profile.distances.into_pyarray(py),
         profile.indices.into_pyarray(py),
     ))
+}
+
+#[pyclass(frozen)]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DtwRegressor(gannet::DtwKnnRegressor);
+
+#[pymethods]
+impl DtwRegressor {
+    fn _snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+        crate::snapshot(py, self)
+    }
+    #[staticmethod]
+    fn _restore(data: &[u8]) -> PyResult<Self> {
+        rmp_serde::from_slice(data).map_err(|e| value_error(e.to_string()))
+    }
+
+    #[new]
+    fn new(
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        targets: Vec<f64>,
+        k: usize,
+        window: Option<usize>,
+        weighted: bool,
+    ) -> PyResult<Self> {
+        let data = Collection::new(x)?;
+        let views = data.views()?;
+        py.detach(|| gannet::DtwKnnRegressor::fit(&views, &targets, k, window, weighted))
+            .map(Self)
+            .map_err(value_error)
+    }
+
+    fn predict<'py>(&self, py: Python<'py>, x: &Bound<'py, PyAny>) -> PyResult<Array<'py>> {
+        let data = Collection::new(x)?;
+        let views = data.views()?;
+        let out = py
+            .detach(|| {
+                views
+                    .iter()
+                    .map(|q| self.0.predict(q))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(value_error)?;
+        Ok(out.into_pyarray(py))
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+enum FeatureModel {
+    Forest(gannet::Catch22Classifier),
+    Rocket(gannet::MiniRocketClassifier),
+}
+
+#[pyclass(frozen)]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FeatureClassifier(FeatureModel);
+
+#[pymethods]
+impl FeatureClassifier {
+    #[staticmethod]
+    fn forest(
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        labels: Vec<usize>,
+        trees: usize,
+        seed: u64,
+    ) -> PyResult<Self> {
+        let data = Collection::new(x)?;
+        let rows = data.views()?;
+        py.detach(|| gannet::Catch22Classifier::fit(&rows, &labels, trees, seed))
+            .map(|fit| Self(FeatureModel::Forest(fit)))
+            .map_err(value_error)
+    }
+
+    #[staticmethod]
+    fn rocket(
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        labels: Vec<usize>,
+        features: usize,
+        alpha: f64,
+        seed: u64,
+    ) -> PyResult<Self> {
+        let data = Collection::new(x)?;
+        let views = data.views()?;
+        py.detach(|| {
+            let rows: Vec<_> = views.iter().map(|r| r.to_vec()).collect();
+            gannet::MiniRocketClassifier::fit(&rows, &labels, features, alpha, seed)
+        })
+        .map(|fit| Self(FeatureModel::Rocket(fit)))
+        .map_err(value_error)
+    }
+
+    fn probabilities<'py>(
+        &self,
+        py: Python<'py>,
+        x: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let data = Collection::new(x)?;
+        let views = data.views()?;
+        let width = match &self.0 {
+            FeatureModel::Forest(m) => m.classes().len(),
+            FeatureModel::Rocket(m) => m.classes().len(),
+        };
+        let rows = py
+            .detach(|| {
+                views
+                    .iter()
+                    .map(|q| match &self.0 {
+                        FeatureModel::Forest(m) => m.predict_proba(q),
+                        FeatureModel::Rocket(m) => m.predict_proba(q),
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(value_error)?;
+        matrix(py, rows, width)
+    }
+
+    fn _snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+        crate::snapshot(py, self)
+    }
+    #[staticmethod]
+    fn _restore(data: &[u8]) -> PyResult<Self> {
+        rmp_serde::from_slice(data).map_err(|e| value_error(e.to_string()))
+    }
 }

@@ -81,7 +81,7 @@ def test_validate_frame_and_frequency():
         )
 
 
-def test_named_columns_and_forecast_calendar():
+def test_named_columns_and_forecast_calendar(tmp_path):
     train, test = gd.uschange().train_test_split(4)
     names = ["Savings", "Income"]
     fit = gt.fit(train, "arima", order=(1, 0, 0), predictors=names)
@@ -94,6 +94,11 @@ def test_named_columns_and_forecast_calendar():
         future_predictors=test.predictors[:, [2, 0]],
     )
     np.testing.assert_allclose(pred.mean, expected.mean)
+    path = tmp_path / "dated.gnt"
+    fit.save(path)
+    result = gt.load_model(path, trusted=True).forecast(4, future_predictors=test)
+    np.testing.assert_array_equal(result.dates, test.dates)
+    np.testing.assert_allclose(result.mean, pred.mean)
     with pytest.raises(ValueError, match="must start"):
         fit.forecast(4, future_predictors=train[:4])
     with pytest.raises(ValueError, match="distinct predictor"):

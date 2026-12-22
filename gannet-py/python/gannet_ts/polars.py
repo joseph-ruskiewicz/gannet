@@ -59,7 +59,7 @@ from typing import Any, Union
 import polars as pl
 from polars.plugins import register_plugin_function
 
-from gannet_ts import DtwKnn, _spec
+from gannet_ts import DtwKnn, DtwKnnRegressor, _spec
 from gannet_ts.datasets import polars as datasets
 from gannet_ts._spec import Model, ModelLike
 from gannet_ts._workflows import Conformal, Ensemble, GridSearch, ModelSearch, Pipeline
@@ -118,6 +118,8 @@ __all__ = [
     "rfftfreq",
 
     "DtwKnn",
+    "DtwKnnRegressor",
+    "dtw_knn_regression",
     "anomaly_scores",
     "detect_anomalies",
     "change_points",
@@ -2049,6 +2051,15 @@ def change_points(value: IntoExpr, *, penalty: float, min_size: int = 2, method:
         plugin_path=_LIB, function_name="change_points", args=_args(value, by, every),
         kwargs=dict(method=method, penalty=float(penalty), min_size=min_size, every=every),
         changes_length=True,
+    )
+
+
+def dtw_knn_regression(value: IntoExpr, model: DtwKnnRegressor) -> pl.Expr:
+    """Predict one numeric response per list row using a trained DTW regressor."""
+    return register_plugin_function(
+        plugin_path=_LIB, function_name="dtw_knn_regression", args=[_series_column(value)],
+        kwargs=dict(train=[row.tolist() for row in model._train], **model._options),
+        is_elementwise=True,
     )
 
 

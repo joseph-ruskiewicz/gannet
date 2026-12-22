@@ -178,8 +178,9 @@ from gannet_ts._workflows import (
     grid_search,
 )
 
-__version__: str = _internal.__version__
+from ._persistence import save_model, load_model
 
+__version__: str = _internal.__version__
 
 __all__ = [
     "datasets",
@@ -208,6 +209,14 @@ __all__ = [
     "irfft",
     "rfftfreq",
 
+    "save_model",
+    "load_model",
+    "DtwKnnRegressor",
+    "dtw_knn_regression",
+    "Catch22Classifier",
+    "catch22_classifier",
+    "MiniRocketClassifier",
+    "minirocket_classifier",
     "DtwKnn",
     "anomaly_scores",
     "detect_anomalies",
@@ -1198,6 +1207,55 @@ def change_points(
     return np.asarray(_internal.change_points(_series(y), method, penalty, min_size), dtype=np.int64)
 
 
+class _FeatureClassifier:
+    _fit: _internal.FeatureClassifier
+
+    def _encode(self, labels) -> list[int]:
+        values = np.asarray(labels)
+        if values.ndim != 1:
+            raise ValueError("expected a one-dimensional label array")
+        self.classes, codes = np.unique(values, return_inverse=True)
+        return codes.reshape(-1).tolist()
+
+    def predict_proba(self, series) -> np.ndarray:
+        """Normalized scores in sorted classes order."""
+        return self._fit.probabilities(_collection(series))
+
+    def predict(self, series) -> np.ndarray:
+        """Return one label per row, breaking ties in sorted order."""
+        return self.classes[self.predict_proba(series).argmax(axis=1)]
+
+
+class Catch22Classifier(_FeatureClassifier):
+    """Random forest on Catch22 features. Undefined statistics become zero."""
+
+    def __init__(self, series, labels, *, trees: int = 100, seed: int = 0):
+        codes = self._encode(labels)
+        self._fit = _internal.FeatureClassifier.forest(_collection(series), codes, trees, seed)
+
+
+def catch22_classifier(series, labels, *, trees: int = 100, seed: int = 0) -> Catch22Classifier:
+    """Fit a Catch22 random forest on possibly unequal-length series."""
+    return Catch22Classifier(series, labels, trees=trees, seed=seed)
+
+
+class MiniRocketClassifier(_FeatureClassifier):
+    """Standardized MiniROCKET with ridge classification and uncalibrated softmax scores."""
+
+    def __init__(self, series, labels, *, features: int = 10000, alpha: float = 1.0, seed: int = 0):
+        codes = self._encode(labels)
+        self._fit = _internal.FeatureClassifier.rocket(
+            _collection(series), codes, features, alpha, seed
+        )
+
+
+def minirocket_classifier(
+    series, labels, *, features: int = 10000, alpha: float = 1.0, seed: int = 0
+) -> MiniRocketClassifier:
+    """Fit a MiniROCKET ridge classifier on equal-length rows of at least nine values."""
+    return MiniRocketClassifier(series, labels, features=features, alpha=alpha, seed=seed)
+
+
 class DtwKnn:
     """A fitted DTW classifier. Probability columns follow sorted classes."""
 
@@ -1240,6 +1298,27 @@ def direct_forecast(y: ArrayLike, steps: int, *, lags: Iterable[int], ridge: flo
 def multi_output_forecast(y: ArrayLike, steps: int, *, lags: Iterable[int], ridge: float = 0., level: float = 95.) -> Forecast:
     """Fit a matrix of future targets on a shared set of observed lag rows."""
     return forecast(y, steps, "multi_output", horizon=steps, lags=lags, ridge=ridge, level=level)
+
+
+class DtwKnnRegressor:
+    """Predict one continuous target per univariate series, including unequal lengths."""
+
+    def __init__(self, series, targets, *, k=1, window=None, weights="uniform"):
+        if weights not in ("uniform", "distance"):
+            raise ValueError("weights must be uniform or distance")
+        rows = _collection(series)
+        self._options = dict(targets=_series(targets).tolist(), k=k, window=window, weighted=weights == "distance")
+        self._fit = _internal.DtwRegressor(rows, **self._options)
+        self._train = [row.copy() for row in rows]
+
+    def predict(self, series) -> np.ndarray:
+        """Return the weighted mean target of the k closest training rows."""
+        return self._fit.predict(_collection(series))
+
+
+def dtw_knn_regression(series, targets, *, k=1, window=None, weights="uniform") -> DtwKnnRegressor:
+    """Fit a DTW regressor with uniform or inverse-distance weights."""
+    return DtwKnnRegressor(series, targets, k=k, window=window, weights=weights)
 
 
 class CatchWorkspace:

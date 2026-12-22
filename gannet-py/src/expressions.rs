@@ -1407,6 +1407,33 @@ fn dtw_knn(inputs: &[Series], kwargs: KnnKwargs) -> PolarsResult<Series> {
 }
 
 #[derive(Deserialize)]
+struct DtwRegressionKwargs {
+    train: Vec<Vec<f64>>,
+    targets: Vec<f64>,
+    k: usize,
+    window: Option<usize>,
+    weighted: bool,
+}
+
+#[polars_expr(output_type=Float64)]
+fn dtw_knn_regression(inputs: &[Series], kwargs: DtwRegressionKwargs) -> PolarsResult<Series> {
+    let train: Vec<_> = kwargs.train.iter().map(Vec::as_slice).collect();
+    let model = gannet::DtwKnnRegressor::fit(
+        &train,
+        &kwargs.targets,
+        kwargs.k,
+        kwargs.window,
+        kwargs.weighted,
+    )
+    .map_err(compute_error)?;
+    let values = list_rows(&inputs[0])?
+        .iter()
+        .map(|q| model.predict(q).map_err(compute_error))
+        .collect::<PolarsResult<Vec<_>>>()?;
+    Ok(Series::new(inputs[0].name().clone(), values))
+}
+
+#[derive(Deserialize)]
 struct TimedLoess {
     span: f64,
     degree: u8,
