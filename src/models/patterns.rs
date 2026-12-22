@@ -87,6 +87,7 @@ pub fn matrix_profile(y: &[f64], window: usize) -> Result<MatrixProfile, String>
     })
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 struct Kernel {
     positive: [usize; 3],
     dilation: usize,
@@ -117,9 +118,40 @@ impl Kernel {
     }
 }
 
+// Cache both possible tap weights once per row. Padding the two buffers
+// lets every tap read a contiguous slice, even for edge responses.
+fn responses(kernel: &Kernel, neg: &[f64], twice: &[f64], start: usize, out: &mut [f64]) {
+    let mut sources = [neg; 9];
+    for tap in kernel.positive {
+        sources[tap] = twice;
+    }
+    let base = start - 4 * kernel.dilation;
+    let taps: [&[f64]; 9] = std::array::from_fn(|i| {
+        let offset = base + i * kernel.dilation;
+        &sources[i][offset..offset + out.len()]
+    });
+    // Keep the tap order of Kernel::convolve so threshold ties are exact.
+    let (blocks, tail) = out.as_chunks_mut::<8>();
+    let split = blocks.len() * 8;
+    for (i, block) in blocks.iter_mut().enumerate() {
+        let mut sum = [0.; 8];
+        for tap in taps {
+            let values = &tap[i * 8..i * 8 + 8];
+            for j in 0..8 {
+                sum[j] += values[j];
+            }
+        }
+        *block = sum;
+    }
+    for (i, value) in tail.iter_mut().enumerate() {
+        *value = taps.iter().map(|tap| tap[split + i]).sum();
+    }
+}
+
 /// Fitted MiniROCKET transform (Dempster, Schmidt and Webb, 2021).
 /// Feed the training features to a linear classifier and reuse the same
 /// transform on test rows. Random sampling uses Gannet's seeded RNG.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MiniRocket {
     length: usize,
     kernels: Vec<Kernel>,
@@ -214,13 +246,20 @@ impl MiniRocket {
     pub fn transform(&self, x: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
         check_rows(x, self.length)?;
         let mut out = vec![0.; self.length];
+        let pad = self.length / 2;
+        let mut neg = vec![0.; self.length + 2 * pad];
+        let mut twice = vec![0.; neg.len()];
         let width = self.kernels.iter().map(|k| k.biases.len()).sum();
         Ok(x.iter()
             .map(|row| {
+                for (i, &v) in row.iter().enumerate() {
+                    neg[pad + i] = -v;
+                    twice[pad + i] = 2. * v;
+                }
                 let mut result = Vec::with_capacity(width);
                 for k in &self.kernels {
-                    k.convolve(row, &mut out);
-                    let v = &out[k.trim..self.length - k.trim];
+                    let v = &mut out[..self.length - 2 * k.trim];
+                    responses(k, &neg, &twice, pad + k.trim, v);
                     for b in &k.biases {
                         result.push(v.iter().filter(|a| *a > b).count() as f64 / v.len() as f64);
                     }
@@ -228,5 +267,31 @@ impl MiniRocket {
                 result
             })
             .collect())
+    }
+}
+
+#[test]
+fn optimized_features_match_direct_convolution() {
+    for n in [9, 16, 31, 64, 151] {
+        let x = vec![
+            (0..n).map(|i| (i as f64 * 0.3).sin()).collect(),
+            vec![1.; n],
+        ];
+        let transform = MiniRocket::fit(&x, 2688, 42).unwrap();
+        let result = transform.transform(&x).unwrap();
+        for (row, actual) in x.iter().zip(result) {
+            let mut expected = Vec::new();
+            let mut out = vec![0.; n];
+            for k in &transform.kernels {
+                k.convolve(row, &mut out);
+                let values = &out[k.trim..n - k.trim];
+                for b in &k.biases {
+                    expected.push(
+                        values.iter().filter(|v| *v > b).count() as f64 / values.len() as f64,
+                    );
+                }
+            }
+            assert_eq!(actual, expected);
+        }
     }
 }

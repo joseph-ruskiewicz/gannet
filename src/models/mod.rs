@@ -68,7 +68,9 @@ pub use backtest::{
 pub use baselines::{
     Baseline, BaselineFit, OnlineBaseline, drift, historic_average, naive, seasonal_naive,
 };
-pub use classification::DtwKnn;
+#[cfg(feature = "catch22")]
+pub use classification::Catch22Classifier;
+pub use classification::{DtwKnn, DtwKnnRegressor, MiniRocketClassifier};
 pub use clustering::{
     KMeansFit, KMeansOpts, KMedoidsFit, KMedoidsInit, KMedoidsOpts, KShapeFit, KShapeOpts, kmeans,
     kmedoids, kshape,
