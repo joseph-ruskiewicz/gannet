@@ -9,9 +9,8 @@ def build_inline(pages, demo):
 
     def polars(core, rust, python):
         core[1] = (
-            """use gannet::*;
-use gannet::polars_compat::{GannetExpr, Transform};
-use polars::prelude::*;
+            """use gannet::polars_compat::{GannetExpr, Transform};
+use polars::prelude::{df, col, IntoLazy};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
 """
@@ -104,7 +103,6 @@ import gannet_ts.polars as gp
             "exponentially-weighted-moving-average": demo(
                 "[ewma(&y, 0.5), ewma(&y, alpha_from_span(12.0)), ewma(&y, alpha_from_half_life(30.0))]",
                 "[gt.ewma(y, alpha=0.5), gt.ewma(y, span=12), gt.ewma(y, half_life=30)]",
-                module="transforms::smoothing",
             ),
         },
         "stl": {
@@ -249,7 +247,6 @@ import gannet_ts.polars as gp
                 "[c.feature(Feature::Trev), c.feature(Feature::AcfTimescale), c.feature(Feature::AcfFirstMin)]",
                 'list(gt.catch22(y, features=["trev", "acf_timescale", "acf_first_min"]).values())',
                 setup=("let mut c = Catch22::new(&y);\n", ""),
-                module="transforms::features::catch22",
             ),
             "a-subset-of-features-2": demo(
                 "features_batch(&years, &[Feature::Trev, Feature::HighFluctuation])",
@@ -258,12 +255,10 @@ import gannet_ts.polars as gp
                     "let years: Vec<_> = y.chunks(12).collect();\n",
                     "years = y.reshape(-1, 12)\n",
                 ),
-                module="transforms::features::catch22",
             ),
             "a-subset-of-features-3": demo(
                 "Catch22::new(&y).feature(Feature::Dfa)",
                 'gt.catch_feature(y, "dfa")',
-                module="transforms::features::catch22",
             ),
             "reusing-a-workspace": demo(
                 "years.iter().map(|row| Catch22::with_workspace(row, &mut ws).catch22()).collect::<Vec<_>>()",
@@ -272,13 +267,11 @@ import gannet_ts.polars as gp
                     "let years: Vec<_> = y.chunks(12).collect();\nlet mut ws = Workspace::new();\n",
                     "ws = gt.CatchWorkspace()\nyears = y.reshape(-1, 12)\n",
                 ),
-                module="transforms::features::catch22",
             ),
             "reusing-a-workspace-2": demo(
                 "Catch22::with_workspace(&y, &mut ws).par_catch24()",
                 "gt.CatchWorkspace().compute(y, extended=True, parallel=True)",
                 setup=("let mut ws = Workspace::new();\n", ""),
-                module="transforms::features::catch22",
             ),
             "individual-kernels": demo(
                 "[dn_histogram_mode(&z, 5), sp_summaries_welch_rect_centroid(&z)]",
@@ -287,7 +280,6 @@ import gannet_ts.polars as gp
                     "let m = gannet::stats::mean(&y);\nlet sd = gannet::stats::std_dev(&y, 1);\nlet z: Vec<_> = y.iter().map(|v| (v - m) / sd).collect();\n",
                     "z = (y - gt.mean(y)) / gt.std_dev(y)\n",
                 ),
-                module="transforms::features::catch22::features",
             ),
             "name-lookup-tables": demo(
                 "catch22(&y)[i]",
@@ -296,31 +288,26 @@ import gannet_ts.polars as gp
                     'let i = CATCH22_SHORT_NAMES.iter().position(|&name| name == "trev").unwrap();\n',
                     "",
                 ),
-                module="transforms::features::catch22",
             ),
         },
         "descriptive": {
             "moments": demo(
                 "[mean(&y), variance(&y, 1), std_dev(&y, 1), skewness(&y)]",
                 "[gt.mean(y), gt.variance(y), gt.std_dev(y), gt.skewness(y)]",
-                module="stats",
             ),
             "quantiles": demo(
                 "quantiles(&y, &[0.25, 0.5, 0.75, 0.9])",
                 "gt.quantiles(y, [0.25, 0.5, 0.75, 0.9])",
-                module="stats",
             ),
             "rolling-windows": demo(
                 "[rolling_mean(&y, 12), rolling_std(&y, 12, 1), rolling_min(&y, 12), rolling_max(&y, 12)]",
                 "[gt.rolling_mean(y, 12), gt.rolling_std(y, 12), gt.rolling_min(y, 12), gt.rolling_max(y, 12)]",
-                module="stats",
             ),
         },
         "stats": {
             "acf-and-pacf": demo(
                 "[acovf(&y, 20), acf(&y, 20), pacf(&y, 20)]",
                 "[gt.acovf(y, 20), gt.acf(y, 20), gt.pacf(y, 20)]",
-                module="stats",
             ),
             "confidence-intervals": chart("stats", "ACF_CONFINT"),
             "cross-correlation": chart("stats", "Cross-correlation"),
@@ -331,18 +318,15 @@ import gannet_ts.polars as gp
                 "gt.periodogram(y).power",
                 rdata="(0..168).map(|h| 18.0 + 4.0 * (std::f64::consts::TAU * h as f64 / 24.0).sin()).collect::<Vec<_>>()",
                 pdata="18 + 4 * np.sin(2 * np.pi * np.arange(168) / 24)",
-                module="stats",
             ),
             "welchs-method": demo(
                 "welch(&y, WelchOpts::new(120).with_fs(12.0).with_noverlap(Some(60))).power",
                 "gt.welch(y, fs=12, nperseg=120, noverlap=60).power",
-                module="stats",
             ),
             "fft-helpers": demo(
                 "irfft(&spec, y.len())",
                 "gt.irfft(spec, n=len(y))",
                 setup=("let spec = rfft(&y);\n", "spec = gt.rfft(y)\n"),
-                module="stats",
             ),
         },
         "distances": {
@@ -353,7 +337,6 @@ import gannet_ts.polars as gp
                     "let (a, b) = (&y[..12], &y[12..24]);\n",
                     "a, b = y[:12], y[12:24]\n",
                 ),
-                module="stats",
             ),
             "dynamic-time-warping": demo(
                 "[dtw(a,b)?, dtw_with_window(a,b, Some(1))?]",
@@ -362,7 +345,6 @@ import gannet_ts.polars as gp
                     "let (a, b) = (&y[..12], &y[12..24]);\n",
                     "a, b = y[:12], y[12:24]\n",
                 ),
-                module="stats",
             ),
             "the-alignment": chart("distances", "Alignment path"),
             "soft-dtw": demo(
@@ -372,7 +354,6 @@ import gannet_ts.polars as gp
                     "let (a, b) = (&y[..12], &y[12..24]);\n",
                     "a, b = y[:12], y[12:24]\n",
                 ),
-                module="stats",
             ),
             "shape-based-distance": chart("distances", "Best shift"),
             "shape-based-distance-2": demo(
@@ -382,7 +363,6 @@ import gannet_ts.polars as gp
                     "let (a, b) = (&y[..12], &y[12..24]);\n",
                     "a, b = y[:12], y[12:24]\n",
                 ),
-                module="stats",
             ),
             "lower-bound-lb_keogh": demo(
                 "best",
@@ -391,7 +371,6 @@ import gannet_ts.polars as gp
                     "let query = &y[..12];\nlet mut best = f64::INFINITY;\nfor row in y[12..].chunks(12) {\n    if lb_keogh(query, row, 2)? < best {\n        best = best.min(dtw_with_window(query, row, Some(2))?);\n    }\n}\n",
                     'query = y[:12]\nbest = float("inf")\nfor row in y[12:].reshape(-1, 12):\n    if gt.lb_keogh(query, row, 2) < best:\n        best = min(best, gt.dtw(query, row, window=2))\n',
                 ),
-                module="stats",
             ),
             "many-series-at-once": chart("distances", "Pairwise distances"),
         },
@@ -403,7 +382,6 @@ import gannet_ts.polars as gp
                     "let (train, test) = y.split_at(132);\nlet fit = arima(train, ArimaOpts::new(1, 1, 1))?;\nlet pred = fit.forecast(12);\n",
                     "train, test = y[:132], y[132:]\nf = gt.arima_forecast(train, 12, order=(1, 1, 1))\n",
                 ),
-                module="metrics",
             ),
             "choosing-one": demo(
                 "[coverage(test, &f.lower, &f.upper), winkler_score(test, &f.lower, &f.upper, 0.05)]",
@@ -412,7 +390,6 @@ import gannet_ts.polars as gp
                     "let (train, test) = y.split_at(132);\nlet fit = arima(train, ArimaOpts::new(1, 1, 1))?;\nlet f = fit.forecast_with_intervals(12, 0.05);\n",
                     "train, test = y[:132], y[132:]\nf = gt.arima_forecast(train, 12, order=(1, 1, 1))\n",
                 ),
-                module="metrics",
             ),
         },
         "cross_validation": {
@@ -423,7 +400,6 @@ import gannet_ts.polars as gp
                     "let mut scores = Vec::new();\nfor fold in ExpandingWindowSplit::new(48, 12).split(y.len()) {\n    let (train, test) = fold.slices(&y);\n    let pred = arima(train, ArimaOpts::new(1, 1, 1))?.forecast(test.len());\n    scores.push(gannet::metrics::mae(test, &pred));\n}\n",
                     "scores = []\nfor train, test in gt.expanding_window_split(len(y), 48, 12):\n    fc = gt.arima_forecast(y[train], 12, order=(1, 1, 1))\n    scores.append(gt.mae(y[test], fc.mean))\n",
                 ),
-                module="splitters",
             ),
             "sliding-window": chart("cross_validation", "Sliding window split"),
             "one-call-shorthand": chart("cross_validation", "Expanding window split"),
@@ -431,7 +407,6 @@ import gannet_ts.polars as gp
                 "ExpandingWindowSplit::new(48, 12).with_step(1).with_gap(2).split(y.len())",
                 "gt.expanding_window_split(len(y), 48, 12, step=1, gap=2)",
                 label="Expanding window split",
-                module="splitters",
             ),
             "backtesting-a-model": chart("cross_validation", "Backtest MAE"),
             "backtesting-a-model-2": demo(
@@ -441,7 +416,6 @@ import gannet_ts.polars as gp
                     "let x: Vec<_> = (0..y.len()).map(|t| t as f64).collect();\nlet mut scores = Vec::new();\nfor fold in ExpandingWindowSplit::new(48, 12).with_gap(2).split(y.len()) {\n    let fit = lag_regression_with_predictors(&y[fold.train.clone()], &[&x[fold.train.clone()]], LagRegressionOpts::ar(2))?;\n    let pred = fit.forecast_with_predictors(&[&x[fold.train.end..fold.test.end]])?;\n    scores.push(gannet::metrics::mae(&y[fold.test], &pred[2..]));\n}\n",
                     "x = np.arange(len(y))[:, None]\nscores = []\nfor train, test in gt.expanding_window_split(len(y), 48, 12, gap=2):\n    fc = gt.lag_regression_forecast(y[train], lags=[1, 2],\n        predictors=x[train], future_predictors=x[train.stop:test.stop])\n    scores.append(gt.mae(y[test], fc.mean[2:]))\n",
                 ),
-                module="splitters",
             ),
             "what-split-returns": demo(
                 "folds.iter().map(|fold| {\n    let (train, test) = fold.slices(&y);\n    (train.len(), test.len(), test[0])\n}).collect::<Vec<_>>()",
@@ -450,7 +424,6 @@ import gannet_ts.polars as gp
                     "let folds = expanding_window_split(y.len(), 48, 12);\n",
                     "folds = gt.expanding_window_split(len(y), 48, 12)\n",
                 ),
-                module="splitters",
             ),
         },
         "diagnostics": {
@@ -461,7 +434,6 @@ import gannet_ts.polars as gp
                     "let fit = arima(&y, ArimaOpts::new(1, 1, 1))?;\nlet lb = ljung_box(&fit.residuals, 10, 0);\n",
                     'resid = gt.fit(y, "arima", order=(1, 1, 1)).residuals\nlb = gt.ljung_box(resid, 10, fitted_params=0)\n',
                 ),
-                module="diagnostics",
             ),
             "ljung-box-test-2": demo(
                 "[lb.q, lb.p_value, lb.df as f64]",
@@ -470,32 +442,26 @@ import gannet_ts.polars as gp
                     "let fit = arima(&y, ArimaOpts::new(1, 1, 1))?;\nlet lb = fit.ljung_box(10);\n",
                     'lb = gt.fit(y, "arima", order=(1, 1, 1)).ljung_box(10)\n',
                 ),
-                module="diagnostics",
             ),
             "kpss-test": demo(
                 "[kpss(&y, KpssRegression::Constant).statistic, kpss(&y, KpssRegression::ConstantTrend).statistic]",
                 '[gt.kpss(y).statistic, gt.kpss(y, regression="ct").statistic]',
-                module="diagnostics",
             ),
             "unit-root-tests-adf-phillips-perron-zivot-andrews": demo(
                 "[adf(&y, AdfOpts::default()).statistic,\n    phillips_perron(&y, PhillipsPerronOpts::default()).statistic,\n    zivot_andrews(&y, ZivotAndrewsOpts::default()).statistic]",
                 "[gt.adf(y).statistic, gt.phillips_perron(y).statistic, gt.zivot_andrews(y).statistic]",
-                module="diagnostics",
             ),
             "unit-root-tests-adf-phillips-perron-zivot-andrews-2": demo(
                 "adf(&y, AdfOpts::default().with_regression(UnitRootRegression::ConstantTrend).with_max_lag(Some(4)).with_lag_selection(LagSelection::Bic)).statistic",
                 'gt.adf(y, regression="ct", max_lag=4, lag_selection="bic").statistic',
-                module="diagnostics",
             ),
             "ndiffs--nsdiffs": demo(
                 "[ndiffs(&y, 2), nsdiffs(&y, 12, 1)]",
                 "[gt.ndiffs(y, max_d=2), gt.nsdiffs(y, 12, max_d=1)]",
-                module="diagnostics",
             ),
             "ndiffs--nsdiffs-2": demo(
                 "nsdiffs_with(&y, 12, 1, SeasonalDiffTest::Ocsb)",
                 'gt.nsdiffs(y, 12, test="ocsb")',
-                module="diagnostics",
             ),
             "seasonal_strength": chart("seasonality_tests", "Seasonal strength"),
         },
@@ -504,12 +470,10 @@ import gannet_ts.polars as gp
                 "[qs_test(&d, 12).statistic, friedman_test(&d, 12).statistic, kruskal_wallis_test(&d, 12).statistic]",
                 "[gt.qs_test(d, 12).statistic, gt.friedman_test(d, 12).statistic, gt.kruskal_wallis_test(d, 12).statistic]",
                 setup=("let d = difference(&y, 1);\n", "d = gt.difference(y)\n"),
-                module="diagnostics",
             ),
             "is-the-seasonal-pattern-stable": demo(
                 "canova_hansen(&y, 4).statistic",
                 "gt.canova_hansen(y, 4).statistic",
-                module="diagnostics",
             ),
             "is-there-a-seasonal-unit-root": chart("seasonality_tests", "Ocsb"),
             "finding-the-period": chart("seasonality_tests", "Detect period"),
@@ -522,7 +486,6 @@ import gannet_ts.polars as gp
                     "let fit = arima(&y, ArimaOpts::new(1, 1, 1))?;\n",
                     'resid = gt.fit(y, "arima", order=(1, 1, 1)).residuals\n',
                 ),
-                module="diagnostics",
             ),
             "constant-variance": chart("residual_tests", "Arch lm"),
         },

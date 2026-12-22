@@ -1,5 +1,5 @@
 use gannet::polars_compat::{GannetExpr, Transform};
-use polars::prelude::*;
+use polars::prelude::{IntoLazy, PolarsResult, col, df};
 
 fn main() -> PolarsResult<()> {
     // Each store's readings are already in time order.

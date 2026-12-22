@@ -2,7 +2,7 @@
 //! Run with cargo run --no-default-features --features polars-lazy --example polars_forecast
 
 use gannet::{ArimaOpts, polars_compat::GannetExpr};
-use polars::prelude::*;
+use polars::prelude::{IntoLazy, PolarsResult, col, df};
 
 fn main() -> PolarsResult<()> {
     // Supply observations in chronological order before fitting.

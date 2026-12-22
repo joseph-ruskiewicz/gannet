@@ -10,12 +10,22 @@ from urllib.parse import unquote, urlsplit
 from build import STYLES, script_paths, chart_data
 from smoothing_controls import adjust
 import transform_controls
+from lab import catalog as lab
 
 book = Path(__file__).resolve().parent
 output = book / "book"
 source = (output / "theme/examples.js").read_text()
 data = json.loads(source.split("const guideExamples = ", 1)[1].rstrip(";\n"))
-alternatives = json.loads((book / "variants.json").read_text())
+variants_source = (book / "variants.json").read_text()
+alternatives = json.loads(variants_source)
+
+
+def check_imports(text):
+    assert not re.search(r"use gannet::(?:\w+::)*\*;", text), "Name each Gannet import"
+
+
+check_imports(source)
+check_imports(variants_source)
 chapters = json.loads((book / "chapters.json").read_text())
 assert set(chapters) == {p.stem for p in (book / "src").glob("*.html")}
 assert "changelog" in chapters
@@ -124,6 +134,11 @@ def check_graphs(html, items, series):
         else:
             assert markup.count('data-chart="line"') == len(counts)
 
+
+with (output / "theme/lab-engine.js").open() as engine:
+    assert engine.readline().strip().endswith(lab.engine_id(lab.sources(data, alternatives))), (
+        "Recipe inputs changed. Run python3 book/lab/compile.py and rebuild."
+    )
 
 for chapter in chapters:
     html = pages[chapter]
@@ -284,11 +299,24 @@ for chapter in chapters:
             assert all(str(cycles) in code for code in mstl["code"])
         for name in ("nile", "lynx", "sunspots"):
             assert all("exploratory" in r["note"] for r in alternatives["pages"]["stl"][name])
+    if chapter in lab.CHAPTERS:
+        assert 'id="transform-controls"' in html
+        expected = lab.chapter(chapter, data, alternatives)
+        assert all(catalog[key] == value for key, value in expected.items()), chapter
+        for label, spec in expected["labs"].items():
+            assert len(spec["programs"]) == 4
+            fields = {field["key"] for field in spec["fields"]}
+            for program in spec["programs"]:
+                check_imports(program)
+                assert set(re.findall(r"\$(\w+)", program)) <= fields | {"source", "signals"}
+            assert all(name in expected["inputs"] for name in choices[label])
     if chapter == "transforms":
         assert 'id="transform-controls"' in html
         indices = {r["label"]: i for i, r in enumerate(items)}
         covered = set()
         for name, label, rows, extra in transform_controls.payloads(data, alternatives):
+            for row in rows:
+                check_imports("\n".join(row["code"][:2]))
             i = indices[label]
             covered.add((i, name))
             path = output / f"data/transforms-steps-{name}-{i}.js"
@@ -387,9 +415,11 @@ for chapter in chapters:
     for code in [item["code"] for item in items] + list(entries.values()):
         rust, rust_polars, python, python_polars = code
         assert all("fn main()" in variant for variant in (rust, rust_polars))
-        assert "polars::" in rust_polars and "polars::" not in rust
+        assert "polars::" not in rust
+        # labels_series returns a Series directly, with no extra Polars imports.
+        assert any(token in rust_polars for token in ("polars::", ".to_polars()", "polars_compat::labels_series("))
         assert "import polars" not in python and "gannet_ts.polars" not in python
-        assert "import polars" in python_polars or "gp.datasets." in python_polars
+        assert any(token in python_polars for token in ("import polars", "gp.datasets.", ".to_polars()"))
         # The CBF label loader has no computation. Every other Polars
         # program must use the native adapter, including multi-step recipes.
         assert "polars_compat" in rust_polars

@@ -2,7 +2,7 @@
 //! Run with cargo run --no-default-features --features polars --example polars_gaps
 
 use gannet::polars_compat::{ewma, linear_interpolate};
-use polars::prelude::*;
+use polars::prelude::{NamedFrom, Series};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let readings = Series::new(

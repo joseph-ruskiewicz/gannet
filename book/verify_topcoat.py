@@ -33,7 +33,7 @@ def build_rust():
     with tempfile.NamedTemporaryFile(
         mode="w", dir=book.parent / "tests", prefix="topcoat_", suffix=".rs"
     ) as f:
-        f.write("#![allow(unused_imports)]\n")
+        f.write("#![deny(unused_imports)]\n")
         for i, (chapter, _, tag, code) in enumerate(cases):
             for j, source in enumerate(code[:2]):
                 key = f"{i}_{j}"

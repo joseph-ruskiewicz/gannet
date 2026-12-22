@@ -1,5 +1,5 @@
 use gannet::polars_compat::GannetExpr;
-use polars::prelude::*;
+use polars::prelude::{DataType, IntoLazy, NamedFrom, PolarsResult, Series, col, df};
 
 fn main() -> PolarsResult<()> {
     // Date values count days since 1970-01-01.

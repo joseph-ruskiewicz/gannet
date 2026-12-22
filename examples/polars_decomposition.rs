@@ -2,7 +2,7 @@
 //! Run with cargo run --no-default-features --features polars-lazy --example polars_decomposition
 
 use gannet::{MstlOpts, StlOpts, polars_compat::GannetExpr};
-use polars::prelude::*;
+use polars::prelude::{IntoLazy, PolarsResult, col, df};
 
 fn main() -> PolarsResult<()> {
     // Four weeks of hourly data, interleaved but chronological within each site.

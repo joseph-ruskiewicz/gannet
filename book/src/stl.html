@@ -24,7 +24,7 @@ let december_pattern = d.seasonal[11];
 <strong>Rust + Polars</strong>
 <pre><code class="language-rust">use gannet::polars_compat;
 use gannet::StlOpts;
-use polars::prelude::*;
+use polars::prelude::Series;
 
 let y: Series = /* ... */;
 let d = polars_compat::stl(&amp;y, StlOpts::new(12))?;

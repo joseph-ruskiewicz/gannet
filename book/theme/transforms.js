@@ -1,10 +1,27 @@
-// Each setting indexes a chart and four programs generated from the same inputs.
+// Static transform grids and live examples share the same field and reset behavior.
 function transformControls(panel, payload, query, show) {
   const { fields, settings } = payload;
   const names = {
-    fixed: "Fixed λ", mle: "Maximum likelihood", pearsonr: "Pearson correlation",
-    guerrero: "Guerrero", uniform: "Uniform", normal: "Normal",
-    additive: "Additive", multiplicative: "Multiplicative",
+    css: "Conditional sum of squares",
+    "css-mle": "CSS then maximum likelihood",
+    aic: "AIC",
+    bic: "BIC",
+    mad: "Median absolute deviation",
+    zscore: "Local z-score",
+    hampel: "Hampel",
+    stl: "STL",
+    dtw: "Dynamic time warping",
+    euclidean: "Euclidean",
+    pelt: "PELT",
+    binary: "Binary segmentation",
+    fixed: "Fixed λ",
+    mle: "Maximum likelihood",
+    pearsonr: "Pearson correlation",
+    guerrero: "Guerrero",
+    uniform: "Uniform",
+    normal: "Normal",
+    additive: "Additive",
+    multiplicative: "Multiplicative",
   };
   const defaults = Object.fromEntries(fields.map((f) => [f.key, f.default]));
   const state = { ...defaults };
@@ -24,7 +41,8 @@ function transformControls(panel, payload, query, show) {
   panel.replaceChildren();
   const controls = add(panel, "div");
   controls.className = "parameter-row";
-  for (const { key, title, kind, options, when } of fields) {
+  for (const { key, title, kind, options, when, visible, fixed } of fields) {
+    if (fixed) continue;
     const group = add(controls, "div");
     const label = add(group, "label", title);
     const id = "transform-" + key;
@@ -59,21 +77,32 @@ function transformControls(panel, payload, query, show) {
       label.id = id;
       row.setAttribute("role", "group");
       row.setAttribute("aria-labelledby", id);
-      const buttons = options.map((v) => button(row, names[v], () => update(v)));
-      sync = (value) => buttons.forEach((b, i) =>
-        b.setAttribute("aria-pressed", options[i] === value));
+      const buttons = options.map((v) =>
+        button(row, names[v], () => update(v)),
+      );
+      sync = (value) =>
+        buttons.forEach((b, i) =>
+          b.setAttribute("aria-pressed", options[i] === value),
+        );
     } else {
       const step = kind === "step" || key === "period";
       function arrow(direction) {
         const b = button(row, direction < 0 ? "−" : "+", () =>
-          update(options[options.indexOf(state[key]) + direction]));
-        b.setAttribute("aria-label", (direction < 0 ? "Decrease " : "Increase ") + title);
+          update(options[options.indexOf(state[key]) + direction]),
+        );
+        b.setAttribute(
+          "aria-label",
+          (direction < 0 ? "Decrease " : "Increase ") + title,
+        );
         return b;
       }
       const prev = step && arrow(-1);
       const select = add(row, "select");
       select.id = id;
-      for (const v of options) select.add(new Option(names[v] ?? v, v));
+      for (const v of options) {
+        const title = key === "period" && v === 0 ? "None" : (names[v] ?? v);
+        select.add(new Option(title, v));
+      }
       select.onchange = () => update(options[select.selectedIndex]);
       const next = step && arrow(1);
       sync = (value) => {
@@ -85,7 +114,10 @@ function transformControls(panel, payload, query, show) {
       };
     }
     widgets.push(() => {
-      group.hidden = !!when && state.estimator !== when;
+      group.hidden =
+        (!!when && state.estimator !== when) ||
+        (visible && !visible.slice(1).includes(state[visible[0]])) ||
+        false;
       if (!group.hidden) sync(state[key]);
     });
   }
@@ -97,10 +129,15 @@ function transformControls(panel, payload, query, show) {
   reason.setAttribute("role", "status");
   function refresh() {
     widgets.forEach((sync) => sync());
-    const setting = settings.find(({ params }) =>
-      Object.entries(params).every(([key, value]) => state[key] === value));
+    const setting = settings
+      ? settings.find(({ params }) =>
+          Object.entries(params).every(([key, value]) => state[key] === value),
+        )
+      : { params: { ...state } };
     reason.hidden = !setting.error;
-    reason.textContent = setting.error ? "Why unavailable? " + setting.error : "";
+    reason.textContent = setting.error
+      ? "Why unavailable? " + setting.error
+      : "";
     show(setting);
   }
   panel.hidden = false;

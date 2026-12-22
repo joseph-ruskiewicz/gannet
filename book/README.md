@@ -55,7 +55,7 @@ explicit `?example=` link takes priority without replacing that preference.
 If a saved example disappears, the chapter opens its first example. The
 Datasets chapter has only the shared dataset picker.
 
-The initial page loads only its chapter catalog. Choosing a different dataset
+Each page loads its chapter catalog. Examples with live calculations also load a shared WebAssembly bundle on demand. Choosing a different dataset
 loads a local script under `data/` for that chapter and dataset. Scripts contain
 the source values, computed outputs, SVG templates and highlighted programs.
 They work over both HTTP and local file URLs. Repeat selections reuse the
@@ -105,8 +105,13 @@ such as `-2` for the next example under the same heading. Each recipe supplies t
 plus Polars expressions. `book/polars_examples.py` builds multi-step queries
 and handles nonstandard output shapes. Use native expressions for each
 calculation. In Rust, `polars_compat::analysis` also supports composing
-several kernels in one group-wise operation. The charts use precomputed
+several kernels in one group-wise operation. Static charts use precomputed
 outputs of the Python examples. The browser never executes the displayed code.
+
+Name each Rust dependency explicitly. Add new recipe symbols to
+`book/rust_imports.py` and run `python book/examples.py --check-rust`
+to catch missing or unused imports. For interactive choices, verify that
+switching models also changes the imports.
 
 From the repository root, in a Python 3.12 virtual environment, run
 
@@ -130,6 +135,39 @@ isolated mode. The verifier compares every pair of outputs for identical
 shapes and missing positions, with relative tolerance 1e-8 and absolute
 tolerance 1e-9. Pass a CSV path to save the results or omit it to print
 only the counts and any failures.
+
+## Interactive calculations
+
+The 21 chapters listed by `book/lab/catalog.py` use a browser worker.
+The control definitions and Rust and Python calls live in `book/lab/recipes.py`.
+The builder generates all four code templates. The Polars tabs use native
+expressions where available and pass column values to the library when
+a call needs options or outputs the expression omits.
+
+The worker runs compiled Gannet functions locally. It receives only the
+example identifier, dataset identifier, numeric settings and code to
+highlight. Links save changed settings in `param.*` query parameters.
+Switching examples cancels pending work. The original static example
+remains available if the worker cannot load.
+
+After changing a recipe, dataset source or Rust implementation, run these
+commands from the project root. The standard guide build uses the checked-in
+`book/theme/lab-engine.js` and needs no WebAssembly toolchain.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+python3 book/lab/compile.py
+python3 book/build.py
+python3 book/check.py
+node book/lab/check.cjs
+```
+
+The last check runs every supported dataset at the default settings,
+compares results with the original chart catalog and exercises invalid
+settings. Run it with Node 22 or later. In the Fourier example the live
+chart shows the highest selected cosine so changing the harmonic count
+has a visible effect. The original example shows the first sine.
 
 ## Interactive transforms, smoothing and clustering
 

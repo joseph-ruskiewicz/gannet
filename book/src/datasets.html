@@ -1,5 +1,6 @@
 <h1 id="bundled-datasets"><a class="header" href="#bundled-datasets">Bundled datasets</a></h1>
 <p class="intro">Select a regular series to see standardized values or a timestamped series to see a local trend.</p>
+<p><strong>Unreleased.</strong> Direct dataset inputs, calendar-aware splits, dated forecasts and table conversions require the upcoming Gannet release. With 0.1.4, pass <code>air.values</code> in Python or <code>&amp;air.values</code> in Rust and supply the seasonal period explicitly.</p>
 <p><code>gannet::datasets</code> holds real time series and six seeded
 generators, for examples, docs, and tests. The series are compiled into
 the crate, so loading one needs no file and no network. Turn the module
@@ -48,7 +49,7 @@ otherwise look up.</p>
 <pre><code class="language-rust">use gannet::datasets;
 
 let air = datasets::air_passengers();
-air.values;       // Vec&lt;f64&gt;, oldest first
+&amp;air.values;      // Vec&lt;f64&gt;, oldest first
 air.period;       // Some(12); None when there is no fixed season
 air.frequency;    // Frequency::Monthly
 air.start;        // "1949-01"; yearly series give "1871"
@@ -61,7 +62,7 @@ air.source;       // where it was published</code></pre>
 
 let co2 = datasets::co2();
 let period = co2.period.unwrap() as u32;
-let parts = stl(&amp;co2.values, StlOpts::new(period))?;
+let parts = stl(&amp;co2, StlOpts::new(period))?;
 </code></pre>
 </div>
 <p><code>datasets::load("nile")</code> finds a series by name and returns <code>None</code> for a
@@ -97,11 +98,131 @@ array:</p>
 import gannet_ts.datasets as gd
 
 air = gd.air_passengers()
-gt.stl(air.values, air.period)
+gt.stl(air)
 
 d = gd.cbf(30, seed=0)   # d.x has shape (90, 128)
 </code></pre>
 </div>
+<h2 id="conversions"><a class="header" href="#conversions">Convert a regular series</a></h2>
+<p>Pass a regular dataset directly to a function that takes one series. Gannet uses the target observations in chronological order. Seasonal functions use a declared cycle when you omit the period. An explicit value overrides it. For models with optional seasonality, pass <code>period=0</code> to disable it.</p>
+<pre><code class="language-python">import gannet_ts as gt
+import gannet_ts.datasets as gd
+
+gas = gd.gasoline()
+average = gt.sma(gas, 12)
+values = gas.to_numpy()
+</code></pre>
+<p><code>to_numpy()</code> shares storage with <code>values</code>. Use <code>to_numpy(copy=True)</code> before editing an independent copy. Install the corresponding <code>polars</code>, <code>pandas</code> or <code>arrow</code> extra for each table conversion.</p>
+<pre><code class="language-python">import gannet_ts.datasets as gd
+
+gas = gd.gasoline()
+frame = gas.to_polars()
+pandas_frame = gas.to_pandas()
+table = gas.to_arrow()
+</code></pre>
+<p>In Rust, enable <code>datasets</code> and the <code>polars</code> or <code>arrow</code> feature for the table you need. The example uses both.</p>
+<pre><code class="language-rust">use gannet::{datasets, sma};
+
+let gas = datasets::gasoline();
+let average = sma(&amp;gas, 12);
+let frame = gas.to_polars()?;
+let batch = gas.to_arrow()?;
+</code></pre>
+<p>Each table starts with <code>date</code> and <code>y</code>, followed by any named predictors. Dates mark the start of each observation period. Half-hourly electricity data includes the time of day. Panels, irregular measurements and labeled signals have separate layouts.</p>
+<h2 id="calendar-forecasts"><a class="header" href="#calendar-forecasts">Forecast a dated holdout</a></h2>
+<p>AirPassengers has 12 observations per seasonal cycle. Hold out 1960 and forecast it using only the earlier years. Both slices keep their calendar and predictor rows. The forecast dates should match the held-out dates exactly.</p>
+<pre><code class="language-python">import numpy as np
+import gannet_ts as gt
+from gannet_ts import datasets as gd
+
+air = gd.air_passengers()
+train, test = air.train_test_split(12)
+trend = gt.stl(train).trend
+model = gt.fit(train, "seasonal_naive")
+forecast = model.forecast(len(test))
+assert np.array_equal(forecast.dates, test.dates)
+print(forecast.to_polars())
+print(gt.rmse(test, forecast.mean))</code></pre>
+<p>Use <code>series[start:stop]</code> for contiguous Python slices. Strided slices return NumPy values because dropping rows changes the sampling interval. The Rust <code>slice</code> method also preserves the calendar.</p>
+<pre><code class="language-rust">use gannet::{datasets, seasonal_naive};
+
+let air = datasets::air_passengers();
+let (train, test) = air.train_test_split(12)?;
+let trend = train.stl()?.trend;
+assert_eq!(trend.len(), train.len());
+let fit = seasonal_naive(&amp;train, train.seasonal_period()?)?;
+let prediction = train.forecast(&amp;fit, test.len(), 0.05)?;
+assert_eq!(prediction.dates, test.dates_for(0, test.len())?);
+println!("{:?}", prediction.forecast.mean);</code></pre>
+<p>Frequency measures spacing. A seasonal period counts observations in a repeating cycle. Weekly gasoline data has no declared cycle, so <code>gt.stl(gd.gasoline())</code> asks for a period. Use <code>gt.stl(gd.gasoline(), period=52)</code> to explore an approximate annual pattern. A series with only 60 weeks cannot supply two such cycles. Use more observations or choose a shorter cycle with a reason behind it.</p>
+<h2 id="custom-series"><a class="header" href="#custom-series">Bring your own series</a></h2>
+<p>Supply the first period, observation frequency and optional cycle. A table must have one row per period in ascending order. Gannet checks for gaps and duplicates before fitting.</p>
+<pre><code class="language-python">from gannet_ts.datasets import Dataset
+
+sales = Dataset.from_numpy(
+    [21, 17, 19, 35, 24, 18, 23, 39],
+    name="Shop sales", start="2024-Q1",
+    frequency="quarterly", period=4,
+)
+frame = sales.to_polars()
+restored = Dataset.from_polars(frame, frequency="quarterly", period=4)
+print(restored.dates)</code></pre>
+<p>Use <code>Dataset.from_pandas</code> or <code>Dataset.from_arrow</code> for the same layout. Set <code>date</code> and <code>target</code> to your column names. Other columns become predictors by default. Pass <code>predictors=[]</code> to ignore them.</p>
+<pre><code class="language-rust">use gannet::datasets::{Dataset, Frequency};
+
+let sales = Dataset::from_values(
+    vec![21., 17., 19., 35., 24., 18., 23., 39.],
+    "2024-Q1", Frequency::Quarterly, Some(4),
+)?;
+let recent = sales.slice(4..8)?;
+assert_eq!(recent.start, "2025-Q1");</code></pre>
+<h2 id="named-predictors"><a class="header" href="#named-predictors">Select predictors by name</a></h2>
+<p>Choose <code>predictors="auto"</code> to include all named predictors or give an ordered list. Omit the argument to fit on the target alone. This example uses observed economic indicators for a retrospective comparison. For a live forecast, supply only predictors you know at forecast time or can forecast separately.</p>
+<pre><code class="language-python">import gannet_ts as gt
+from gannet_ts import datasets as gd
+
+train, test = gd.uschange().train_test_split(4)
+model = gt.lag_regression(train, lags=[1, 4], predictors="auto")
+forecast = model.forecast(4, future_predictors=test)
+print(forecast.to_pandas())</code></pre>
+<p>Passing the test dataset selects its predictor columns in training order. Its target never enters the forecast. A dated holdout must start immediately after the training window.</p>
+<p>In Rust, use <code>None</code> to include all training predictors or pass a list such as <code>Some(&amp;["Income", "Savings"])</code>. Import <code>DatasetTable</code> to export the forecast with dates and interval bounds.</p>
+<pre><code class="language-rust">use gannet::{datasets, datasets::DatasetTable, LagRegressionOpts};
+
+let (train, test) = datasets::uschange().train_test_split(4)?;
+let opts = LagRegressionOpts::new(&amp;[1, 4]);
+let result = train.lag_forecast(&amp;test, None, opts, 0.05)?;
+let frame = result.to_polars()?;
+assert_eq!(frame.height(), 4);</code></pre>
+<h2 id="inspect-series"><a class="header" href="#inspect-series">Inspect a series</a></h2>
+<p>Install <code>gannet-ts[plot]</code> to use Matplotlib. Compare the history, cycles and missing observations on separate axes. A seasonal plot overlays each cycle starting at the first observation.</p>
+<pre><code class="language-python">import matplotlib.pyplot as plt
+from gannet_ts import datasets as gd
+
+air = gd.air_passengers()
+fig, axes = plt.subplots(3, 1, figsize=(9, 8), layout="constrained")
+for ax, kind in zip(axes, ["series", "seasonal", "missing"]):
+    air.plot(kind=kind, ax=ax)
+plt.show()</code></pre>
+<p>Rust can write a standalone SVG without a plotting dependency. Red marks below the line identify missing observations.</p>
+<pre><code class="language-rust">use gannet::datasets;
+
+let svg = datasets::air_passengers().plot_svg()?;
+std::fs::write("air-passengers.svg", svg)?;</code></pre>
+<h2 id="other-layouts"><a class="header" href="#other-layouts">Convert irregular and grouped data</a></h2>
+<p>Irregular series keep elapsed timestamps. Tourism tables identify each quarter by state, region and purpose. Labeled signals keep series and sample indices, while synthetic examples retain their labels or known values. NumPy keeps the original array dimensions.</p>
+<pre><code class="language-python">from gannet_ts import datasets as gd
+
+events = gd.old_faithful().to_polars()
+trips = gd.tourism().to_arrow()
+signals = gd.cbf(3, seed=7).to_pandas()
+orders = gd.intermittent_demand(seed=7).to_numpy()
+print(events.head(), trips.num_rows, signals.shape, orders.shape)</code></pre>
+<pre><code class="language-rust">use gannet::datasets::{self, DatasetTable};
+
+let events = datasets::old_faithful().to_polars()?;
+let trips = datasets::tourism().to_arrow()?;
+println!("{} eruptions and {} quarterly records", events.height(), trips.num_rows());</code></pre>
 <h2 id="sources"><a class="header" href="#sources">Sources</a></h2>
 <div class="table-wrapper"><table><thead><tr><th>Series</th><th>Published in</th></tr></thead><tbody>
 <tr><td><code>air_passengers</code></td><td>Box, Jenkins and Reinsel (1976), <em>Time Series Analysis: Forecasting and Control</em>, Series G</td></tr>

@@ -327,7 +327,7 @@
       );
       graph.style.setProperty(
         "--cluster-color",
-        ["var(--blue)", "var(--teal)", "var(--purple)"][k],
+        ["var(--blue)", "var(--teal)", "var(--purple)"][k % 3],
       );
       graph.before(legend);
       select.onchange = () => {
@@ -444,15 +444,17 @@
     $("#retail-credit").hidden = r.data !== "online_retail";
     const plots = $("#plots");
     const source = alternate?.fragment ?? document;
-    const options = alternate
-      ? source.querySelector("select").options
-      : method.options;
-    const refs = options[index].dataset.graphs.split(" ");
-    plots.replaceChildren(
-      ...refs.map((id) =>
-        source.querySelector("#graph-" + id).content.cloneNode(true),
-      ),
-    );
+    if (!r.programs) {
+      const options = alternate
+        ? source.querySelector("select").options
+        : method.options;
+      const refs = options[index].dataset.graphs.split(" ");
+      plots.replaceChildren(
+        ...refs.map((id) =>
+          source.querySelector("#graph-" + id).content.cloneNode(true),
+        ),
+      );
+    }
     const inputTick = (i, short) =>
       r.times && !r.calendar
         ? String(Number(r.times[i].toFixed(short ? 1 : 4)))
@@ -472,11 +474,11 @@
             month: "short",
           });
         case "compare":
-          return date(r.data, i + 12);
+          return date(r.data, i + (r.block ?? 12));
         case "holdout":
           return date(r.data, i + input.length - r.out.length);
         case "frequency":
-          return (i / (2 * (r.out.length - 1))).toFixed(3);
+          return r.spacing ? fmt(i * r.spacing) : (i / (2 * (r.out.length - 1))).toFixed(3);
         case "block":
           return String(i + 1);
         case "year":
@@ -492,7 +494,7 @@
     const compare = r.axis === "compare",
       holdout = r.axis === "holdout";
     const original = compare
-      ? input.slice(0, 12)
+      ? input.slice(0, r.block ?? 12)
       : holdout
         ? input.slice(-r.out.length)
         : input;
@@ -502,10 +504,11 @@
         ? (i) => date(r.data, i + input.length - r.out.length)
         : inputTick;
     const originalTitle = r.before ? "Transformed" : compare
-      ? "First 12 observations"
+      ? "First " + (r.block ?? 12) + " observations"
       : holdout
         ? "Actual · final " + r.out.length + " observations"
         : "Original";
+    if (r.programs) plots.replaceChildren(labGraphs(r, original, fmt));
     const grouped = r.clusters ? clusterPlots(plots, r, input) : null;
     if (r.overlay) {
       const [originalGraph, fit] = plots.children;
@@ -541,11 +544,11 @@
           ];
       if (r.out) {
         const label = compare
-          ? "Second 12 observations"
+          ? "Second " + (r.block ?? 12) + " observations"
           : holdout
             ? "Previous " + r.out.length + " observations"
             : r.axis === "forecast"
-              ? "Forecast · next " + r.out.length + " periods"
+              ? (r.forecastTitle ?? "Forecast") + " · next " + r.out.length + (r.out.length === 1 ? " period" : " periods")
               : r.predictor ?? (r.label + (r.axis ? " · " + axes[r.axis] : ""));
         labelAxes.push(
           chart(
@@ -555,6 +558,12 @@
             outputTick,
             "result",
             r.times,
+            r.lower ? (i) => fmt(r.out[i]) + " · [" +
+              fmt(r.lower[i]) + ", " + fmt(r.upper[i]) + "]" :
+            r.folds ? (i) => {
+              const [a,b,c,d] = r.folds[i];
+              return "Train " + (a+1) + "–" + b + " · Test " + (c+1) + "–" + d;
+            } : undefined,
           ),
         );
       }
@@ -577,24 +586,28 @@
                 holdout
                   ? "Forecast"
                   : compare
-                    ? "Second 12 observations"
+                    ? "Second " + (r.block ?? 12) + " observations"
                     : r.predictor ?? r.label,
                 r.out,
                 outputTick,
               )
-            : "");
+            : "") +
+          (r.lower ? table("Lower bound", r.lower, outputTick) + table("Upper bound", r.upper, outputTick) : "") +
+          (r.folds ? ["Train start","Train end","Test start","Test end"].map((title,j)=>
+            table(title,r.folds.map(f=>f[j]+(j%2===0?1:0)),outputTick)).join("") : "");
       container.dispatchEvent(new Event("gridready", { bubbles: true }));
     }
     details.ontoggle = populate;
     populate();
-    const programs =
+    const programs = r.programs ? null :
       !alternate && index === 0
         ? firstPrograms
         : source
             .querySelector("#programs-" + index)
             .content.querySelectorAll("code");
     tabs.querySelectorAll("code").forEach((code, i) => {
-      code.replaceWith(programs[i].cloneNode(true));
+      if (r.programs) code.innerHTML = r.programs[i];
+      else code.replaceWith(programs[i].cloneNode(true));
     });
     if (key === "catch22")
       featureCharts((alternate ?? guideExamples).features, r.data);
@@ -707,16 +720,18 @@
   function transformURL() {
     const url = new URL(location.href);
     for (const k of [...url.searchParams.keys()])
-      if (k.startsWith("transform.")) url.searchParams.delete(k);
+      if (k.startsWith("transform.") || k.startsWith("param.")) url.searchParams.delete(k);
     return url;
   }
   let latest = 0, syncSearch;
   async function choose(name, updateURL = true) {
     const request = ++latest;
+    if (guideExamples.labs) cancelLab();
     if (transforms) {
       transforms.hidden = true;
       transforms.replaceChildren();
       $("#explorer").removeAttribute("data-invalid-transform");
+      $("#explorer").removeAttribute("aria-busy");
       history.replaceState(history.state, "", transformURL());
       // Only retain one parameter grid with its highlighted code and SVGs.
       for (const k of cache.keys()) if (k.startsWith("steps-")) cache.delete(k);
@@ -839,7 +854,8 @@
     }
     let alternate;
     if (name !== base.data) {
-      if (!updateURL) render(null, method.selectedIndex);
+      if (guideExamples.labs) explorer.setAttribute("aria-busy", "true");
+      else if (!updateURL) render(null, method.selectedIndex);
       status.textContent = "Loading " + metadata[name][0] + "…";
       if (key === "catch22") {
         $("#feature-guide").setAttribute("aria-busy", "true");
@@ -859,11 +875,28 @@
       }
     }
     panel.hidden = true;
+    explorer.removeAttribute("aria-busy");
     explorer.removeAttribute("data-incompatible");
     const index = alternate
       ? alternate.recipes.findIndex((r) => r.label === base.label)
       : method.selectedIndex;
     active = alternate ? alternate.recipes[index] : base;
+    const spec = guideExamples.labs?.[base.label];
+    if (spec) {
+      const selected = active;
+      const query = new URLSearchParams();
+      if (!updateURL) {
+        for (const [k,v] of params) if (k.startsWith("param.")) query.set(k.slice(6), v);
+      }
+      const paint = (row) => {
+        if (request !== latest) return;
+        active = row;
+        render(alternate, index);
+      };
+      mountLab(transforms, spec, selected, alternate?.values ?? guideExamples.series[selected.data],
+        query, paint, () => paint(selected));
+      return;
+    }
     render(alternate, index);
     if (updateURL || alternate || index !== 0) {
       const url = new URL(location.href);

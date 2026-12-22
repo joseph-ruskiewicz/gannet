@@ -25,7 +25,7 @@ def programs(source, rust, python, rust_pl, python_pl):
         )
 
     def rs(body, polars):
-        imports = "use gannet::*;\nuse gannet::models::clustering::*;\n"
+        imports = ""
         if polars:
             imports += "use gannet::polars_compat;\nuse polars::prelude::{NamedFrom, Series};\n"
         return (

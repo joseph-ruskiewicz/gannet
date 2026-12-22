@@ -2,7 +2,7 @@
 //! Run with cargo run --no-default-features --features polars-lazy --example polars_metrics
 
 use gannet::polars_compat::GannetExpr;
-use polars::prelude::*;
+use polars::prelude::{IntoLazy, PolarsResult, col, df};
 
 fn main() -> PolarsResult<()> {
     // Each store has three training rows and two test rows.

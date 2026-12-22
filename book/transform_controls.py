@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import re
 from textwrap import indent
-from dataset_examples import polars_program
+from dataset_examples import RUST, PYTHON, polars_program
+from rust_imports import explicit_imports
 
 ROOT = Path(__file__).resolve().parent
 OUTPUTS = ROOT / "transform_outputs.json"
@@ -186,9 +187,8 @@ def programs(label, p, rust_source, py_source, n):
         py = f"result = gt.{fn}(y, {param})"
 
     def rust(body, imports=""):
-        return (
-            "use gannet::*;\n"
-            + imports
+        return explicit_imports(
+            imports
             + "\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n"
             + indent(
                 f'let y = {rust_source};\n{body}\nprintln!("{{result:?}}");\nOk(())',
@@ -204,6 +204,10 @@ def programs(label, p, rust_source, py_source, n):
     py_imports = "import polars as pl\n"
     df = 'let df = df!("y" => y)?;'
     frame = 'df = pl.DataFrame({"y": y})\n'
+    if re.fullmatch(RUST, rust_source):
+        df = "let df = y.to_polars()?;"
+    if re.fullmatch(rf"{PYTHON}(?:\[:\d+\])?", py_source):
+        frame = "df = y.to_polars()\n"
     if custom_fit:
         # The native Polars expressions use fixed quartiles and landmark counts.
         # Fit the configurable scaler on the training portion of the column.
@@ -234,6 +238,8 @@ def programs(label, p, rust_source, py_source, n):
                 imports += "use gannet::polars_compat::Transform;\n"
                 df = f'let train: Vec<_> = (0..y.len()).map(|i| i < {train}).collect();\nlet df = df!("y" => y, "train" => train)?;'
                 op = f'col("y").transform_on(Transform::{variant}, col("train"))'
+                if re.fullmatch(RUST, rust_source):
+                    df = df.replace('=> y, "train"', '=> y.values, "train"')
                 param += f", train=pl.int_range(pl.len()) < {train}"
             expr = f'gp.{fn}("y", {param})'
         if skip:
@@ -245,6 +251,8 @@ let op = {op};
 let out = df.lazy().select([op.alias("value")]).collect()?;
 let result: Vec<_> = out.column("value")?.f64()?.iter(){trim}
     .map(|v| v.unwrap_or(f64::NAN)).collect();"""
+    if "pl." not in polars:
+        py_imports = py_imports.replace("import polars as pl\n", "")
     return [
         rust(rs),
         rust(rs_pl, imports),

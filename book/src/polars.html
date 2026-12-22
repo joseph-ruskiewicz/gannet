@@ -161,7 +161,7 @@ two predictors. Each row of <code>future</code> gives the holiday and promotion 
 for one upcoming week, in order.</p>
 <div data-example="adding-predictors">
 <pre><code class="language-rust">use gannet::{polars_compat::GannetExpr, ArimaOpts};
-use polars::prelude::*;
+use polars::prelude::{col, IntoLazy};
 
 let fc = col("sales")
     .arima(ArimaOpts::new(1, 1, 1))
@@ -242,7 +242,7 @@ row order and do not join observations by timestamp.</p>
 <div data-example="single-series">
 <pre><code class="language-rust">use gannet::polars_compat;
 use gannet::{StlOpts, Missing};
-use polars::prelude::*;
+use polars::prelude::Series;
 
 let y: Series = /* ... */;
 
@@ -255,7 +255,6 @@ let decomp = polars_compat::stl(&amp;y, StlOpts::new(12))?;
 <div data-example="batched-multi-column">
 <pre><code class="language-rust">use gannet::polars_compat;
 use gannet::{StlOpts, Missing};
-use polars::prelude::*;
 
 // prices: a DataFrame with one Float64 column per ticker
 let trends = polars_compat::stl_batch(&amp;prices, StlOpts::new(252))?.trend;
@@ -329,7 +328,7 @@ length and name:</p>
 <div data-example="transforms">
 <pre><code class="language-rust">use gannet::polars_compat;
 use gannet::{DecomposeMode, Lambda};
-use polars::prelude::*;
+use polars::prelude::Series;
 
 let y: Series = /* ... */;
 

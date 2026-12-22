@@ -1302,3 +1302,9 @@ body:has(dialog[open]) {
   border-left: 3px solid var(--blue);
   font: 400 15px/1.55 system-ui;
 }
+
+/* Reserve the output space while a worker replaces the chart and code together. */
+#explorer[aria-busy="true"] > :not(.chart-box),
+#explorer[aria-busy="true"] #transform-controls ~ * {
+  visibility: hidden;
+}

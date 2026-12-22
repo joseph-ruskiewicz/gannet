@@ -1,6 +1,7 @@
 """Build interactive examples from Gannet's Python bindings. See book/README.md."""
 
-from dataset_examples import polars_program
+from dataset_examples import dataset_program
+from rust_imports import explicit_imports
 import cluster_examples
 import smoothing_controls
 from inline_examples import build_inline
@@ -32,7 +33,6 @@ def programs(
     python,
     *,
     setup=("", ""),
-    module="",
     expr=None,
     plugin=None,
     rdata="gannet::datasets::air_passengers().values",
@@ -81,9 +81,7 @@ def programs(
         rust_out += ".values().as_ref()"
     codes = []
     for polars in (False, True):
-        imports = "use gannet::*;\n"
-        if module:
-            imports += f"use gannet::{module}::*;\n"
+        imports = ""
         if polars:
             imports += "use polars::prelude::{df, NamedFrom, Series};\n"
             if expr:
@@ -183,7 +181,7 @@ def programs(
             body = body.replace("import polars as pl\n", "")
         code += f"\n{body}"
         codes.append(code)
-    pending[id(codes)] = (rust, rs, rust_out, module, rdata, python, py, pdata)
+    pending[id(codes)] = (rust, rs, rust_out, rdata, python, py, pdata)
     return codes
 
 
@@ -446,7 +444,6 @@ def add(
     note="",
     axis="",
     field=None,
-    module="",
     source=None,
     alternate=False,
     rank=None,
@@ -474,7 +471,6 @@ def add(
         rust,
         python,
         setup=setup,
-        module=module,
         expr=expr,
         plugin=plugin,
         rdata=rdata,
@@ -592,7 +588,6 @@ def add(
             plot=plot,
             axis=axis,
             field=field,
-            module=module,
             alternate=True,
             rank=rank,
         )
@@ -804,7 +799,6 @@ for f in ("catch22", "catch24"):
         f,
         f"{f}(&y)",
         f"gt.{f}(y)",
-        module="transforms::features::catch22",
         plot=lambda d: list(d.values()),
         plugin=f'gp.{f}("y")',
         axis="feature",
@@ -824,7 +818,6 @@ for f, rs, py in [
         f.replace("_", " ").capitalize(),
         f"{f}(&y{rs})",
         python,
-        module="stats",
     )
 for f, rs, py in [
     ("mean", "", ""),
@@ -841,7 +834,6 @@ for f, rs, py in [
         "Rolling " + f,
         f"rolling_{f}(&y, 12{rs})",
         f"gt.rolling_{f}(y, 12{rs})",
-        module="stats",
         note="Each value summarizes the trailing 12 months. The first 11 positions lack a full window.",
     )
 for f in ("acf", "pacf", "acovf", "acf_confint"):
@@ -850,7 +842,6 @@ for f in ("acf", "pacf", "acovf", "acf_confint"):
         f.upper(),
         f"{f}(&y, 24" + (", 0.05" if f == "acf_confint" else "") + ")",
         f"gt.{f}(y, 24)",
-        module="stats",
         plugin=f'gp.{f}("y", 24)',
         axis="lag",
         plot=(lambda x: x[:, 1]) if f == "acf_confint" else None,
@@ -861,7 +852,6 @@ add(
     "Cross-correlation",
     "ccf(&y[12..], &y[..y.len() - 12], 12)",
     "gt.ccf(y[12:], y[:-12], 12)",
-    module="stats",
     axis="lag",
 )
 for f, r, p in [
@@ -873,7 +863,6 @@ for f, r, p in [
         f.capitalize(),
         f"{f}(&y, {r}).power",
         f"gt.{f}(y{p}).power",
-        module="stats",
         axis="frequency",
     )
 add(
@@ -883,7 +872,6 @@ add(
     "gt.rfft(y)",
     plot=np.abs,
     axis="frequency",
-    module="stats",
     note="Magnitude of each frequency bin.",
 )
 for f, arg in [
@@ -899,7 +887,6 @@ for f, arg in [
         f.replace("_", " "),
         f"{f}(&y[..12], &y[12..24]{arg})?",
         f"gt.{f}(y[:12], y[12:24]{arg.replace('1.0', 'gamma=1.0')})",
-        module="stats",
         note="Distance between the first two calendar years, 1949 and 1950.",
     )
 for f in (
@@ -960,7 +947,6 @@ for f in (
         f"gt.{f}(y[132:], {py}{p})",
         expr=metric_expr,
         plugin=metric_plugin,
-        module="metrics",
         setup=setup,
         note="Score the 1960 holdout using the corresponding months of 1959."
         + (" Bounds are ±50 thousand." if setup[0] else ""),
@@ -973,7 +959,6 @@ for f in ("expanding_window_split", "sliding_window_split"):
         f"gt.{f}(len(y), 48, 12)",
         plot=lambda splits: [a.stop - a.start for a, b in splits],
         axis="fold",
-        module="splitters",
         note="Training observations per fold. Each test window covers one year.",
     )
 add(
@@ -992,7 +977,6 @@ def test(page, f, r="", p="", field="statistic", **kw):
         f.replace("_", " ").capitalize(),
         f"{f}(&y{r})",
         f"gt.{f}(y{p})",
-        module="diagnostics",
         field=field,
         plugin=f'gp.{f}("y"'
         + (
@@ -1050,7 +1034,6 @@ for f, r, p in [
         f.replace("_", " ").capitalize(),
         f"{f}(&resid{r})",
         f"gt.{f}(resid{p})",
-        module="diagnostics",
         field="statistic",
         setup=(
             trend[0]
@@ -1084,7 +1067,6 @@ for title, r, p, field in [
         title,
         r,
         p,
-        module="diagnostics",
         field=field,
         dataset="uschange",
     )
@@ -1140,7 +1122,6 @@ add(
     "find_periods(&y, None)",
     "gt.find_periods(y)",
     plot=lambda z: z[0].period,
-    module="diagnostics",
     plugin='gp.find_periods("y")',
     note="Length of the strongest candidate cycle, in months.",
 )
@@ -1183,14 +1164,13 @@ for title, r, p in [
         "gt.fourier_terms(len(y), 12, 2)[:, 0]",
     ),
 ]:
-    add("regression", title, r, p, module="transforms::features")
+    add("regression", title, r, p)
 years = ("let years: Vec<_> = y.chunks(12).collect();\n", "years = y.reshape(-1, 12)\n")
 add(
     "catch22",
     "Batch by year",
     "catch22_batch(&years)",
     "gt.catch22_batch(years)",
-    module="transforms::features::catch22",
     setup=years,
     axis="year",
     plot=lambda x: x[:, 0],
@@ -1213,7 +1193,6 @@ for title, r, p in [
         title,
         r,
         p,
-        module="stats",
         setup=years,
         axis="year",
         plot=lambda d: d[0],
@@ -1224,7 +1203,6 @@ add(
     "Alignment path",
     "dtw_path(&y[..12], &y[12..24], None)?",
     "gt.dtw_path(y[:12], y[12:24])",
-    module="stats",
     plot=lambda x: x[1][:, 1],
     axis="step",
     note="The path shows the zero-based index in 1950 at each alignment step.",
@@ -1234,7 +1212,6 @@ add(
     "Best shift",
     "sbd_with_shift(&y[..12], &y[12..24])?",
     "gt.sbd_with_shift(y[:12], y[12:24])",
-    module="stats",
     plot=lambda x: x[1],
     note="Shift in months that best aligns the first two years.",
 )
@@ -1284,7 +1261,6 @@ add(
     "Inverse FFT",
     "irfft(&rfft(&y), y.len())",
     "gt.irfft(gt.rfft(y), n=len(y))",
-    module="stats",
     note="Reconstruct the input from its frequency spectrum.",
 )
 add(
@@ -1293,7 +1269,6 @@ add(
     "rfftfreq(y.len(), 1.0)",
     "gt.rfftfreq(len(y))",
     axis="bin",
-    module="stats",
     note="Frequency in cycles per observation for each real FFT bin.",
 )
 forecast(
@@ -1339,7 +1314,6 @@ for label, candidates, fit, search in [
             "    |_, f| Ok(vec![gannet::metrics::mae(&f.actual, &f.forecast)]), false)?;\n",
             f'search = {search},\n    horizon=12, initial_train=48, metrics=["mae"])\n',
         ),
-        module="models::workflow",
         axis="forecast",
         note="Select by mean absolute error across expanding windows, then refit on all observations.",
     )
@@ -1473,7 +1447,7 @@ y = d.values[:{n}]"""
     Ok(())
 }}""",
         f"""use gannet::polars_compat::analysis::loess_timed;
-use polars::prelude::*;
+use polars::prelude::{{df, col, IntoLazy}};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {{
 {rust}
@@ -1607,8 +1581,9 @@ for options in alternatives.values():
     groups.extend(item["code"] for item in options)
 for group in groups:
     for i, source in enumerate(group):
-        if i == 3:
-            source = polars_program(source)
+        source = dataset_program(source, i)
+        if i < 2:
+            source = explicit_imports(source)
         group[i] = explain_order(source, i < 2)
 
 
@@ -1625,7 +1600,7 @@ if "--check-rust" in sys.argv:
         mode="w", dir=ROOT.parent / "tests", prefix="guide_", suffix=".rs"
     ) as check:
         check.write(
-            "#![allow(unused_imports)]\n"
+            "#![deny(unused_imports)]\n"
             + "\n".join(
                 f"mod example_{i} {{\n{s}\n}}" for i, s in enumerate(rust_checks)
             )

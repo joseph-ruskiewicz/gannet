@@ -8,22 +8,19 @@ import numpy as np
 def complete(code, page, tag, pending, rank=None):
     if None not in code:
         return
-    rust, rs, output, module, rdata, python, py, pdata = pending[id(code)]
+    rust, rs, output, rdata, python, py, pdata = pending[id(code)]
     if rank is None:
         results = []
         exec(code[2], {"print": results.append})
         rank = np.ndim(results[0])
     if code[1] is None:
-        code[1] = rust_program(rust, rs, output, module, rdata, rank, tag)
+        code[1] = rust_program(rust, rs, output, rdata, rank, tag)
     if code[3] is None:
         code[3] = python_program(page, tag, python, py, pdata, rank)
 
 
-def rust_program(call, setup, output, module, data, rank, tag):
-    imports = "use gannet::*;\n"
-    if module:
-        imports += f"use gannet::{module}::*;\n"
-    imports += "use gannet::polars_compat::analysis as ga;\nuse polars::prelude::{df, NamedFrom, Series, col, IntoLazy};"
+def rust_program(call, setup, output, data, rank, tag):
+    imports = "use gannet::polars_compat::analysis as ga;\nuse polars::prelude::{df, NamedFrom, Series, col, IntoLazy};"
     prefix = ""
     function = call.split("(")[0]
     direct = {
