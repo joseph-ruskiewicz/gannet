@@ -58,6 +58,7 @@ impl RegressionOpts {
 /// A fitted linear regression, from [`linear_regression`], [`ridge`], or
 /// [`lasso`].
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct RegressionFit {
     /// The intercept. `0` when the model was fitted without one.
     pub intercept: f64,

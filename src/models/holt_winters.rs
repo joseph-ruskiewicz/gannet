@@ -32,6 +32,7 @@ use crate::validation::{InputIssue, check_finite, check_positive};
 
 /// Options for [`holt_winters`].
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct HoltWintersOpts {
     /// Level smoothing in `[0, 1]`.
     alpha: f64,
@@ -144,6 +145,7 @@ impl HoltWintersOpts {
 
 /// Fitted Holt-Winters model.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct HoltWintersFit {
     /// In-sample one-step-ahead fitted values; same length as input.
     pub fitted: Vec<f64>,
@@ -497,6 +499,7 @@ struct Spec {
 
 /// Level, trend, and seasonal indices at one point in the recursion.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 struct State {
     level: f64,
     trend: f64,

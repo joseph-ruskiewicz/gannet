@@ -13,6 +13,7 @@ pub enum Strategy {
 }
 
 /// Lag regressions with one output per forecast lead.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MultiStepFit {
     /// Regression intercepts in lead order.
     pub intercepts: Vec<f64>,

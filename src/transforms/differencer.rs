@@ -79,6 +79,7 @@ fn lag_difference(y: &[f64], lag: usize, order: usize) -> Vec<f64> {
 /// level below `order`, `heads[k]` holds its first `lag` values and
 /// `tails[k]` its last `lag` values.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 struct LagState {
     lag: usize,
     heads: Vec<Vec<f64>>,
@@ -155,6 +156,7 @@ impl LagState {
 /// For a one-shot call that needs no inverse, the free [`difference`]
 /// function is shorter.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Differencer {
     state: LagState,
 }
@@ -206,6 +208,7 @@ impl Differencer {
 /// let y_hat = sdiff.inverse_forecast(&w_hat);
 /// ```
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SeasonalDifferencer {
     state: LagState,
 }

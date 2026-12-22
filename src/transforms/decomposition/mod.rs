@@ -44,6 +44,7 @@ pub use stl::stl;
 /// `Missing::Interpolate`, `residual[i]` is also `NaN` at positions
 /// where the input was originally non-finite.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Decomposition {
     /// The estimated trend-cycle component, same length as the input.
     pub trend: Vec<f64>,
@@ -88,6 +89,7 @@ pub struct Decomposition {
 /// per-phase means normalised so the pattern's arithmetic mean across
 /// one period is 1). No log transform. Matches statsmodels bitwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DecomposeMode {
     /// `y = T + S + R`: seasonal amplitude is independent of the level.
     Additive,

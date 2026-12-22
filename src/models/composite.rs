@@ -18,6 +18,7 @@ use crate::transforms::decomposition::{DecomposeMode, Decomposition, StlOpts, st
 /// An STL decomposition paired with a model fitted to the seasonally
 /// adjusted series. Returned by [`stl_forecast`].
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct StlForecast<F> {
     /// The STL decomposition of the input.
     pub decomposition: Decomposition,

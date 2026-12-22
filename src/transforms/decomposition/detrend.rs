@@ -31,6 +31,7 @@ pub fn detrend(y: &[f64], degree: usize) -> Result<Vec<f64>, DetrendError> {
 /// let y_hat = dt.inverse_forecast(&r_hat);
 /// ```
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Detrender {
     /// Coefficients in the scaled time `x = (t − centre) / scale`,
     /// constant term first.

@@ -458,6 +458,7 @@ pub(crate) fn box_cox_apply(y: &[f64], lmbda: f64) -> Result<Vec<f64>, BoxCoxErr
 /// let y_hat = bc.inverse_transform(&z_hat)?;
 /// ```
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BoxCox {
     lambda: f64,
 }
@@ -701,6 +702,7 @@ fn yj_lambda_pearsonr(y: &[f64]) -> Result<f64, YeoJohnsonError> {
 /// let y_hat = yj.inverse_transform(&z_hat)?;
 /// ```
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct YeoJohnson {
     lambda: f64,
 }

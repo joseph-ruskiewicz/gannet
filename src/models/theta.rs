@@ -122,6 +122,7 @@ impl ThetaOpts {
 
 /// A fitted Theta model.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ThetaFit {
     /// `true` for [`dynamic_theta`], `false` for [`theta`].
     pub dynamic: bool,

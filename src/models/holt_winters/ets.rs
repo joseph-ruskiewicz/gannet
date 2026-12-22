@@ -4,6 +4,7 @@ use crate::{ForecastResult, Forecaster};
 
 /// Selected model with conditional Gaussian innovations and fixed initial states.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EtsFit {
     /// Additive errors if false, relative errors if true.
     pub multiplicative_error: bool,

@@ -52,6 +52,7 @@ pub fn parameter_grid<const N: usize>(
 }
 
 /// Cross-validation scores and a fresh fit on the full history.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Comparison<F> {
     /// Mean fold scores in candidate order, one column per metric.
     pub scores: Vec<Vec<f64>>,
@@ -112,6 +113,7 @@ pub fn compare_models<C, F: Forecaster>(
 
 /// Aggregation rule for a collection of equal-length forecasts.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Aggregation {
     /// Coordinate-wise median, averaging the two middle values for even counts.
     Median,
@@ -190,6 +192,7 @@ impl Aggregation {
 }
 
 /// Absolute residuals sorted separately for each forecast lead.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Calibration(Vec<Vec<f64>>);
 
 impl Calibration {
@@ -251,6 +254,7 @@ pub fn conformal_radii(bt: &Backtest, coverage: f64) -> Result<Vec<f64>, String>
 }
 
 /// A transform fitted on one series, to apply to others and to undo.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Transform {
     /// Fitted [`crate::StandardScaler`].
     Standard(crate::StandardScaler),
@@ -325,6 +329,7 @@ type Stage = (Transform, Option<(usize, Vec<f64>)>);
 
 /// A sequence of fitted target transforms. Build inside the fitting closure
 /// of a backtest so every stage sees only the current training fold.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Pipeline {
     series: Vec<f64>,
     stages: Vec<Stage>,
@@ -407,6 +412,7 @@ impl Pipeline {
 /// from inner models, inverse transforms, and insufficient calibration.
 /// The infallible methods return NaNs on failure. Ensembles and pipelines
 /// with differencing need an outer calibration for interval bounds.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum WorkflowFit<F> {
     /// Target transforms followed by a model trained on Pipeline::series.
     Pipeline(Pipeline, F),

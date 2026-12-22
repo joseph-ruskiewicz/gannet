@@ -27,6 +27,15 @@ use pyo3::types::{PyBool, PyDict};
 
 type Array<'py> = Bound<'py, PyArray1<f64>>;
 
+// MessagePack preserves non-finite padding and the recursive fitted state.
+fn snapshot<'py>(
+    py: Python<'py>,
+    model: &impl serde::Serialize,
+) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+    let bytes = rmp_serde::to_vec(model).map_err(|e| value_error(e.to_string()))?;
+    Ok(pyo3::types::PyBytes::new(py, &bytes))
+}
+
 fn value_error(message: String) -> PyErr {
     PyValueError::new_err(message)
 }
@@ -375,6 +384,7 @@ fn forecast<'py>(
 
 /// A model fitted to one series.
 #[pyclass(frozen)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct FittedModel {
     fit: core::Fit,
     fitted: Vec<f64>,
@@ -383,6 +393,14 @@ struct FittedModel {
 
 #[pymethods]
 impl FittedModel {
+    fn _snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+        crate::snapshot(py, self)
+    }
+    #[staticmethod]
+    fn _restore(data: &[u8]) -> PyResult<Self> {
+        rmp_serde::from_slice(data).map_err(|e| value_error(e.to_string()))
+    }
+
     fn ljung_box(&self, lags: usize) -> PyResult<(f64, f64, usize)> {
         let core::Fit::Arima(fit) = &self.fit else {
             return Err(value_error("ljung_box requires an ARIMA fit".into()));
@@ -594,12 +612,21 @@ fn transform<'py>(
 
 /// A transform fitted on one series.
 #[pyclass(frozen)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Transformer {
     fitted: core::Fitted,
 }
 
 #[pymethods]
 impl Transformer {
+    fn _snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+        crate::snapshot(py, self)
+    }
+    #[staticmethod]
+    fn _restore(data: &[u8]) -> PyResult<Self> {
+        rmp_serde::from_slice(data).map_err(|e| value_error(e.to_string()))
+    }
+
     fn transform<'py>(
         &self,
         py: Python<'py>,

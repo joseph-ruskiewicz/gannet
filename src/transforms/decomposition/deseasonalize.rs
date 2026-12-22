@@ -39,6 +39,7 @@ pub fn deseasonalize(
 /// let y_hat = ds.inverse_forecast(&a_hat);
 /// ```
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Deseasonalizer {
     indices: Vec<f64>,
     mode: DecomposeMode,

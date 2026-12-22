@@ -181,6 +181,7 @@ impl LagRegressionOpts {
 
 /// The terms a lag regression builds from the time index.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 struct TimeTerms {
     trend: bool,
     seasonal_dummies: Option<usize>,
@@ -219,6 +220,7 @@ impl TimeTerms {
 /// A fitted lag regression, from [`lag_regression`] or
 /// [`lag_regression_with_predictors`].
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LagRegressionFit {
     /// The underlying regression. Its coefficients come in this order:
     /// the lags as given, the rolling means, the trend, the seasonal

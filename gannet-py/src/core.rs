@@ -354,6 +354,7 @@ fn point_only(mean: Vec<f64>) -> ForecastResult {
 
 /// A fitted model. One type for every model, so both surfaces can
 /// forecast from it and read what was estimated.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Fit {
     Ets(gannet::EtsFit),
     Multi(gannet::MultiStepFit),

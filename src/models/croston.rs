@@ -38,6 +38,7 @@ use crate::error::CrostonError;
 
 /// Which form of Croston's method to fit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CrostonVariant {
     /// Croston (1972): smoothed size over smoothed interval.
     #[default]
@@ -100,6 +101,7 @@ impl CrostonOpts {
 
 /// A fitted Croston model, from [`croston`].
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CrostonFit {
     /// The variant fitted.
     pub variant: CrostonVariant,

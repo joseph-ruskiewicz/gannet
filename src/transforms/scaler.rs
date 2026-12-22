@@ -52,6 +52,7 @@ pub fn min_max_scale(y: &[f64]) -> Vec<f64> {
 /// `mean = std_dev = 0`; `transform` then maps every finite value to
 /// 0, matching the free-function behaviour.
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct StandardScaler {
     mean: f64,
     std_dev: f64,
@@ -117,6 +118,7 @@ impl StandardScaler {
 /// produces a degenerate scaler with `min = max = 0`, and `transform`
 /// maps every finite value to 0.
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MinMaxScaler {
     min: f64,
     max: f64,
@@ -204,6 +206,7 @@ pub fn quantile_transform(y: &[f64], output: OutputDistribution) -> Vec<f64> {
 /// produces a degenerate scaler with `center = scale = 0`, and
 /// `transform` maps every finite value to 0.
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct RobustScaler {
     center: f64,
     scale: f64,
@@ -286,6 +289,7 @@ impl RobustScaler {
 
 /// The distribution a [`QuantileTransformer`] maps onto.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum OutputDistribution {
     /// Uniform on `[0, 1]`: each value becomes its quantile level.
     #[default]
@@ -333,6 +337,7 @@ pub enum OutputDistribution {
 /// a constant fit (above), and the upper normal bound, which here is
 /// the exact mirror of the lower one.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct QuantileTransformer {
     /// Training quantiles at evenly spaced levels, ascending.
     quantiles: Vec<f64>,

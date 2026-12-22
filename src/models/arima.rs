@@ -25,6 +25,7 @@ pub use auto::{AutoArimaOpts, auto_arima};
 
 /// Estimation method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ArimaMethod {
     /// Conditional Sum of Squares (default). Fast and robust; uses the
     /// CSS recursion as the objective.
@@ -42,6 +43,7 @@ pub enum ArimaMethod {
 
 /// Order and configuration for [`arima`].
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ArimaOpts {
     /// AR order. `0` ≤ p ≤ 10.
     p: u32,
@@ -191,6 +193,7 @@ impl ArimaOpts {
 
 /// Fitted ARIMA model.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ArimaFit {
     /// AR coefficients `[φ₁, …, φ_p]` (length `p`).
     pub phi: Vec<f64>,

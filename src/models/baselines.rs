@@ -26,6 +26,7 @@ use crate::validation::check_finite;
 
 /// Which baseline a [`BaselineFit`] holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Baseline {
     /// Repeat the last value. A random walk.
     Naive,
@@ -43,6 +44,7 @@ pub enum Baseline {
 
 /// A fitted baseline model.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BaselineFit {
     /// Which baseline this is.
     pub method: Baseline,
