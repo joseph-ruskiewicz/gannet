@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 from textwrap import indent
+from dataset_examples import polars_program
 
 ROOT = Path(__file__).resolve().parent
 OUTPUTS = ROOT / "transform_outputs.json"
@@ -248,7 +249,7 @@ let result: Vec<_> = out.column("value")?.f64()?.iter(){trim}
         rust(rs),
         rust(rs_pl, imports),
         python(py, "import gannet_ts as gt\n"),
-        python(polars, py_imports),
+        polars_program(python(polars, py_imports)),
     ]
 
 

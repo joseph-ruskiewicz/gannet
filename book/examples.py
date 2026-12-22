@@ -1,5 +1,6 @@
 """Build interactive examples from Gannet's Python bindings. See book/README.md."""
 
+from dataset_examples import polars_program
 import cluster_examples
 import smoothing_controls
 from inline_examples import build_inline
@@ -1606,6 +1607,8 @@ for options in alternatives.values():
     groups.extend(item["code"] for item in options)
 for group in groups:
     for i, source in enumerate(group):
+        if i == 3:
+            source = polars_program(source)
         group[i] = explain_order(source, i < 2)
 
 

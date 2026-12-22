@@ -389,7 +389,7 @@ for chapter in chapters:
         assert all("fn main()" in variant for variant in (rust, rust_polars))
         assert "polars::" in rust_polars and "polars::" not in rust
         assert "import polars" not in python and "gannet_ts.polars" not in python
-        assert "import polars" in python_polars
+        assert "import polars" in python_polars or "gp.datasets." in python_polars
         # The CBF label loader has no computation. Every other Polars
         # program must use the native adapter, including multi-step recipes.
         assert "polars_compat" in rust_polars
