@@ -18,6 +18,8 @@ unsafe_op_in_unsafe_fn = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [dependencies]
+chrono = { version = "0.4.38", default-features = false, features = ["alloc"], optional = true }
+polars-core = { version = "0.54", optional = true, default-features = false, features = ["dtype-date", "dtype-datetime"] }
 thiserror = "2"
 rayon = "1.12"
 # FFT-based autocorrelation and Welch PSD, used by `catch22`.
@@ -37,10 +39,10 @@ catch22 = ["dep:realfft"]
 spectral = ["dep:realfft"]
 # Bundled time series, sensor windows and seeded generators,
 # as `gannet::datasets`. Off by default.
-datasets = []
+datasets = ["dep:chrono"]
 # Apache Arrow and Polars adapters. Both wrap `models` routines.
 arrow   = ["models", "dep:arrow"]
-polars  = ["models", "dep:polars"]
+polars  = ["models", "dep:polars", "dep:polars-core"]
 polars-lazy = ["polars", "polars/lazy", "polars/dtype-struct", "dep:polars-time"]
 
 [dev-dependencies]

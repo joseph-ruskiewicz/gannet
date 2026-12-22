@@ -552,11 +552,12 @@ file and no network. Each comes with its seasonal period, frequency,
 start date, and source.
 
 ```python
+import gannet_ts as gt
 import gannet_ts.datasets as gd
 
 air = gd.air_passengers()        # 144 monthly values, air.period == 12
-gt.stl(air.values, air.period)
-gt.auto_arima_forecast(air.values, 12, period=air.period)
+gt.stl(air)
+gt.auto_arima_forecast(air, 12)
 
 gd.ausbeer(); gd.co2(); gd.sunspots(); gd.lynx(); gd.nile()
 gd.a10(); gd.elecequip(); gd.gasoline()
@@ -569,6 +570,32 @@ gd.load("nile")                  # by name
 d = gd.cbf(30, seed=0)           # Cylinder-Bell-Funnel: d.x is (90, 128), d.y the classes
 gt.kmeans(d.x, 3)
 ```
+
+Pass a regular dataset directly to functions that accept a series.
+`air.to_numpy()` returns the target array. Pass `copy=True` to edit an
+independent copy. The optional `polars`, `pandas` and `arrow` extras
+enable `air.to_polars()`, `air.to_pandas()` and `air.to_arrow()`.
+Each table contains `date`, `y` and any named predictors. Half-hourly
+observations keep their time of day.
+
+Regular series carry their calendar and predictors through contiguous
+slices. Pass an explicit period to override the dataset cycle, or use
+`period=0` for a nonseasonal fit when the model allows it.
+
+```python
+from gannet_ts import datasets as gd
+import gannet_ts as gt
+
+train, test = gd.air_passengers().train_test_split(12)
+result = gt.fit(train, "seasonal_naive").forecast(len(test))
+print(result.dates, gt.rmse(test, result.mean))
+```
+
+Create your own series with `gd.Dataset.from_numpy` or
+`gd.Dataset.from_frame`. Use `predictors="auto"` for all available
+predictors or supply a list of names. Provide future predictors explicitly.
+With the `plot` extra, `train.plot(kind="seasonal")` overlays cycles.
+See the [dataset examples](https://gannet-ts.dev/datasets.html#calendar-forecasts).
 
 ### Demand, activity and synthetic datasets
 

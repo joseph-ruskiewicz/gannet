@@ -208,6 +208,9 @@ def compare_models(
     y: ArrayLike, models: Iterable[ModelLike], **options: Any
 ) -> ComparisonResult:
     """Rank models by rolling validation. Pass horizon, initial_train and ModelSearch options."""
+    from ._calendar import model_params
+    if not isinstance(models, str):
+        models = [Model(m, **model_params(y, m, {})) if isinstance(m,str) else m for m in models]
     search = ModelSearch(models, **options)
     return ComparisonResult(search, search.fit(y))
 

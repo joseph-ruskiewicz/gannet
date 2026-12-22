@@ -74,7 +74,7 @@ pub enum Frequency {
 
 /// A bundled series and its details.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Dataset {
+pub struct Dataset<S = &'static str> {
     /// The name [`load`] finds it by, which is also its loader's name.
     pub name: &'static str,
     /// What the series measures, with its unit.
@@ -92,10 +92,15 @@ pub struct Dataset {
     pub frequency: Frequency,
     /// When the first observation falls: `YYYY` for yearly, `YYYY-Qn` for quarterly,
     /// `YYYY-MM` for monthly or `YYYY-MM-DD` for daily or weekly. Half-hourly starts include the time.
-    pub start: &'static str,
+    pub start: S,
     /// Where the series was published.
     pub source: &'static str,
 }
+
+mod conversions;
+mod regular;
+#[cfg(feature = "models")]
+pub use regular::DatedForecast;
 
 /// A series as it is stored: its details and its file.
 struct Spec {
@@ -391,3 +396,8 @@ pub fn tourism() -> Vec<TourismSeries> {
 pub fn ausbeer() -> Dataset {
     bundled("ausbeer")
 }
+
+#[cfg(any(feature = "arrow", feature = "polars"))]
+mod tables;
+#[cfg(any(feature = "arrow", feature = "polars"))]
+pub use tables::DatasetTable;

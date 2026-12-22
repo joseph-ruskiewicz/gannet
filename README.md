@@ -205,12 +205,20 @@ series with no file and no network. Each comes with its seasonal
 period, frequency, start date, and source:
 
 ```rust
-use gannet::{stl, StlOpts};
-
 let air = gannet::datasets::air_passengers();   // 144 monthly values
-let period = air.period.unwrap() as u32;        // 12
-let parts = stl(&air.values, StlOpts::new(period)).unwrap();
+let parts = air.stl().unwrap();
 ```
+
+Use `air.train_test_split(12)?` for a dated holdout. Contiguous slices made
+with `air.slice(12..48)?` preserve the start, frequency and aligned predictors.
+`air.plot_svg()?` produces a standalone chart. Import
+`gannet::datasets::DatasetTable` to export irregular series, panels,
+and dated forecasts to Polars or Arrow.
+
+A regular dataset dereferences to the target slice. With the corresponding
+optional features, `air.to_polars()?` returns a DataFrame and
+`air.to_arrow()?` returns a RecordBatch. Both include `date`, `y` and
+any named predictors in observation order.
 
 The *Forecasting: Principles and Practice* loaders include `ausbeer`,
 `a10`, `elecequip`, `gasoline`, `uschange` and `elecdemand`. The last two

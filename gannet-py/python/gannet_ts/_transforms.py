@@ -13,6 +13,7 @@ import json
 from typing import Any, TypeVar
 
 import numpy as np
+from ._calendar import resolve_period
 from numpy.typing import ArrayLike
 
 from gannet_ts import _internal, _spec
@@ -60,7 +61,7 @@ def quantile_transform(y: ArrayLike, *, output: str = "uniform") -> Array:
 # ---- power transforms ------------------------------------------------------
 
 
-def box_cox(y: ArrayLike, lmbda: float | str = "mle", *, period: int = 0) -> tuple[Array, float]:
+def box_cox(y: ArrayLike, lmbda: float | str = "mle", *, period: int | None = None) -> tuple[Array, float]:
     """Box-Cox transform of a strictly positive series.
 
     Returns ``(transformed, lmbda)``. ``lmbda`` is a number to use as
@@ -69,6 +70,7 @@ def box_cox(y: ArrayLike, lmbda: float | str = "mle", *, period: int = 0) -> tup
     usual choice before forecasting. Pass the returned ``lmbda`` to
     :func:`inv_box_cox` to go back.
     """
+    period = resolve_period(y, period, optional=True)
     return _internal.transform(_series(y), json.dumps(_spec.power("box_cox", lmbda, period)))
 
 
@@ -101,10 +103,10 @@ def difference(y: ArrayLike, d: int = 1) -> Array:
     return _apply(y, _spec.transform("difference", d=int(d)))
 
 
-def seasonal_difference(y: ArrayLike, period: int, d: int = 1) -> Array:
+def seasonal_difference(y: ArrayLike, period: int | None = None, d: int = 1) -> Array:
     """Seasonally difference ``d`` times: ``y[t] - y[t-period]``. The
     result is ``d * period`` values shorter."""
-    return _apply(y, _spec.transform("seasonal_difference", period=int(period), d=int(d)))
+    return _apply(y, _spec.transform("seasonal_difference", period=resolve_period(y, period), d=int(d)))
 
 
 # ---- gap filling -----------------------------------------------------------
@@ -175,11 +177,11 @@ def detrend(y: ArrayLike, degree: int = 1) -> Array:
     return _apply(y, _spec.transform("detrend", degree=int(degree)))
 
 
-def deseasonalize(y: ArrayLike, period: int, *, mode: str = "additive") -> Array:
+def deseasonalize(y: ArrayLike, period: int | None = None, *, mode: str = "additive") -> Array:
     """Remove the seasonal pattern that classical decomposition finds.
     ``mode`` is ``"additive"`` (subtract it) or ``"multiplicative"``
     (divide by it)."""
-    return _apply(y, _spec.transform("deseasonalize", period=int(period), mode=mode))
+    return _apply(y, _spec.transform("deseasonalize", period=resolve_period(y, period), mode=mode))
 
 
 # ---- fitted transforms -----------------------------------------------------

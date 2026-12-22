@@ -182,3 +182,50 @@ def test_tourism_panel():
     assert len(set(zip(t.state, t.region, t.purpose))) == 304
     assert t.values.sum() == pytest.approx(1724201.6179701, abs=1e-8)
     assert t.values[0, 0] == pytest.approx(135.0777, abs=1e-4)
+
+
+@pytest.mark.parametrize("name", PUBLISHED)
+def test_dataset_as_series(name):
+    d = gd.load(name)
+    assert len(d) == len(d.values)
+    np.testing.assert_array_equal(d[:3], d.values[:3])
+    assert np.shares_memory(d.to_numpy(), d.values)
+    assert not np.shares_memory(d.to_numpy(copy=True), d.values)
+    np.testing.assert_array_equal(np.asarray(d, dtype=np.float32), d.values.astype(np.float32))
+    np.testing.assert_allclose(gt.sma(d, 12), gt.sma(d.values, 12))
+    np.testing.assert_allclose(gt.standardize(d), gt.standardize(d.values))
+    np.testing.assert_allclose(gt.rmse(d, d.values), 0)
+
+
+def test_dataset_as_model_input():
+    d = gd.air_passengers()
+    np.testing.assert_allclose(gt.stl(d, 12).trend, gt.stl(d.values, 12).trend)
+    np.testing.assert_allclose(gt.seasonal_naive_forecast(d, 6, period=12).mean, d[-12:-6])
+    workspace = gt.CatchWorkspace()
+    np.testing.assert_allclose(workspace.compute(d), workspace.compute(d.values))
+
+
+@pytest.mark.parametrize("backend", ["polars", "pandas", "arrow"])
+@pytest.mark.parametrize("name", PUBLISHED)
+def test_dated_table(name, backend):
+    pytest.importorskip("pyarrow" if backend == "arrow" else backend)
+    d = gd.load(name)
+    table = getattr(d, f"to_{backend}")()
+    names = table.column_names if backend == "arrow" else list(table.columns)
+    assert names == ["date", "y", *d.predictor_names]
+    np.testing.assert_array_equal(table["y"].to_numpy(), d.values)
+    for i, col in enumerate(d.predictor_names):
+        np.testing.assert_array_equal(table[col].to_numpy(), d.predictors[:, i])
+    dates = table["date"].to_numpy().astype("datetime64[m]")
+    assert np.all(dates[1:] > dates[:-1])
+    expected = {
+        "air_passengers": (1, "1949-02-01"),
+        "ausbeer": (1, "1956-04-01"),
+        "sunspots": (0, "1700-01-01"),
+        "gasoline": (1, "1991-02-09"),
+        "bike_sharing": (424, "2012-02-29"),
+        "elecdemand": (-1, "2014-12-31T23:30"),
+    }
+    if name in expected:
+        index, value = expected[name]
+        assert dates[index] == np.datetime64(value)

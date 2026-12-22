@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from typing import Any, Union
 
 import numpy as np
+from ._common import dated as _dated_forecast, training_columns as _training_columns, future_columns as _future_columns
+from ._calendar import resolve_period, model_params
 from numpy.typing import ArrayLike
 
 from gannet_ts import _internal, _metrics, _spec
@@ -19,7 +21,7 @@ Metric = Union[str, Callable[[np.ndarray, np.ndarray], float]]
 
 
 def _forecast(y: ArrayLike, spec: _spec.Spec, steps: int, level: float) -> Forecast:
-    return Forecast(*_internal.forecast(_series(y), json.dumps(spec), steps, level))
+    return Forecast(*_internal.forecast(_series(y), json.dumps(spec), steps, level))._dated(y)
 
 
 def _design(data: ArrayLike | None, rows: int, name: str) -> tuple[Array, int]:
@@ -56,7 +58,7 @@ def forecast(
             raise ValueError("predictors and future_predictors go together")
         fitted = fit(y, model, predictors=predictors, **params)
         return fitted.forecast(steps, level=level, future_predictors=future_predictors)
-    return _forecast(y, _spec.forecast_spec(model, params, steps), steps, level)
+    return _forecast(y, _spec.forecast_spec(model, model_params(y, model, params), steps), steps, level)
 
 
 class Fit:
@@ -101,12 +103,14 @@ class Fit:
         #: The observations minus ``fitted``.
         self.residuals: np.ndarray = inner.residuals()
 
+    @_dated_forecast
     def forecast(
         self, steps: int, *, level: float = 95.0, future_predictors: ArrayLike | None = None
     ) -> Forecast:
         """Forecast without refitting. An ARIMAX fit needs one row of
         future predictors per step, in training column order. Croston
         returns NaN for both interval bounds."""
+        future_predictors = _future_columns(self, future_predictors)
         future, count = _design(future_predictors, steps, "future_predictors")
         return Forecast(*self._inner.forecast(int(steps), float(level), future, count))
 
@@ -136,10 +140,19 @@ def fit(
     :class:`Model`. For fixed-order ARIMA, pass historical ``predictors``
     with one row per observation. See :class:`Fit` for the fitted parameters.
     """
-    spec = _spec.model_spec(model, params)
-    values = _series(y)
+    spec = _spec.model_spec(model, model_params(y, model, params))
+    predictors, names = _training_columns(y, predictors)
+    fitted = _fit_spec(_series(y), spec, predictors)
+    fitted._predictor_names = names
+    fitted._calendar = getattr(y, "_calendar", None)
+    return fitted
+
+
+def _fit_spec(values, spec, predictors=None):
     history, count = _design(predictors, len(values), "predictors")
-    return Fit(spec["model"], _internal.fit_model(values, json.dumps(spec), history, count))
+    return Fit(
+        spec["model"], _internal.fit_model(values, json.dumps(spec), history, count)
+    )
 
 
 def arima_forecast(
@@ -178,7 +191,7 @@ def holt_winters_forecast(
     y: ArrayLike,
     steps: int,
     *,
-    period: int = 0,
+    period: int | None = None,
     trend: bool = True,
     damped: bool = False,
     seasonal: str = "additive",
@@ -202,7 +215,7 @@ def holt_winters_forecast(
     spec = _spec.model_spec(
         "holt_winters",
         dict(
-            period=period, trend=trend, damped=damped, seasonal=seasonal,
+            period=resolve_period(y, period, optional=True), trend=trend, damped=damped, seasonal=seasonal,
             alpha=alpha, beta=beta, gamma=gamma, phi=phi,
         ),
     )
@@ -213,7 +226,7 @@ def theta_forecast(
     y: ArrayLike,
     steps: int,
     *,
-    period: int = 0,
+    period: int | None = None,
     theta: float = 2.0,
     alpha: float | None = None,
     dynamic: bool = False,
@@ -229,7 +242,7 @@ def theta_forecast(
     is estimated unless given.
     """
     spec = _spec.model_spec(
-        "theta", dict(period=period, theta=theta, alpha=alpha, dynamic=dynamic, seasonal=seasonal)
+        "theta", dict(period=resolve_period(y, period, optional=True), theta=theta, alpha=alpha, dynamic=dynamic, seasonal=seasonal)
     )
     return _forecast(y, spec, steps, level)
 
@@ -253,7 +266,7 @@ def stl_forecast(
     y: ArrayLike,
     steps: int,
     *,
-    period: int,
+    period: int | None = None,
     model: ModelLike = "auto_arima",
     robust: bool = False,
     seasonal: str = "additive",
@@ -274,7 +287,7 @@ def stl_forecast(
         stl_forecast(y, 12, period=12, model="holt_winters")
     """
     spec = _spec.model_spec(
-        "stl", dict(period=period, model=model, robust=robust, seasonal=seasonal, **params)
+        "stl", dict(period=resolve_period(y, period, cycles=2), model=model, robust=robust, seasonal=seasonal, **params)
     )
     return _forecast(y, spec, steps, level)
 
@@ -517,8 +530,9 @@ def backtest(
     :class:`Model`: ``backtest(y, Model("stl", period=12, model="theta"),
     ...)``.
     """
+    spec = _spec.forecast_spec(model, model_params(y, model, params), horizon + gap)
     y = _series(y)
-    spec = json.dumps(_spec.forecast_spec(model, params, horizon + gap))
+    spec = json.dumps(spec)
     ranges, forecast, lower, upper = _internal.backtest(
         y, spec, initial_train, horizon, step, gap, window, level
     )

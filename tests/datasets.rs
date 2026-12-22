@@ -243,3 +243,124 @@ fn fpp_series_and_panel() {
     assert!(t.iter().all(|row| row.values.len() == 80));
     assert!((t.iter().flat_map(|r| &r.values).sum::<f64>() - 1724201.6179700894).abs() < 1e-7);
 }
+
+#[test]
+fn datasets_are_series_inputs() {
+    for d in datasets::list() {
+        assert_eq!(gannet::stats::mean(&d), gannet::stats::mean(&d.values));
+        assert_eq!(d.as_ref(), d.values.as_slice());
+    }
+}
+
+#[cfg(feature = "arrow")]
+#[test]
+fn arrow_table_contains_dates_target_and_predictors() {
+    use arrow::array::{Date32Array, Float64Array, TimestampMillisecondArray};
+    for d in datasets::list() {
+        let batch = d.to_arrow().unwrap();
+        assert_eq!(batch.num_rows(), d.len());
+        assert_eq!(batch.num_columns(), 2 + d.predictor_names.len());
+        let date = batch.column_by_name("date").unwrap();
+        if d.frequency == Frequency::HalfHourly {
+            let dates = date
+                .as_any()
+                .downcast_ref::<TimestampMillisecondArray>()
+                .unwrap();
+            assert_eq!(dates.value(1) - dates.value(0), 1_800_000);
+        } else {
+            let days = date.as_any().downcast_ref::<Date32Array>().unwrap();
+            if d.name == "uschange" {
+                assert_eq!(&days.values()[..3], &[0, 90, 181]);
+            }
+        }
+        let column = |name| {
+            batch
+                .column_by_name(name)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .unwrap()
+        };
+        assert_eq!(column("y").values().as_ref(), d.as_ref());
+        for (i, name) in d.predictor_names.iter().enumerate() {
+            assert_eq!(column(name).value(1), d.predictors[1][i]);
+        }
+    }
+}
+
+#[cfg(feature = "polars")]
+#[test]
+fn polars_table_contains_dates_target_and_predictors() {
+    use polars::prelude::{DataType, TimeUnit};
+    for d in datasets::list() {
+        let frame = d.to_polars().unwrap();
+        assert_eq!(frame.shape(), (d.len(), d.predictor_names.len() + 2));
+        let date = frame.column("date").unwrap();
+        let expected = if d.frequency == Frequency::HalfHourly {
+            DataType::Datetime(TimeUnit::Milliseconds, None)
+        } else {
+            DataType::Date
+        };
+        assert_eq!(date.dtype(), &expected);
+        assert_eq!(date.null_count(), 0);
+        assert_eq!(frame.column("y").unwrap().f64().unwrap().get(0), Some(d[0]));
+        for (i, name) in d.predictor_names.iter().enumerate() {
+            assert_eq!(
+                frame.column(name).unwrap().f64().unwrap().get(1),
+                Some(d.predictors[1][i])
+            );
+        }
+    }
+}
+
+#[test]
+fn split_preserves_calendar_and_predictors() {
+    for data in datasets::list() {
+        let (train, test) = data.train_test_split(5).unwrap();
+        assert_eq!(
+            train.dates_for(train.len(), 5).unwrap(),
+            test.dates_for(0, 5).unwrap()
+        );
+        assert_eq!(&data[data.len() - 5..], test.as_ref());
+        assert_eq!(train.period, data.period);
+        assert!(train.train_test_split(0).is_err());
+    }
+    let data = datasets::uschange();
+    let cols = data.predictor_columns(&["Savings", "Income"]).unwrap();
+    assert_eq!(cols[0].1[0], data.predictors[0][2]);
+    assert!(data.predictor_columns(&["y"]).is_err());
+    let custom =
+        Dataset::from_values(vec![1.; 36], "2024-01", Frequency::Monthly, Some(12)).unwrap();
+    assert_eq!(custom.slice(12..24).unwrap().start, "2025-01");
+    assert_eq!(custom.stl().unwrap().trend.len(), 36);
+    assert!(datasets::gasoline().stl().is_err());
+}
+
+#[cfg(all(feature = "arrow", feature = "polars"))]
+#[test]
+fn table_exports_for_other_layouts() {
+    use gannet::datasets::DatasetTable;
+    assert_eq!(datasets::tourism().to_polars().unwrap().height(), 304 * 80);
+    assert_eq!(datasets::cbf(2, 7).to_arrow().unwrap().num_rows(), 6 * 128);
+    let data = datasets::old_faithful();
+    assert_eq!(data.to_polars().unwrap().height(), data.values.len());
+    let (train, test) = datasets::air_passengers().train_test_split(12).unwrap();
+    let model = gannet::seasonal_naive(&train, train.seasonal_period().unwrap()).unwrap();
+    let pred = train.forecast(&model, 12, 0.05).unwrap();
+    assert_eq!(pred.dates, test.dates_for(0, 12).unwrap());
+    assert_eq!(pred.to_arrow().unwrap().num_rows(), 12);
+}
+
+#[cfg(feature = "models")]
+#[test]
+fn dated_lag_predictors_and_plot() {
+    let (train, mut test) = datasets::uschange().train_test_split(4).unwrap();
+    let opts = gannet::LagRegressionOpts::new(&[1, 4]);
+    let first = train.lag_forecast(&test, None, opts.clone(), 0.05).unwrap();
+    test.values.fill(f64::NAN);
+    let second = train
+        .lag_forecast(&test, Some(train.predictor_names), opts, 0.05)
+        .unwrap();
+    assert_eq!(first.forecast.mean, second.forecast.mean);
+    assert!(test.plot_svg().unwrap().contains("4 missing"));
+}

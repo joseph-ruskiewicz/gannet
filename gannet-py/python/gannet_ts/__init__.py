@@ -18,9 +18,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
+from ._common import dated as _dated_forecast, training_columns as _training_columns, future_columns as _future_columns
+from ._calendar import resolve_period
 from numpy.typing import ArrayLike
 
-from gannet_ts import _internal, _spec
+from gannet_ts import _internal, _spec, datasets
 from gannet_ts._numeric import (
     mean,
     median,
@@ -46,7 +48,6 @@ from gannet_ts._numeric import (
     irfft,
     rfftfreq,
 )
-from gannet_ts._internal import CatchWorkspace
 from gannet_ts._common import Decomposition, Forecast, _flat, _matrix, _predictors, _series
 from gannet_ts._features import LagMatrix, fourier_terms, lag_matrix, linear_trend, seasonal_dummies
 from gannet_ts._metrics import (
@@ -179,7 +180,9 @@ from gannet_ts._workflows import (
 
 __version__: str = _internal.__version__
 
+
 __all__ = [
+    "datasets",
     "CatchWorkspace",
     "mean",
     "median",
@@ -498,6 +501,7 @@ class LagRegression:
         """Each coefficient by term name."""
         return dict(zip(self.terms, self.regression.coefficients.tolist()))
 
+    @_dated_forecast
     def forecast(
         self,
         steps: int | None = None,
@@ -514,6 +518,7 @@ class LagRegression:
         steps.
         """
         future_predictors = _predictors(future_predictors, exog_future, future=True)
+        future_predictors = _future_columns(self, future_predictors)
         n_predictors = self._model.n_predictors()
         if n_predictors == 0:
             if future_predictors is not None:
@@ -565,6 +570,8 @@ def lag_regression(
     ``predictors`` holds outside regressors, one row per observation.
     Forecasting then needs their future values.
     """
+    calendar = getattr(y, "_calendar", None)
+    predictors, names = _training_columns(y, predictors)
     y = _series(y)
     terms = _lag_terms(lags, rolling_means, trend, seasonal_dummies, fourier, ridge, lasso, fit_intercept)
     predictors = _predictors(predictors, exog)
@@ -584,6 +591,10 @@ def lag_regression(
         past.shape[1],
     )
     result = LagRegression(model, len(y))
+    result._calendar = calendar
+    result._predictor_names = names
+    if names:
+        result.terms = [names[int(k[10:])] if k.startswith("predictor_") else k for k in result.terms]
     if exog is not None:
         # Preserve coefficient keys for callers using the legacy keyword.
         result.terms = [name.replace("predictor_", "exog_") for name in result.terms]
@@ -635,7 +646,7 @@ def auto_arima_forecast(
     y: ArrayLike,
     steps: int,
     *,
-    period: int = 0,
+    period: int | None = None,
     level: float = 95.0,
     max_p: int | None = None,
     max_d: int | None = None,
@@ -650,7 +661,7 @@ def auto_arima_forecast(
     """Pick an ARIMA model by stepwise search and forecast ``steps`` ahead.
 
     ``period`` is the length of the seasonal cycle (12 for monthly data
-    with a yearly pattern). Leave it at 0 for a non-seasonal model.
+    with a yearly pattern). Datasets supply their period by default. Pass 0 for a non-seasonal model.
     ``level`` is the coverage of the prediction interval, in percent.
     """
     return forecast(
@@ -672,17 +683,17 @@ def auto_arima_forecast(
 
 
 def seasonal_naive_forecast(
-    y: ArrayLike, steps: int, *, period: int, level: float = 95.0
+    y: ArrayLike, steps: int, *, period: int | None = None, level: float = 95.0
 ) -> Forecast:
     """Forecast by repeating the last season. The baseline to beat."""
     return Forecast(
-        *_internal.seasonal_naive_forecast(_series(y), period, steps, level)
-    )
+        *_internal.seasonal_naive_forecast(_series(y), resolve_period(y, period, cycles=1), steps, level)
+    )._dated(y)
 
 
 def stl(
     y: ArrayLike,
-    period: int,
+    period: int | None = None,
     *,
     seasonal_window: int | str | None = None,
     trend_window: int | None = None,
@@ -694,11 +705,11 @@ def stl(
     low_pass_jump: int | None = None,
     missing: str = "error",
 ) -> Decomposition:
-    """STL decomposition into trend, seasonal, and residual."""
+    """STL decomposition. Omit period to use a dataset’s fixed seasonal cycle."""
     return Decomposition(
         *_internal.stl(
             _series(y),
-            period,
+            resolve_period(y, period, cycles=2),
             json.dumps(
                 _spec.stl_settings(
                     seasonal_window=seasonal_window,
@@ -751,10 +762,10 @@ def detect_period(y: ArrayLike, *, max_period: int | None = None) -> int | None:
     return _internal.detect_period(_series(y), max_period)
 
 
-def ocsb(y: ArrayLike, period: int) -> OcsbResult:
+def ocsb(y: ArrayLike, period: int | None = None) -> OcsbResult:
     """OCSB test. The null hypothesis is a seasonal unit root, so
     ``seasonal_unit_root`` true means take a seasonal difference."""
-    return OcsbResult(*_internal.ocsb(_series(y), period))
+    return OcsbResult(*_internal.ocsb(_series(y), resolve_period(y, period)))
 
 
 # ---- Distances and clustering ---------------------------------------------
@@ -1163,16 +1174,17 @@ def adjusted_rand_index(a, b) -> float:
 
 
 def anomaly_scores(
-    y: ArrayLike, *, method: str = "hampel", window: int = 7, period: int = 0
+    y: ArrayLike, *, method: str = "hampel", window: int = 7, period: int | None = None
 ) -> np.ndarray:
     """Offline absolute deviations for hampel, zscore, mad, or robust stl residuals."""
     from gannet_ts._transforms import _apply
 
+    period = resolve_period(y, period, optional=method != "stl")
     return _apply(y, _spec.anomaly(method, window, period))
 
 
 def detect_anomalies(
-    y: ArrayLike, *, method: str = "hampel", window: int = 7, period: int = 0,
+    y: ArrayLike, *, method: str = "hampel", window: int = 7, period: int | None = None,
     threshold: float = 3.0,
 ) -> np.ndarray:
     """Boolean mask of scores strictly above the threshold."""
@@ -1215,7 +1227,7 @@ def dtw_knn(series, labels, *, k: int = 1, window: int | None = None, weights: s
     return DtwKnn(series, labels, k=k, window=window, weights=weights)
 
 
-def auto_ets_forecast(y: ArrayLike, steps: int, *, period: int = 0, level: float = 95.) -> Forecast:
+def auto_ets_forecast(y: ArrayLike, steps: int, *, period: int | None = None, level: float = 95.) -> Forecast:
     """Select an exponential smoothing model by AICc and forecast."""
     return forecast(y, steps, "auto_ets", period=period, level=level)
 
@@ -1228,3 +1240,14 @@ def direct_forecast(y: ArrayLike, steps: int, *, lags: Iterable[int], ridge: flo
 def multi_output_forecast(y: ArrayLike, steps: int, *, lags: Iterable[int], ridge: float = 0., level: float = 95.) -> Forecast:
     """Fit a matrix of future targets on a shared set of observed lag rows."""
     return forecast(y, steps, "multi_output", horizon=steps, lags=lags, ridge=ridge, level=level)
+
+
+class CatchWorkspace:
+    """Reuse the native catch22 workspace across one-dimensional series."""
+
+    def __init__(self) -> None:
+        self._workspace = _internal.CatchWorkspace()
+
+    def compute(self, y: ArrayLike, extended: bool = False, parallel: bool = False) -> np.ndarray:
+        """Compute catch22 or, with extended=True, catch24."""
+        return self._workspace.compute(_series(y), extended, parallel)

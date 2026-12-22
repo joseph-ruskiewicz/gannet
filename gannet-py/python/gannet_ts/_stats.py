@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 import numpy as np
+from ._calendar import resolve_period
 from numpy.typing import ArrayLike
 
 from gannet_ts import _internal, _spec
@@ -149,7 +150,7 @@ class MstlDecomposition:
     residual: np.ndarray
 
 
-def seasonal_decompose(y: ArrayLike, period: int, *, mode: str = "additive", missing: str = "error") -> Decomposition:
+def seasonal_decompose(y: ArrayLike, period: int | None = None, *, mode: str = "additive", missing: str = "error") -> Decomposition:
     """Classical decomposition by moving averages. Matches statsmodels'
     ``seasonal_decompose``.
 
@@ -157,7 +158,7 @@ def seasonal_decompose(y: ArrayLike, period: int, *, mode: str = "additive", mis
     ``period // 2`` values, where the moving average has no full
     window. ``mode`` is ``"additive"`` or ``"multiplicative"``.
     """
-    return Decomposition(*_internal.seasonal_decompose(_series(y), period, mode, missing))
+    return Decomposition(*_internal.seasonal_decompose(_series(y), resolve_period(y, period, cycles=2), mode, missing))
 
 
 def mstl(
@@ -282,14 +283,14 @@ def ndiffs(y: ArrayLike, *, max_d: int = 2) -> int:
     return _run("ndiffs", y, max_d=int(max_d))["value"]
 
 
-def nsdiffs(y: ArrayLike, period: int, *, max_d: int = 1, test: str = "strength") -> int:
+def nsdiffs(y: ArrayLike, period: int | None = None, *, max_d: int = 1, test: str = "strength") -> int:
     """How many seasonal differences to take, up to ``max_d``.
 
     ``test`` is ``"strength"`` (difference while the seasonal strength
     is above 0.64), ``"ocsb"``, or ``"ch"`` (Canova-Hansen), as in R's
     ``nsdiffs``.
     """
-    return _run("nsdiffs", y, period=int(period), max_d=int(max_d), method=test)["value"]
+    return _run("nsdiffs", y, period=resolve_period(y, period), max_d=int(max_d), method=test)["value"]
 
 
 # ---- residual checks -------------------------------------------------------
@@ -462,34 +463,34 @@ class PeriodCandidate:
     acf: float
 
 
-def seasonal_strength(y: ArrayLike, period: int) -> float:
+def seasonal_strength(y: ArrayLike, period: int | None = None) -> float:
     """How much of the detrended variance the seasonal pattern
     explains, from 0 to 1. Above 0.64 is the usual cue to take a
     seasonal difference."""
-    return _run("seasonal_strength", y, period=int(period))["value"]
+    return _run("seasonal_strength", y, period=resolve_period(y, period))["value"]
 
 
-def qs_test(y: ArrayLike, period: int) -> SeasonalityResult:
+def qs_test(y: ArrayLike, period: int | None = None) -> SeasonalityResult:
     """QS test: autocorrelation at the first two seasonal lags."""
-    return SeasonalityResult(**_run("qs_test", y, period=int(period)))
+    return SeasonalityResult(**_run("qs_test", y, period=resolve_period(y, period)))
 
 
-def friedman_test(y: ArrayLike, period: int) -> SeasonalityResult:
+def friedman_test(y: ArrayLike, period: int | None = None) -> SeasonalityResult:
     """Friedman test: do the ranks within each cycle depend on the
     phase?"""
-    return SeasonalityResult(**_run("friedman_test", y, period=int(period)))
+    return SeasonalityResult(**_run("friedman_test", y, period=resolve_period(y, period)))
 
 
-def kruskal_wallis_test(y: ArrayLike, period: int) -> SeasonalityResult:
+def kruskal_wallis_test(y: ArrayLike, period: int | None = None) -> SeasonalityResult:
     """Kruskal-Wallis test: do the phases of the cycle differ in
     level?"""
-    return SeasonalityResult(**_run("kruskal_wallis_test", y, period=int(period)))
+    return SeasonalityResult(**_run("kruskal_wallis_test", y, period=resolve_period(y, period)))
 
 
-def canova_hansen(y: ArrayLike, period: int) -> CanovaHansenResult:
+def canova_hansen(y: ArrayLike, period: int | None = None) -> CanovaHansenResult:
     """Canova-Hansen test for a seasonal pattern that drifts over
     time."""
-    return CanovaHansenResult(**_run("canova_hansen", y, period=int(period)))
+    return CanovaHansenResult(**_run("canova_hansen", y, period=resolve_period(y, period)))
 
 
 def find_periods(y: ArrayLike, *, max_period: int | None = None) -> list[PeriodCandidate]:

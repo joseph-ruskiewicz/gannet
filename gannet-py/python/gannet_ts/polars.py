@@ -39,11 +39,17 @@ and return a cluster label for each row. :func:`dtw`, :func:`soft_dtw`,
 and :func:`sbd` compare the series in two such columns row by row.
 
 Install with ``pip install "gannet-ts[polars]"``.
+
+    import gannet_ts.polars as gp
+
+    df = gp.datasets.air_passengers()
+    result = df.select(gp.sma("y", 12).alias("moving_average"))
 """
 
 from __future__ import annotations
 
 import json
+import sys
 
 import math
 from collections.abc import Iterable, Mapping
@@ -54,10 +60,15 @@ import polars as pl
 from polars.plugins import register_plugin_function
 
 from gannet_ts import DtwKnn, _spec
+from gannet_ts.datasets import polars as datasets
 from gannet_ts._spec import Model, ModelLike
 from gannet_ts._workflows import Conformal, Ensemble, GridSearch, ModelSearch, Pipeline
 
+# Both dotted import paths refer to the same loaders.
+sys.modules[__name__ + ".datasets"] = datasets
+
 __all__ = [
+    "datasets",
     "lag_matrix", "catch22_batch",
     "regression_fitted",
     "regression_residuals",

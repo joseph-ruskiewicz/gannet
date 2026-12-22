@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import wraps
+from ._tables import Tables
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -12,12 +14,41 @@ Array = NDArray[np.float64]
 
 
 @dataclass(frozen=True)
-class Forecast:
+class Forecast(Tables):
     """Point forecasts with a prediction interval, one entry per step."""
 
     mean: np.ndarray
     lower: np.ndarray
     upper: np.ndarray
+    dates: np.ndarray | None = None
+
+    def to_numpy(self, *, copy=False):
+        """Return point forecasts in horizon order."""
+        return self.mean.copy() if copy else self.mean
+
+    def _columns(self):
+        axis = (
+            {"date": self.dates}
+            if self.dates is not None
+            else {"step": np.arange(1, len(self.mean) + 1)}
+        )
+        return dict(axis, mean=self.mean, lower=self.lower, upper=self.upper)
+
+    def _dated(self, source):
+        calendar = getattr(source, "_calendar", None)
+        if calendar is None:
+            return self
+        return replace(self, dates=calendar.dates(calendar.length, len(self.mean)))
+
+
+def dated(method):
+    """Carry the training calendar through native and composed model forecasts."""
+
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        return method(self, *args, **kwargs)._dated(self)
+
+    return wrapped
 
 
 @dataclass(frozen=True)
@@ -66,3 +97,56 @@ def _predictors(
         raise TypeError(f"pass only one of {new} and {old}")
     warnings.warn(f"{old} is deprecated. Use {new} instead.", DeprecationWarning, stacklevel=3)
     return legacy
+
+
+def training_columns(y, selection):
+    """Resolve an explicit request for dataset columns, preserving matrix inputs."""
+    if isinstance(selection, str):
+        names = getattr(y, "predictor_names", ()) if selection == "auto" else (selection,)
+    elif (
+        isinstance(selection, (list, tuple))
+        and selection
+        and all(isinstance(k, str) for k in selection)
+    ):
+        names = tuple(selection)
+    else:
+        return selection, ()
+    if not names or not getattr(y, "predictor_names", ()):
+        raise ValueError(
+            "This series has no named predictors. Pass a numeric matrix or use a dataset with predictor columns."
+        )
+    return y.predictor_matrix(names), names
+
+
+def future_columns(fit, future):
+    """Use training order and reject a misaligned dated holdout."""
+    names = getattr(fit, "_predictor_names", ())
+    if hasattr(future, "predictor_matrix"):
+        if not names:
+            raise ValueError("Fit with named predictors before passing a future dataset.")
+        calendar = getattr(fit, "_calendar", None)
+        if calendar and (
+            future.frequency != calendar.frequency
+            or future.start != calendar.start_at(calendar.length)
+        ):
+            raise ValueError(
+                f"Future predictors must start at {calendar.start_at(calendar.length)} and use {calendar.frequency} observations."
+            )
+        return future.predictor_matrix(names)
+    if names and future is None:
+        raise ValueError(
+            f"Supply future_predictors with one row per step for {', '.join(names)}. Gannet cannot infer future measurements."
+        )
+    if names and (isinstance(future, dict) or hasattr(future, "columns")):
+        available = getattr(future, "column_names", getattr(future, "columns", future))
+        if not all(k in available for k in names):
+            raise ValueError(f"Future predictors must include {', '.join(names)}.")
+        calendar = getattr(fit, "_calendar", None)
+        if calendar and "date" in available:
+            supplied = np.asarray(future["date"]).astype("datetime64[us]")
+            if not np.array_equal(supplied, calendar.dates(calendar.length, len(supplied))):
+                raise ValueError(
+                    "Future predictor dates must follow the training calendar in order."
+                )
+        return np.column_stack([np.asarray(future[k]) for k in names])
+    return future
