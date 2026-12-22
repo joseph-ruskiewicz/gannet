@@ -51,6 +51,10 @@
     "group": "Forecasting",
     "label": "Regression"
   },
+  "classification": {
+    "group": "Classification",
+    "label": "Time-series classification"
+  },
   "clustering": {
     "group": "Clustering",
     "label": "k-means, k-Shape, and k-medoids"

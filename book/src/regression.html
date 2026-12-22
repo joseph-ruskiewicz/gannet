@@ -198,3 +198,57 @@ let fit = linear_regression(&amp;m.target, &amp;columns, RegressionOpts::new())?
 <p>The first <code>max(lags)</code> observations have no complete history and are
 dropped. <code>m.start</code> is the index of the first row kept.</p>
 <p>For a dated holdout with economic data, see <a href="./datasets.html#named-predictors">selecting predictors by name</a>.</p>
+<h2 id="reduction"><a class="header" href="#reduction">Forecast with a scikit-learn regressor</a></h2>
+<p>Install <code>gannet-ts[sklearn]</code> for these Python examples. Each training row contains lagged observations. A recursive model feeds its predictions back into the next lag window. A direct model fits one estimator per lead. A multi-output model fits one estimator to all leads together and requires a regressor that accepts a matrix of targets.</p>
+<pre><code class="language-python">import gannet_ts as gt
+from gannet_ts import datasets as gd
+from sklearn.linear_model import Ridge
+
+beer = gd.ausbeer()
+model = gt.make_reduction(Ridge(), lags=8, strategy="direct", horizon=4)
+ranking = gt.compare_models(beer, [model, "naive"], initial_train=120, horizon=4)
+print(ranking.leaderboard)
+print(ranking.forecast(4).mean)</code></pre>
+<h3 id="global"><a class="header" href="#global">Share a model across series</a></h3>
+<p>Each row represents a separate time series. Gannet builds lagged examples within each row before pooling them. Here the last four quarters of every region and travel purpose are held out. Forecasts follow the original row order. For series of different lengths, pass a list of arrays.</p>
+<pre><code class="language-python">import numpy as np
+import gannet_ts as gt
+from gannet_ts import datasets as gd
+from sklearn.linear_model import Ridge
+
+panel = gd.tourism().values
+model = gt.make_reduction(Ridge(), lags=8)
+shared = gt.fit_global(panel[:, :-4], model)
+prediction = shared.forecast(4).mean
+print(prediction.shape, np.mean(np.abs(panel[:, -4:] - prediction)))</code></pre>
+<h3 id="bootstrap"><a class="header" href="#bootstrap">Bootstrap prediction intervals</a></h3>
+<p>Fit on successive training windows and store the signed errors from each held-out forecast. Each draw adds one entire error path to the final forecast. This preserves dependence between leads. Check coverage on later observations because past errors may stop representing future uncertainty.</p>
+<pre><code class="language-python">import gannet_ts as gt
+from gannet_ts import datasets as gd
+
+seasonal = gt.Model("seasonal_naive", period=4)
+model = gt.Bootstrap(seasonal, initial_train=80, horizon=4, n_samples=2000, seed=7)
+fit = gt.fit(gd.ausbeer(), model)
+print(fit.forecast(4, level=90))
+print(fit.sample(4).shape)</code></pre>
+<h3 id="dtw-regression"><a class="header" href="#dtw-regression">Predict a number from a whole series</a></h3>
+<p>Each row below holds the first 18 hours of electricity demand. The target is average demand over the remaining six hours. DTW finds similar days even when their peaks occur at slightly different times.</p>
+<pre><code class="language-python">import gannet_ts as gt
+from gannet_ts import datasets as gd
+
+days = gd.elecdemand().to_numpy().reshape(-1, 48)
+fit = gt.dtw_knn_regression(days[:120, :36], days[:120, 36:].mean(axis=1), k=3)
+print(fit.predict(days[120:125, :36]))</code></pre>
+<h3 id="saved-models"><a class="header" href="#saved-models">Save and restore a fitted model</a></h3>
+<p>Use a matching Gannet version and compatible dependencies. Files may include training observations. Only load files you trust. Python pickle can execute code during loading. The checksum detects corruption but cannot establish who created a file.</p>
+<pre><code class="language-python">from pathlib import Path
+from tempfile import TemporaryDirectory
+import gannet_ts as gt
+from gannet_ts import datasets as gd
+
+fit = gt.fit(gd.ausbeer(), "seasonal_naive", period=4)
+with TemporaryDirectory() as folder:
+    path = Path(folder) / "beer.gnt"
+    gt.save_model(fit, path)
+    restored = gt.load_model(path, trusted=True)
+    print(restored.forecast(4).mean)</code></pre>

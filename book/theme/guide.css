@@ -1040,6 +1040,18 @@ body:has(dialog[open]) {
   margin-top: 6px;
 }
 
+#classification-summary {
+  margin: 12px 0;
+  font-variant-numeric: tabular-nums;
+}
+#classification-summary .current-model {
+  color: var(--blue);
+  font-weight: 600;
+}
+#classification-summary [hidden] {
+  display: none;
+}
+
 /* Each cluster shares the fitted model's scale and member order. */
 .cluster-heading {
   display: flex;

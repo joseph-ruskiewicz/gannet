@@ -239,6 +239,11 @@ import gannet_ts.polars as gp
                 ),
             ),
         },
+        "classification": {
+            "dtw-knn": chart("classification", "DTW-1NN"),
+            "catch22-forest": chart("classification", "Catch22"),
+            "minirocket": chart("classification", "MiniROCKET"),
+        },
         "clustering": cluster_examples.inline(chart),
         "catch22": {
             "compute-the-whole-vector": chart("catch22", "catch22"),

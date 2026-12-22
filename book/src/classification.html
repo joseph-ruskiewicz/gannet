@@ -1,0 +1,44 @@
+<h1 id="time-series-classification"><a class="header" href="#time-series-classification">Time-series classification</a></h1>
+<p class="intro">Predict one label for a whole signal. Choose GunPoint, ECG200 or ArrowHead to compare all three classifiers on real UCR data. The panels group test signals by predicted class. Select a signal to see how each model classified it.</p>
+<h2 id="read-the-predictions"><a class="header" href="#read-the-predictions">Read the predictions</a></h2>
+<p>Open <a href="./classification.html?example=DTW-1NN&amp;dataset=GunPoint">GunPoint with DTW-1NN</a>. Select S17 in the predicted class 2 panel. Its true class is 1. DTW-1NN and Catch22 both predict class 2, while MiniROCKET gets it right. Switch to MiniROCKET and follow S17 to the class 1 panel. The thick line is the mean of the signals in that panel.</p>
+<h2 id="ucr"><a class="header" href="#ucr">Compare the UCR datasets</a></h2>
+<p>Each row below uses the original training and test splits. The columns show the number of correct predictions on the full test set. Catch22 and MiniROCKET use seed 42. The <a href="./benchmarks.html#classification">benchmark averages</a> include two more seeds.</p>
+<div class="table-wrapper"><table><thead><tr><th>Open in explorer</th><th>Train</th><th>Test</th><th>DTW-1NN</th><th>Catch22</th><th>MiniROCKET</th><th>Download</th></tr></thead><tbody>
+<tr><td><a href="./classification.html?dataset=GunPoint&amp;example=DTW-1NN">GunPoint</a></td><td>50</td><td>150</td><td>136</td><td>143</td><td>149</td><td><a href="./ucr/GunPoint.tsv" download>GunPoint.tsv</a></td></tr>
+<tr><td><a href="./classification.html?dataset=ECG200&amp;example=Catch22">ECG200</a></td><td>100</td><td>100</td><td>77</td><td>82</td><td>92</td><td><a href="./ucr/ECG200.tsv" download>ECG200.tsv</a></td></tr>
+<tr><td><a href="./classification.html?dataset=ArrowHead&amp;example=MiniROCKET">ArrowHead</a></td><td>36</td><td>175</td><td>123</td><td>133</td><td>153</td><td><a href="./ucr/ArrowHead.tsv" download>ArrowHead.tsv</a></td></tr>
+</tbody></table></div>
+<p>GunPoint tracks horizontal hand movement during two gestures. ECG200 records one heartbeat per row. ArrowHead represents the outline of a projectile point as a sequence of angles. On ArrowHead, try S07 in MiniROCKET’s class 0 panel. All three models give different answers.</p>
+<p>To run the explorer code, download the matching TSV into your working directory or run from the repository root. The first column contains the class ID. The remaining columns contain the samples in order. Training rows come first. The code uses IDs starting at zero. The explorer shows the original labels, in ID order: 1 and 2 for GunPoint, −1 and 1 for ECG200, and 0, 1 and 2 for ArrowHead.</p>
+<p>The TSML Archive Maintainers distribute <a href="https://doi.org/10.5281/zenodo.11191244">GunPoint</a>, <a href="https://doi.org/10.5281/zenodo.11186675">ECG200</a> and <a href="https://doi.org/10.5281/zenodo.11185163">ArrowHead</a> under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. We combined the splits into one file per dataset and recoded the labels.</p>
+<h2 id="simulated-shapes"><a class="header" href="#simulated-shapes">Compare simulated shapes</a></h2>
+<p>Start with <a href="./classification.html?example=Catch22&amp;dataset=cbf_13">Catch22 and seed 13</a>. In the predicted funnel panel, select S02. Its raised plateau makes it a cylinder, but the forest called it a funnel. Switch to DTW-1NN and find S02 in the cylinder panel. The signal stays the same. Each model uses different evidence to assign its label.</p>
+<p>The generator adds noise and varies the start, duration and height of a raised stretch. A <strong>cylinder</strong> holds its height, a <strong>bell</strong> rises gradually and a <strong>funnel</strong> slopes down. The counts above each panel show the true shapes. The mean line helps you inspect the group after prediction.</p>
+<h2 id="prepare-the-data"><a class="header" href="#prepare-the-data">Prepare the data</a></h2>
+<p>In the simulated examples, each row of <code>x</code> contains 128 samples in time order. The matching entry in <code>y</code> is 0 for cylinder, 1 for bell or 2 for funnel. The first argument to <code>cbf</code> counts signals per class. We train on 12 signals with seed 42 and test on 15 new signals with seed 13. Choose seed 7 in the explorer to change only the test set.</p>
+<p>For your own data, keep one label per training row. If several windows come from the same person or recording, keep them together when splitting the data. Otherwise a model can see nearly identical signals during training and testing. For data without labels, try <a href="./clustering.html">clustering</a>.</p>
+<p>The Rust examples use the default features plus <code>datasets</code> for the generator. Enable <code>polars</code> for Rust + Polars. For Python, install <code>gannet-ts</code> or <code>gannet-ts[polars]</code>. Each example below runs independently with test seed 13.</p>
+<h2 id="dtw-knn"><a class="header" href="#dtw-knn">DTW-1NN for shifts in time</a></h2>
+<p>A bell can start late or rise slowly. <a href="./distances.html">Dynamic time warping</a> aligns the two signals before measuring their distance. With one neighbor, the closest training signal supplies the label. This works with unequal lengths. Prediction costs grow with the number and length of training signals.</p>
+<div data-example="dtw-knn"></div>
+<p>Try three neighbors to vote across several signals. Use <code>weights="distance"</code> in Python or pass <code>true</code> as the final Rust argument to give closer matches more weight. Set <code>window</code> to limit how far the alignment can shift.</p>
+<h2 id="catch22-forest"><a class="header" href="#catch22-forest">Catch22 with a random forest</a></h2>
+<p><a href="./catch22.html">Catch22</a> describes each signal with 22 statistics, including how strongly nearby observations resemble each other. The forest learns splits on these numbers. Signals can have different lengths. Gannet replaces undefined statistics with zero, which matters for short or constant inputs.</p>
+<div data-example="catch22-forest"></div>
+<p>The example fits 100 trees. Seed 0 controls the forest’s sampling independently of the seeds that generate the signals. Each tree returns class frequencies from the leaf reached by the query. The forest averages those frequencies.</p>
+<h2 id="minirocket"><a class="header" href="#minirocket">MiniROCKET with ridge classification</a></h2>
+<p>MiniROCKET slides short filters across each signal at different spacings. A feature records how often a filter response exceeds a learned threshold. The model learns thresholds and scaling on the training rows, then fits a ridge classifier. All rows must have the same length and at least nine samples.</p>
+<div data-example="minirocket"></div>
+<p>The 10,000-feature request produces 9,996 features because MiniROCKET uses multiples of 84. Larger positive values of <code>alpha</code> shrink the ridge weights more. Choose settings on validation data before evaluating the final test set.</p>
+<h2 id="check-accuracy"><a class="header" href="#check-accuracy">Check accuracy and inspect mistakes</a></h2>
+<p>Append this to any simulated example in the Python tab. For a UCR example, replace <code>test.y</code> with <code>test_y</code>. The signal IDs start at one to match the chart.</p>
+<pre><code class="language-python">import numpy as np
+
+wrong = np.flatnonzero(np.asarray(result) != test.y)
+print(f"{len(result) - len(wrong)} of {len(result)} correct")
+for i in wrong:
+    print(f"S{i + 1:02d} actual {test.y[i]}, predicted {result[i]}")
+</code></pre>
+<p>On seed 13, DTW-1NN gets 15 of 15 correct, Catch22 gets 12 and MiniROCKET gets 14. On seed 7 the same models get 15, 14 and 15. A single mistake changes accuracy by 6.7 percentage points on this small test set. See the <a href="./benchmarks.html#classification">30-dataset UCR comparison</a> for accuracy and runtime across a wider range of signals.</p>
+<p>For a closer look, call <code>model.predict_proba(test.x)</code> in Python or <code>model.predict_proba(&amp;test.x[0])?</code> in Rust. Columns follow <code>model.classes</code> in Python and <code>model.classes()</code> in Rust. DTW returns neighbor votes, Catch22 returns averaged leaf frequencies and MiniROCKET applies softmax to ridge scores. Treat these as relative scores. A score of 0.9 doesn’t guarantee 90% accuracy.</p>

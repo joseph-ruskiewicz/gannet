@@ -8,7 +8,7 @@ MODULES = {
     "gannet": """
         AnomalyMethod ArimaMethod ArimaOpts AutoArimaOpts AutoHoltWintersOpts BoxCox
         ChangeMethod CrostonOpts CrostonVariant DecomposeMode Deseasonalizer Detrender
-        Differencer DtwKnn Forecaster HoltWintersOpts KMeansOpts KMedoidsInit KMedoidsOpts
+        Catch22Classifier MiniRocketClassifier Differencer DtwKnn Forecaster HoltWintersOpts KMeansOpts KMedoidsInit KMedoidsOpts
         KShapeOpts LagRegressionOpts Lambda MinMaxScaler Missing MstlOpts OutputDistribution
         QuantileTransformer RegressionOpts RobustScaler SeasonalDecomposeOpts
         SeasonalDifferencer SeasonalWindow StandardScaler StlOpts Strategy ThetaOpts YeoJohnson

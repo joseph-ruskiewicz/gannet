@@ -25,6 +25,11 @@ pip install gannet-ts            # NumPy functions
 pip install "gannet-ts[polars]"  # plus Polars expressions
 ```
 
+The [Python examples](gannet-py/README.md#regression-forecasting-and-saved-models)
+cover scikit-learn forecasting, pooled series, bootstrap intervals, DTW regression
+and saved fits. See the [0.1.5 development benchmarks](benchmarks/release_015/README.md)
+for accuracy, timings and reference implementations.
+
 ## Quick start
 
 Building this checkout requires Rust 1.88 or newer. The `polars` and
@@ -43,6 +48,7 @@ Everything ships in one crate, and Cargo features choose the parts:
 | Feature | Default | Module | What it adds |
 | --- | --- | --- | --- |
 | `models` | yes | `gannet::models` | ARIMA, Holt-Winters, Theta, STL forecasting, baselines, linear regression, clustering |
+| `neural` | no | `gannet::models::neural` | Train DLinear and N-BEATS on CPU with Burn. Enables `models`. [PyTorch comparison](benchmarks/neural/README.md) |
 | `catch22` | yes | `gannet::transforms::features::catch22` | The catch22 / catch24 feature set. Pulls in `realfft`. |
 | `spectral` | yes | `gannet::stats` | Periodogram, Welch PSD, and FFT helpers. Pulls in `realfft`. |
 | `arrow` | no | `gannet::arrow_compat` | Apache Arrow adapters. Turns on `models`. |
@@ -188,6 +194,31 @@ cargo run --no-default-features --features polars-lazy --example polars_time
 With default features enabled, `cargo run --features datasets --example holt_winters`
 includes both `models` and `datasets`. The `bench_*` examples reproduce the
 benchmarks below.
+
+### Time-series classification
+
+With default features, fit one label per univariate series. Both classifiers
+return labels in the original encoding and expose sorted `classes()`.
+
+```rust
+use gannet::{Catch22Classifier, MiniRocketClassifier};
+
+let x: Vec<Vec<f64>> = (1..=12)
+    .map(|i| (0..64).map(|t| (t as f64 * 0.1 * i as f64).sin()).collect())
+    .collect();
+let labels = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1];
+let forest = Catch22Classifier::fit(&x, &labels, 100, 42).unwrap();
+let rocket = MiniRocketClassifier::fit(&x, &labels, 10_000, 1.0, 42).unwrap();
+let query: Vec<_> = (0..64).map(|t| (t as f64 * 0.35).sin()).collect();
+let label = forest.predict(&query).unwrap();
+let scores = rocket.predict_proba(&query).unwrap();
+```
+
+Catch22 uses a seeded random forest and accepts unequal lengths. It needs
+both `models` and `catch22`. MiniROCKET uses standardized features and
+one-vs-rest ridge regression. It needs `models` and equal lengths of at
+least nine. Its softmax scores are uncalibrated.
+See the [Python examples](gannet-py/README.md#feature-classifiers).
 
 ### Pattern matching and online forecasts
 
@@ -1166,6 +1197,25 @@ totalling about 250 MB on top of NumPy. `gannet_ts` covers them in
 15.9 MB (a 4.7 MB wheel), most of which is the Polars plugin runtime.
 A static Rust binary that runs ADF and KPSS is 0.49 MB; one that runs
 catch22 is 1.26 MB.
+
+### Time-series classification vs aeon
+
+MiniROCKET had the highest mean test accuracy in both libraries across
+30 UCR datasets. DTW-1NN matched aeon's accuracy on every dataset.
+
+| Classifier | Gannet accuracy | aeon accuracy | Total speedup | Gannet faster on |
+| --- | ---: | ---: | ---: | ---: |
+| DTW-1NN | 84.88% | 84.88% | 9.73× | 30 of 30 |
+| Catch22 + random forest | 84.19% | 84.05% | 6.70× | 30 of 30 |
+| MiniROCKET + ridge | 94.02% | 94.04% | 1.54× | 28 of 30 |
+
+We ran Gannet 0.1.5 and aeon 1.7.0 on one thread using the original
+train/test splits and three seeds. Accuracy gives each dataset equal weight.
+Total speedup divides aeon's total time by Gannet's, summing each dataset's
+median time to fit and predict the full test split after warm-up.
+
+See the [per-dataset results](benchmarks/classification/EXPANDED.md)
+and [reproduction instructions](benchmarks/classification/README.md).
 
 ### Clustering and distances vs tslearn, aeon, dtaidistance, kmedoids
 

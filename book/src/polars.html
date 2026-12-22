@@ -6,12 +6,6 @@
 df = gp.datasets.air_passengers()
 result = df.with_columns(gp.sma("y", 12).alias("moving_average"))
 </code></pre>
-<p>With Gannet 0.1.4, build the input frame from the series values instead.</p>
-<pre><code class="language-python">import polars as pl
-import gannet_ts.datasets as gd
-
-df = pl.DataFrame({"y": gd.air_passengers().values})
-</code></pre>
 <p>Enable <code>polars</code> and add the matching crate to use its types directly.</p>
 <pre><code class="language-toml">gannet = { version = "0.1", features = ["polars"] }
 polars = { version = "0.54", default-features = false }

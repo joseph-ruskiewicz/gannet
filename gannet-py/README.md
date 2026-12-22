@@ -172,6 +172,34 @@ penalty, in squared units of the observations. Increase the penalty
 for fewer changes. In Polars the positions refer to time order
 within each group when you supply `by`.
 
+### Feature classifiers
+
+```python
+import gannet_ts as gt
+from gannet_ts import datasets
+
+train = datasets.cbf(30, seed=9)
+test = datasets.cbf(6, seed=31)
+forest = gt.catch22_classifier(train.x, train.y, trees=100, seed=42)
+rocket = gt.minirocket_classifier(train.x, train.y, features=10000, alpha=1.0, seed=42)
+for model in (forest, rocket):
+    labels = model.predict(test.x)
+    scores = model.predict_proba(test.x)  # columns follow model.classes
+```
+
+Catch22 accepts unequal-length rows. Each tree trains on a bootstrap sample
+and considers four random features per split, trying more if all four are
+constant. Undefined statistics become zero. Scores average the class
+frequencies in the selected leaves.
+
+MiniROCKET requires the same length at training and prediction, with at
+least nine observations. It learns kernel biases and feature scaling from
+the training rows. The feature count rounds down to a multiple of 84.
+A positive `alpha` controls the one-vs-rest ridge penalty. Scores use
+softmax and aren't calibrated probabilities.
+
+Both classifiers support `gt.save_model` and `gt.load_model`.
+
 ### DTW nearest neighbors
 
 ```python
@@ -682,8 +710,8 @@ summing = np.vstack([np.ones(len(state)), np.unique(state)[:, None] == state,
 all_levels = ga.reconcile(panel.values[:, -4:], summing, method="bottom_up")
 ```
 
-MiniROCKET returns 9,996 features at the default budget. Fit a linear
-classifier using only the training features and labels. Matrix profile
+MiniROCKET returns 9,996 features at the default budget. Use
+`gt.minirocket_classifier` to fit the transform and ridge classifier together. Matrix profile
 computes an exact self-join with quadratic time and linear storage.
 The smallest distances identify similar windows. Large distances suggest
 unusual windows.
@@ -717,6 +745,44 @@ Optional dependencies are loaded on demand.
   `ga.chronos_forecast(y, 12, pipeline=model, level=80)` uses its trained
   quantiles. The point forecast in `.mean` is Bolt's median.
 
+
+### Regression forecasting and saved models
+
+Install the optional scikit-learn dependency with `pip install './gannet-py[sklearn]'` from the repository root.
+
+```python
+from sklearn.linear_model import Ridge
+import gannet_ts as gt
+from gannet_ts import datasets as gd
+
+beer = gd.ausbeer().values
+model = gt.make_reduction(Ridge(), lags=8, strategy="direct", horizon=4)
+fit = gt.fit(beer, gt.Bootstrap(model, initial_train=80, horizon=4, seed=7))
+print(fit.forecast(4, level=90))
+fit.save("beer.gnt")
+restored = gt.load_model("beer.gnt", trusted=True)
+
+panel = gd.tourism().values
+shared = gt.fit_global(panel[:, :-4], model)
+print(shared.forecast(4).mean.shape)  # (304, 4)
+
+days = gd.elecdemand().values.reshape(-1, 48)
+neighbors = gt.dtw_knn_regression(days[:120, :36], days[:120, 36:].mean(axis=1), k=3)
+print(neighbors.predict(days[120:125, :36]))
+```
+
+Recursive reductions feed predictions back as lags. Direct and multi-output
+reductions require a training horizon that covers the requested steps.
+Use reductions in pipelines, backtests and model comparisons. Bootstrap
+intervals resample whole forecast error paths. Check coverage on held-out data.
+
+`fit_global` pools a reduction across series of equal or unequal length.
+Pass `static_features` with one row per series to include fixed attributes.
+Outputs follow the input order.
+
+`gt.save_model(fit, path)` saves fitted forecasters and DTW neighbor models.
+Snapshots can contain training data and require a matching Gannet version
+and compatible dependencies. Only load trusted files. Pickle can execute code.
 
 ## In Polars
 

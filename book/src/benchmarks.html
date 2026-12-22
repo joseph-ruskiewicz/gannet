@@ -269,6 +269,24 @@ nulls (<code>sma</code>, <code>difference</code>) pay for building the null mask
 <li><strong><code>by=</code></strong> checks that the time column is in order with one pass. Only
 a column that is out of order gets sorted.</li>
 </ul>
+<h2 id="classification"><a class="header" href="#classification">Time-series classification against aeon</a></h2>
+<p>Try all three models in the <a href="./classification.html">time-series classification chapter</a>.</p>
+<p>MiniROCKET had the highest mean test accuracy in both libraries across 30 UCR datasets. DTW-1NN matched aeon’s accuracy on every dataset. Catch22 had similar averages, but each library won on 14 datasets and tied on two.</p>
+<div class="table-wrapper"><table><thead><tr><th>Classifier</th><th>Gannet accuracy</th><th>aeon accuracy</th><th>Gannet time (ms)</th><th>aeon time (ms)</th><th>Total speedup</th></tr></thead><tbody>
+<tr><td>DTW-1NN</td><td>84.88%</td><td>84.88%</td><td>4,408.09</td><td>42,897.02</td><td>9.73×</td></tr>
+<tr><td>Catch22 + random forest</td><td>84.19%</td><td>84.05%</td><td>339.52</td><td>2,275.39</td><td>6.70×</td></tr>
+<tr><td>MiniROCKET + ridge</td><td>94.02%</td><td>94.04%</td><td>2,474.40</td><td>3,808.40</td><td>1.54×</td></tr>
+</tbody></table></div>
+<p>We averaged test accuracy over three seeds and gave each dataset equal weight. For time, we took the median of three warmed runs to fit the model and predict the full test split, then summed those medians. Total speedup divides aeon’s time by Gannet’s.</p>
+<p>Longer runs have more influence on total speedup. MedicalImages alone accounted for 24% of aeon’s DTW time. The median speedup below gives every dataset equal weight.</p>
+<div class="table-wrapper"><table><thead><tr><th>Classifier</th><th>Gannet accuracy wins</th><th>Ties</th><th>aeon accuracy wins</th><th>Gannet faster on</th><th>Median speedup</th></tr></thead><tbody>
+<tr><td>DTW-1NN</td><td>0</td><td>30</td><td>0</td><td>30 of 30</td><td>7.48×</td></tr>
+<tr><td>Catch22 + random forest</td><td>14</td><td>2</td><td>14</td><td>30 of 30</td><td>8.21×</td></tr>
+<tr><td>MiniROCKET + ridge</td><td>7</td><td>18</td><td>5</td><td>28 of 30</td><td>1.70×</td></tr>
+</tbody></table></div>
+<p>We compared a release build of Gannet 0.1.5 with aeon 1.7.0 on one thread using Python 3.12.11 and scikit-learn 1.9.1 on macOS arm64. Both libraries used the original UCR splits, unrestricted DTW with one neighbor, 22 Catch22 features with 100 trees, and 10,000 requested MiniROCKET features with a fixed ridge penalty of 1.</p>
+<p>We selected equal-length univariate problems that kept unrestricted DTW practical. On DistalPhalanxOutlineAgeGroup, aeon’s ridge solver warned about ill-conditioning and used a least-squares fallback on one fit. Excluding that dataset changes MiniROCKET’s total speedup from 1.54× to 1.59×.</p>
+<p>See the <a href="https://github.com/joseph-ruskiewicz/gannet/blob/main/benchmarks/classification/EXPANDED.md">accuracy, fit and prediction times for each dataset</a> and the <a href="https://github.com/joseph-ruskiewicz/gannet/tree/main/benchmarks/classification">benchmark scripts and reproduction instructions</a>.</p>
 <h2 id="forecast-comparisons"><a class="header" href="#forecast-comparisons">Forecasting and pattern comparisons</a></h2>
 <p>Median milliseconds per call on an Apple M2 Pro using one CPU thread and a release build. The last column shows maximum absolute difference unless marked MAE or accuracy. For those two metrics, the Gannet score comes first. Lower MAE and higher accuracy are better.</p>
 <p>AutoETS fit faster on this series, but sktime forecast the eight test quarters more accurately. Both MiniROCKET pipelines classified 29 of 30 test cases correctly. Small timing differences can vary between runs.</p>
@@ -296,6 +314,20 @@ a column that is out of order gets sorted.</li>
 <tr><td>Chronos-Bolt-Tiny adapter</td><td>Chronos direct</td><td>3.769</td><td>3.433</td><td>0</td></tr>
 </tbody></table></div>
 <p>TBATS and Chronos use the same backend on both sides. These rows measure adapter overhead. The online seasonal naive comparison uses repeated batch fits as its reference. The <a href="https://github.com/joseph-ruskiewicz/gannet/tree/main/benchmarks/fpp">benchmark scripts and results</a> record inputs, package versions, run counts and validation against the original R datasets.</p>
+<h2 id="forecast-workflows"><a class="header" href="#forecast-workflows">Forecasting and regression workflows</a></h2>
+<p>These development benchmarks use a release build on an Apple M2 Pro with Python 3.12.11, sktime 1.3.0 and scikit-learn 1.7.2. Times are median milliseconds after warm-up. The two implementations in each row agreed within 0.00000000005. Scores show holdout mean absolute error except for interval coverage.</p>
+<div class="table-wrapper"><table><thead><tr><th>Task</th><th>Reference</th><th>Gannet (ms)</th><th>Reference (ms)</th><th>Score</th></tr></thead><tbody>
+<tr><td>Recursive</td><td>sktime Ridge</td><td>0.695</td><td>2.342</td><td>2.59683</td></tr>
+<tr><td>Direct</td><td>sktime Ridge</td><td>3.427</td><td>6.414</td><td>2.62791</td></tr>
+<tr><td>Multi output</td><td>sktime Ridge</td><td>0.439</td><td>1.857</td><td>2.65985</td></tr>
+<tr><td>Global</td><td>sktime pooled Ridge</td><td>6.024</td><td>2125.931</td><td>15.58304</td></tr>
+<tr><td>Global</td><td>NumPy + sklearn Ridge</td><td>5.564</td><td>1.048</td><td>15.58304</td></tr>
+<tr><td>Dtw regression</td><td>sktime DTW</td><td>5.113</td><td>22.223</td><td>0.19406</td></tr>
+<tr><td>Bootstrap</td><td>sklearn resample + NumPy</td><td>6.487</td><td>5.901</td><td>85.53%</td></tr>
+<tr><td>Save + load + forecast</td><td>sktime seasonal naive</td><td>0.400</td><td>7.187</td><td>8.50000</td></tr>
+</tbody></table></div>
+<p>The global model shares one Ridge fit across 304 tourism series. The sktime workflow handles a hierarchical index. The faster NumPy baseline assumes a rectangular panel and skips fitted residuals. On Australian beer production, both bootstrap implementations covered 65 of 76 observations at a nominal 90% level. The saved seasonal naive fit used 7,979 bytes for Gannet and 1,620 bytes for sktime’s ZIP.</p>
+<p>See the <a href="https://github.com/joseph-ruskiewicz/gannet/tree/main/benchmarks/release_015">benchmark code, methodology and individual runs</a>.</p>
 <h2 id="size"><a class="header" href="#size">Size</a></h2>
 <p>Installed sizes on macOS arm64.</p>
 <div class="table-wrapper"><table><thead><tr><th>Package</th><th style="text-align: right">Installed size</th></tr></thead><tbody>

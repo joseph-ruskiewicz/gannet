@@ -13,10 +13,18 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use gannet::diagnostics::*;
-use gannet::metrics::*;
-use gannet::splitters::*;
-use gannet::stats::*;
+use gannet::diagnostics::{
+    AdfOpts, BreuschPaganForm, EngleGrangerOpts, JohansenTrend, KpssRegression, PhillipsPerronOpts,
+    ZivotAndrewsOpts, adf, arch_lm, breusch_pagan, canova_hansen, engle_granger, friedman_test,
+    granger_causality, jarque_bera, johansen, kolmogorov_smirnov, kpss, kruskal_wallis_test,
+    lilliefors, ljung_box, phillips_perron, shapiro_wilk, white, zivot_andrews,
+};
+use gannet::metrics::{coverage, mae, mape, mase, pinball_loss, r2_score, rmse, winkler_score};
+use gannet::splitters::expanding_window_split;
+use gannet::stats::{
+    WelchOpts, acf, ccf, kurtosis, pacf, periodogram, quantiles, rfft, rolling_max, rolling_mean,
+    rolling_std, skewness, welch,
+};
 use gannet::transforms::{
     Lambda, MstlOpts, OutputDistribution, backward_fill, box_cox, detrend, difference, ewma,
     forward_fill, linear_interpolate, min_max_scale, mstl, quantile_transform, robust_scale, sma,

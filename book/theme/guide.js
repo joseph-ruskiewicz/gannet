@@ -72,6 +72,9 @@
     lynx: ["Canadian lynx", "Annual trappings, 1821–1934", 1821, 1],
     demand: ["Intermittent demand", "Units sold per period"],
     sample: ["Sample series", "Twelve observations"],
+    GunPoint: ["GunPoint · hand movements"],
+    ECG200: ["ECG200 · heartbeats"],
+    ArrowHead: ["ArrowHead · outline shapes"],
     cbf_13: ["Cylinder–Bell–Funnel · seed 13"],
     cbf_7: ["Cylinder–Bell–Funnel · seed 7"],
     cbf: ["Cylinder, bell and funnel", "Synthetic series of 128 observations"],
@@ -245,9 +248,60 @@
       if (!tip.hidden) show(cursor);
     };
   }
-  function clusterPlots(plots, r, rows) {
+  // All three models use the same test order. Keep the highlighted row
+  // when changing classifiers, even when it moves to another panel.
+  let inspectedDataset, inspectedRow;
+  function compareClassifiers(plots, r, models, names) {
+    if (inspectedDataset !== r.data) {
+      inspectedDataset = r.data;
+      inspectedRow = "";
+    }
+    const { truth } = r.clusters;
+    const summary = $("#classification-summary") ?? document.createElement("div");
+    summary.id = "classification-summary";
+    summary.className = "table-wrapper";
+    summary.setAttribute("aria-live", "polite");
+    plots.before(summary);
+    const table = document.createElement("table");
+    summary.replaceChildren(table);
+    const head = table.createTHead().insertRow();
+    const body = table.createTBody();
+    for (const label of ["Classifier", "Correct", "Accuracy"]) {
+      const cell = document.createElement("th");
+      cell.textContent = label;
+      head.append(cell);
+    }
+    const signal = document.createElement("th");
+    head.append(signal);
+    const predictions = models.map((model) => {
+      const labels = model.clusters.labels;
+      const correct = labels.filter((v, i) => v === truth[i]).length;
+      const row = body.insertRow();
+      if (model.label === r.label) row.className = "current-model";
+      row.insertCell().textContent = model.label;
+      row.insertCell().textContent = correct + " / " + truth.length;
+      row.insertCell().textContent = (100 * correct / truth.length).toFixed(1) + "%";
+      return row.insertCell();
+    });
+    return (id) => {
+      inspectedRow = id;
+      signal.hidden = id === "";
+      signal.textContent = id === "" ? "" :
+        "S" + String(+id + 1).padStart(2, "0") + " · actual " + names[truth[id]];
+      predictions.forEach((cell, i) => {
+        cell.hidden = signal.hidden;
+        cell.textContent = id === "" ? "" : names[models[i].clusters.labels[id]];
+      });
+    };
+  }
+
+  function clusterPlots(plots, r, rows, models) {
     const { labels, truth, centers, indices, kind } = r.clusters;
-    const shapes = truth ? ["Cylinder", "Bell", "Funnel"] : [];
+    const real = { GunPoint: ["Class 1", "Class 2"], ECG200: ["Class −1", "Class 1"],
+      ArrowHead: ["Class 0", "Class 1", "Class 2"] }[r.data];
+    const shapes = real ?? (truth ? ["Cylinder", "Bell", "Funnel"] : []);
+    const compare = r.clusters.predicted && compareClassifiers(plots, r, models, shapes);
+    if (compare) compare(inspectedRow);
     const width = r.clusters.window;
     if (width) {
       const source = rows;
@@ -266,7 +320,7 @@
       labels.flatMap((v, i) => (v === k ? [i] : [])),
     );
     const titles = centers.map((_, k) =>
-      r.label === "DTW nearest neighbor"
+      r.clusters.predicted || r.label === "DTW nearest neighbor"
         ? "Predicted " + shapes[k].toLowerCase()
         : "Cluster " + k,
     );
@@ -285,6 +339,7 @@
       " · thick line = " +
       kind.toLowerCase();
     const graphs = [...plots.children];
+    const highlights = [];
     const axes = groups.map((members, k) => {
       const graph = graphs[k];
       const paths = [...graph.querySelectorAll("path")];
@@ -296,6 +351,7 @@
       counts.textContent = shapes
         .map((name, j) => {
           const n = members.filter((i) => truth[i] === j).length;
+          if (real) return n ? name + " × " + n : "";
           return n ? n + " " + name.toLowerCase() + (n === 1 ? "" : "s") : "";
         })
         .filter(Boolean)
@@ -330,13 +386,30 @@
         ["var(--blue)", "var(--teal)", "var(--purple)"][k % 3],
       );
       graph.before(legend);
-      select.onchange = () => {
+      const highlight = () => {
         graph.classList.toggle("inspecting", select.value !== "");
         members.forEach((m, j) =>
           paths[j].classList.toggle("chosen", String(m) === select.value),
         );
         update();
       };
+      highlights.push([select, highlight]);
+      select.onchange = () => {
+        if (compare) {
+          compare(select.value);
+          for (const [other, refresh] of highlights) {
+            if (other !== select && other.value !== "") {
+              other.value = "";
+              refresh();
+            }
+          }
+        }
+        highlight();
+      };
+      if (compare && inspectedRow !== "" && members.includes(+inspectedRow)) {
+        select.value = inspectedRow;
+        highlight();
+      }
       return update;
     });
     return {
@@ -509,7 +582,7 @@
         ? "Actual · final " + r.out.length + " observations"
         : "Original";
     if (r.programs) plots.replaceChildren(labGraphs(r, original, fmt));
-    const grouped = r.clusters ? clusterPlots(plots, r, input) : null;
+    const grouped = r.clusters ? clusterPlots(plots, r, input, alternate?.recipes ?? recipes) : null;
     if (r.overlay) {
       const [originalGraph, fit] = plots.children;
       fit.querySelector("svg").prepend(originalGraph.querySelector("path"));

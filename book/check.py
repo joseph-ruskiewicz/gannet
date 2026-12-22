@@ -95,7 +95,7 @@ def check_graphs(html, items, series):
         if "clusters" in item:
             groups = item["clusters"]
             rows = series[item["data"]]
-            width = groups.get("window", 128)
+            width = groups["window"] if "window" in groups else len(rows[0])
             if "window" in groups:
                 assert groups["truth"] is None
                 rows = [rows[i:i+width] for i in range(0, len(rows)-width+1, width)]

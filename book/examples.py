@@ -3,6 +3,7 @@
 from dataset_examples import dataset_program
 from rust_imports import explicit_imports
 import cluster_examples
+import classification_examples
 import smoothing_controls
 from inline_examples import build_inline
 from polars_examples import complete
@@ -778,6 +779,19 @@ add(
     axis="forecast",
 )
 pages["clustering"] = cluster_examples.recipes(13, series, values)
+pages["classification"] = classification_examples.recipes(13, values)
+for item, other in zip(pages["classification"], classification_examples.recipes(7, values)):
+    alternatives[id(item)] = [other]
+
+for name in classification_examples.UCR:
+    for base, item in zip(
+        pages["classification"],
+        classification_examples.ucr_recipes(name, extra_series, values),
+        strict=True,
+    ):
+        assert base["label"] == item["label"]
+        alternatives[id(base)].append(item)
+
 other_clusters = cluster_examples.recipes(7, extra_series, values)
 for item, other in zip(pages["clustering"], other_clusters):
     alternatives[id(item)] = [other]
@@ -1637,6 +1651,11 @@ shown.update(
     for code in entries.values()
     for fn in re.findall(r"gt\.(\w+)\(", code[2])
 )
+# Python-only estimators and local file operations have standalone examples.
+regression = (ROOT / "src/regression.html").read_text().split('<h2 id="reduction">', 1)[-1]
+for snippet in re.findall(r'<pre><code class="language-python">(.*?)</code></pre>', regression, re.S):
+    compile(snippet, "regression.html", "exec")
+    shown.update(re.findall(r"gt\.(\w+)\(", snippet))
 assert not calls - shown, sorted(calls - shown)
 
 
@@ -1656,6 +1675,8 @@ def limitation(chapter, label, name):
         return "This series has no second measured variable in the example. Choose US consumption growth with income growth, or Victorian electricity demand with temperature."
     if chapter == "croston":
         return "Croston’s methods model the gaps between nonzero orders. This series is not an intermittent order history. Try intermittent demand to see how the gaps affect the forecast."
+    if chapter == "classification":
+        return "Classification needs labeled signals. Choose a Cylinder–Bell–Funnel dataset to compare predictions with the known shapes."
     if chapter == "clustering":
         if label == "Adjusted rand index":
             return "These windows have no reference class labels. This example compares clusters with known classes. Try Silhouette score to assess groups without labels."
@@ -1673,7 +1694,7 @@ variants = {}
 for chapter, recipes in pages.items():
     by_dataset = variants[chapter] = {}
     for recipe in recipes:
-        if chapter in ("transforms", "causality", "clustering", "croston", "catch22"):
+        if chapter in ("transforms", "causality", "clustering", "classification", "croston", "catch22"):
             available = {recipe["data"], *(r["data"] for r in alternatives[id(recipe)])}
             missing = {
                 name: limitation(chapter, recipe["label"], name)

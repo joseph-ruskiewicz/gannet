@@ -431,6 +431,7 @@ def build_pages(renderer, highlighter):
     keys = list(chapters)
     page = Template((ROOT / "page.html").read_text())
     explorer = Template((ROOT / "explorer.html").read_text())
+    shutil.copytree(ROOT / "ucr", OUTPUT / "ucr", dirs_exist_ok=True)
     assets = OUTPUT / "theme"
     shutil.copytree(
         ROOT / "theme",
