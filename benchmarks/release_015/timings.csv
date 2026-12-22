@@ -1,0 +1,63 @@
+feature,reference,run,gannet_ms,reference_ms
+recursive,sktime Ridge,1,0.738917,2.342292
+recursive,sktime Ridge,2,0.731541,2.47675
+recursive,sktime Ridge,3,0.672125,2.361958
+recursive,sktime Ridge,4,0.768041,2.292417
+recursive,sktime Ridge,5,0.695334,2.317125
+recursive,sktime Ridge,6,0.688125,2.277084
+recursive,sktime Ridge,7,0.661833,2.492666
+direct,sktime Ridge,1,3.420875,6.182792
+direct,sktime Ridge,2,3.411208,6.099916
+direct,sktime Ridge,3,3.780583,6.634
+direct,sktime Ridge,4,3.651833,6.647542
+direct,sktime Ridge,5,3.422375,6.500375
+direct,sktime Ridge,6,3.427416,6.34
+direct,sktime Ridge,7,3.506917,6.41375
+multi_output,sktime Ridge,1,0.454042,1.856583
+multi_output,sktime Ridge,2,0.450167,1.839542
+multi_output,sktime Ridge,3,0.415416,1.855042
+multi_output,sktime Ridge,4,0.445416,1.894167
+multi_output,sktime Ridge,5,0.420709,1.866834
+multi_output,sktime Ridge,6,0.439208,1.889125
+multi_output,sktime Ridge,7,0.412209,1.840375
+global,sktime pooled Ridge,1,5.880541,2126.742917
+global,sktime pooled Ridge,2,6.341042,2139.06125
+global,sktime pooled Ridge,3,5.944583,2125.930625
+global,sktime pooled Ridge,4,6.130959,2059.341917
+global,sktime pooled Ridge,5,6.024083,2091.833833
+global,NumPy + sklearn Ridge,1,5.620958,1.047208
+global,NumPy + sklearn Ridge,2,5.630041,1.020667
+global,NumPy + sklearn Ridge,3,5.426333,1.286167
+global,NumPy + sklearn Ridge,4,5.879708,1.0955
+global,NumPy + sklearn Ridge,5,5.563583,1.055083
+global,NumPy + sklearn Ridge,6,5.398333,1.047584
+global,NumPy + sklearn Ridge,7,5.339541,1.024792
+DTW regression,sktime DTW,1,5.194917,22.664458
+DTW regression,sktime DTW,2,5.117375,22.310667
+DTW regression,sktime DTW,3,4.97525,22.223375
+DTW regression,sktime DTW,4,5.106291,22.524583
+DTW regression,sktime DTW,5,5.11275,22.20275
+DTW regression,sktime DTW,6,5.133208,21.842833
+DTW regression,sktime DTW,7,4.9215,21.719459
+bootstrap,sklearn resample + NumPy,1,6.468959,5.922166
+bootstrap,sklearn resample + NumPy,2,6.367875,6.318458
+bootstrap,sklearn resample + NumPy,3,6.541125,6.214875
+bootstrap,sklearn resample + NumPy,4,6.536791,5.664625
+bootstrap,sklearn resample + NumPy,5,6.486625,5.70125
+bootstrap,sklearn resample + NumPy,6,6.424417,5.874
+bootstrap,sklearn resample + NumPy,7,6.58375,5.900625
+save + load + forecast,sktime seasonal naive,1,0.667125,7.093875
+save + load + forecast,sktime seasonal naive,2,0.489833,6.5445
+save + load + forecast,sktime seasonal naive,3,0.400084,6.656417
+save + load + forecast,sktime seasonal naive,4,0.43375,7.336083
+save + load + forecast,sktime seasonal naive,5,0.470333,7.025375
+save + load + forecast,sktime seasonal naive,6,0.478,7.477333
+save + load + forecast,sktime seasonal naive,7,0.298542,7.84175
+save + load + forecast,sktime seasonal naive,8,0.371167,7.340166
+save + load + forecast,sktime seasonal naive,9,0.278917,7.59525
+save + load + forecast,sktime seasonal naive,10,0.653375,6.955042
+save + load + forecast,sktime seasonal naive,11,0.355209,7.536041
+save + load + forecast,sktime seasonal naive,12,0.71025,7.312042
+save + load + forecast,sktime seasonal naive,13,0.359333,7.187084
+save + load + forecast,sktime seasonal naive,14,0.373834,6.59475
+save + load + forecast,sktime seasonal naive,15,0.285333,7.138958

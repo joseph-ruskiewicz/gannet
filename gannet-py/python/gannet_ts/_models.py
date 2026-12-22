@@ -20,7 +20,18 @@ from gannet_ts._stats import LjungBoxResult
 Metric = Union[str, Callable[[np.ndarray, np.ndarray], float]]
 
 
+def _python_spec(spec):
+    if spec["model"] in ("reduction", "bootstrap"):
+        return True
+    node = spec.get("workflow", spec)
+    return ("inner" in node and _python_spec(node["inner"])) or any(
+        _python_spec(m) for m in node.get("models", ())
+    )
+
+
 def _forecast(y: ArrayLike, spec: _spec.Spec, steps: int, level: float) -> Forecast:
+    if _python_spec(spec):
+        return _fit_spec(_series(y), spec).forecast(steps, level=level)._dated(y)
     return Forecast(*_internal.forecast(_series(y), json.dumps(spec), steps, level))._dated(y)
 
 
@@ -116,6 +127,8 @@ class Fit:
 
     def ljung_box(self, lags: int) -> LjungBoxResult:
         """Test ARIMA residuals after warmup, adjusting for fitted coefficients."""
+        if not hasattr(self, "_inner"):
+            raise ValueError("ljung_box requires an ARIMA fit")
         return LjungBoxResult(*self._inner.ljung_box(lags))
 
     def save(self, path) -> None:
@@ -155,6 +168,12 @@ def fit(
 
 
 def _fit_spec(values, spec, predictors=None):
+    if _python_spec(spec):
+        if predictors is not None:
+            raise ValueError("external predictors are not supported by this model")
+        from ._python_workflow import fit_python
+
+        return fit_python(values, spec)
     history, count = _design(predictors, len(values), "predictors")
     return Fit(
         spec["model"], _internal.fit_model(values, json.dumps(spec), history, count)
@@ -538,6 +557,28 @@ def backtest(
     """
     spec = _spec.forecast_spec(model, model_params(y, model, params), horizon + gap)
     y = _series(y)
+    return _backtest_spec(y, spec, initial_train, horizon, step, gap, window, level)
+
+
+def _backtest_spec(y, spec, initial_train, horizon, step, gap, window, level=None):
+    if _python_spec(spec):
+        folds = _splits(len(y), initial_train, horizon, step, gap, window)
+        results = [
+            _fit_spec(y[train], spec).forecast(
+                horizon + gap, level=95.0 if level is None else level
+            )
+            for train, _ in folds
+        ]
+
+        def collect(attr):
+            return np.stack([getattr(f, attr)[gap:] for f in results])
+
+        lo, hi = (None, None) if level is None else (collect("lower"), collect("upper"))
+        if level is not None and not (np.isfinite(lo).all() and np.isfinite(hi).all()):
+            raise ValueError(
+                "model has no intervals, wrap it with Bootstrap or Conformal"
+            )
+        return Backtest(y, folds, collect("mean"), lo, hi, level)
     spec = json.dumps(spec)
     ranges, forecast, lower, upper = _internal.backtest(
         y, spec, initial_train, horizon, step, gap, window, level

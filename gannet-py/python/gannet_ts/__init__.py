@@ -178,6 +178,8 @@ from gannet_ts._workflows import (
     grid_search,
 )
 
+from ._python_workflow import Bootstrap
+from ._reduction import make_reduction, fit_global
 from ._persistence import save_model, load_model
 
 __version__: str = _internal.__version__
@@ -209,6 +211,9 @@ __all__ = [
     "irfft",
     "rfftfreq",
 
+    "Bootstrap",
+    "make_reduction",
+    "fit_global",
     "save_model",
     "load_model",
     "DtwKnnRegressor",

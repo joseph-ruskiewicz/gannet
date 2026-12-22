@@ -642,8 +642,8 @@ def test_both_surfaces_cover_the_same_functions():
         # Feature classifiers predict on collections, including Polars lists
         # converted to rows. Only DTW has a native classifier expression.
         "Catch22Classifier", "catch22_classifier", "MiniRocketClassifier", "minirocket_classifier",
-        # Local model files.
-        "load_model", "save_model",
+        # Python estimators, panel fits and local model files.
+        "Bootstrap", "fit_global", "make_reduction", "load_model", "save_model",
         # Fitted on one series and applied to another. In Polars the
         # transforms take `train=` and `inverse_transform` undoes them.
         "StandardScaler", "MinMaxScaler", "RobustScaler", "QuantileTransformer", "BoxCox",
