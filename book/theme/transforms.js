@@ -98,6 +98,7 @@ function transformControls(panel, payload, query, show) {
       }
       const prev = step && arrow(-1);
       const select = add(row, "select");
+      select.dataset.slot = "select";
       select.id = id;
       for (const v of options) {
         const title = key === "period" && v === 0 ? "None" : (names[v] ?? v);
