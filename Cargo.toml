@@ -18,6 +18,7 @@ unsafe_op_in_unsafe_fn = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [dependencies]
+burn = { version = "0.18", optional = true, default-features = false, features = ["std", "autodiff", "ndarray"] }
 chrono = { version = "0.4.38", default-features = false, features = ["alloc"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 thiserror = "2"
@@ -36,6 +37,7 @@ default = ["models", "catch22", "spectral"]
 # ARIMA, Holt-Winters, Theta, Croston, STL forecasting, baselines, and regression,
 # as `gannet::models`.
 models  = []
+neural = ["models", "dep:burn"]
 # The catch22 / catch24 feature set, as `gannet::transforms::features::catch22`.
 catch22 = ["dep:realfft"]
 # Periodogram, Welch PSD, and FFT helpers in `gannet::stats`.
@@ -55,6 +57,14 @@ approx = "0.5"
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 
 # Examples that need a feature beyond the always-on modules.
+[[example]]
+name = "ablate_nbeats"
+required-features = ["neural", "datasets"]
+
+[[example]]
+name = "bench_neural"
+required-features = ["neural", "datasets"]
+
 [[example]]
 name = "arima_workflow"
 required-features = ["models"]

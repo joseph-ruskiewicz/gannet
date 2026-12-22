@@ -48,6 +48,8 @@ pub mod croston;
 pub mod forecaster;
 pub mod holt_winters;
 pub mod multi_step;
+#[cfg(feature = "neural")]
+pub mod neural;
 pub mod patterns;
 pub mod regressors;
 pub mod theta;
