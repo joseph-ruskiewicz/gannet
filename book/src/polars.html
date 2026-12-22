@@ -1,6 +1,6 @@
 <h1 id="polars-adapter"><a class="header" href="#polars-adapter">Polars</a></h1>
 <p class="intro">Use expressions to transform a column, extract components or forecast ahead.</p>
-<p><strong>Unreleased.</strong> In Python, <code>gp.datasets</code> loads a Polars DataFrame directly. Regular series include <code>date</code>, <code>y</code> and any named predictors. Call <code>.lazy()</code> on the frame to build a lazy query.</p>
+<p>In Gannet 0.1.5 and later, <code>gp.datasets</code> loads a Polars DataFrame directly. Regular series include <code>date</code>, <code>y</code> and any named predictors. Call <code>.lazy()</code> on the frame to build a lazy query.</p>
 <pre><code class="language-python">import gannet_ts.polars as gp
 
 df = gp.datasets.air_passengers()
