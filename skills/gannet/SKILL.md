@@ -28,7 +28,7 @@ forecast = gt.seasonal_naive_forecast(y[:-12], 12, period=12)
 print(gt.rmse(y[-12:], forecast.mean))
 ```
 
-With `gannet = { version = "0.1.4", features = ["datasets"] }` in Cargo dependencies:
+With `gannet = { version = "0.1.5", features = ["datasets"] }` in Cargo dependencies:
 
 ```rust
 fn main() -> Result<(), Box<dyn std::error::Error>> {
