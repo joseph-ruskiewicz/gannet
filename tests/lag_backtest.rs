@@ -179,3 +179,21 @@ fn forecast_errors_stop_at_the_failing_fold() {
         }
     );
 }
+
+#[test]
+fn nonfinite_predictors_are_rejected_before_lag_trimming_or_splitting() {
+    let (y, mut x) = series();
+    x[0] = f64::NAN;
+    assert_eq!(
+        lag_regression_with_predictors(&y, &[&x], LagRegressionOpts::ar(2)).unwrap_err(),
+        gannet::RegressionError::NonFinite
+    );
+    let splits = SlidingWindowSplit::new(24, 4).split(y.len());
+    let run = backtest_with_predictors(&y, &[&y, &x], splits, None, |train, _| naive(train));
+    assert!(matches!(
+        run,
+        Err(BacktestError::Predictors(ForecastInputError::NonFinite {
+            column: 1
+        }))
+    ));
+}

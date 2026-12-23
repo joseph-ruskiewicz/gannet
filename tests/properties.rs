@@ -130,6 +130,24 @@ proptest! {
 
     #[cfg(feature = "models")]
     #[test]
+    fn lag_predictors_follow_the_training_permutation(
+        future in prop::collection::vec((-10i32..=10, -10i32..=10), 1..20)
+    ) {
+        use gannet::{LagRegressionOpts, TryForecaster, lag_regression_with_predictors};
+        let a: Vec<_> = (0..48).map(|i| f64::from(i % 5)).collect();
+        let b: Vec<_> = (0..48).map(|i| f64::from(i % 7)).collect();
+        let y: Vec<_> = (0..48).map(|i| 3. * a[i] - 2. * b[i] + (i as f64).sin()).collect();
+        let fit = |x: &[&[f64]]| lag_regression_with_predictors(&y, x, LagRegressionOpts::ar(2)).unwrap();
+        let (x, z): (Vec<_>, Vec<_>) = future.iter().map(|&(u, v)| (f64::from(u), f64::from(v))).unzip();
+        let first = fit(&[&a, &b]).forecast_checked(x.len(), &[&x, &z]).unwrap();
+        let second = fit(&[&b, &a]).forecast_checked(x.len(), &[&z, &x]).unwrap();
+        for (left, right) in first.iter().zip(second) {
+            prop_assert!((left - right).abs() < 1e-9);
+        }
+    }
+
+    #[cfg(feature = "models")]
+    #[test]
     fn seasonal_forecasts_repeat_and_intervals_nest(
         y in series(13..100), period in 1usize..=12, steps in 0usize..80
     ) {

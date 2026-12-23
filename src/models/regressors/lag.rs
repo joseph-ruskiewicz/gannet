@@ -18,7 +18,8 @@
 use super::linear::{RegressionFit, RegressionOpts, lasso, linear_regression, ridge};
 use crate::error::RegressionError;
 use crate::models::forecaster::{
-    ForecastInputError, ForecastResult, TryForecaster, validate_alpha, validate_predictors,
+    ColumnError, ForecastInputError, ForecastResult, TryForecaster, validate_alpha,
+    validate_columns, validate_predictors,
 };
 use crate::stats::distributions::{interval_z, valid_alpha};
 use crate::transforms::features::lag::check_lags;
@@ -247,6 +248,20 @@ pub struct LagRegressionFit {
     tail: Vec<f64>,
 }
 
+impl From<ColumnError> for RegressionError {
+    fn from(err: ColumnError) -> Self {
+        match err {
+            ColumnError::Length {
+                expected, actual, ..
+            } => Self::LengthMismatch {
+                expected,
+                got: actual,
+            },
+            ColumnError::NonFinite { .. } => Self::NonFinite,
+        }
+    }
+}
+
 impl TryForecaster for LagRegressionFit {
     fn forecast_checked(
         &self,
@@ -367,17 +382,7 @@ impl LagRegressionFit {
             });
         }
         let steps = future_predictors.first().map_or(0, |c| c.len());
-        for column in future_predictors {
-            if column.len() != steps {
-                return Err(RegressionError::LengthMismatch {
-                    expected: steps,
-                    got: column.len(),
-                });
-            }
-            if column.iter().any(|v| !v.is_finite()) {
-                return Err(RegressionError::NonFinite);
-            }
-        }
+        validate_columns(future_predictors, steps)?;
         Ok(steps)
     }
 
@@ -578,14 +583,7 @@ pub fn lag_regression_with_predictors(
     predictors: &[&[f64]],
     opts: LagRegressionOpts,
 ) -> Result<LagRegressionFit, RegressionError> {
-    for column in predictors {
-        if column.len() != y.len() {
-            return Err(RegressionError::LengthMismatch {
-                expected: y.len(),
-                got: column.len(),
-            });
-        }
-    }
+    validate_columns(predictors, y.len())?;
     let max_lag = check_lags(&opts.lags)?;
     let windows = &opts.rolling_means;
     let repeated = windows

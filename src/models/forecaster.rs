@@ -60,16 +60,50 @@ pub(crate) fn validate_predictors(
             actual: columns.len(),
         });
     }
+    validate_columns(columns, rows).map_err(Into::into)
+}
+
+// Training APIs retain their model-specific errors. Keep the column checks
+// shared with forecasting, including rows discarded by lag construction.
+pub(crate) enum ColumnError {
+    Length {
+        column: usize,
+        expected: usize,
+        actual: usize,
+    },
+    NonFinite {
+        column: usize,
+    },
+}
+
+impl From<ColumnError> for ForecastInputError {
+    fn from(err: ColumnError) -> Self {
+        match err {
+            ColumnError::Length {
+                column,
+                expected,
+                actual,
+            } => Self::ColumnLength {
+                column,
+                expected,
+                actual,
+            },
+            ColumnError::NonFinite { column } => Self::NonFinite { column },
+        }
+    }
+}
+
+pub(crate) fn validate_columns(columns: &[&[f64]], rows: usize) -> Result<(), ColumnError> {
     for (column, values) in columns.iter().enumerate() {
         if values.len() != rows {
-            return Err(ForecastInputError::ColumnLength {
+            return Err(ColumnError::Length {
                 column,
                 expected: rows,
                 actual: values.len(),
             });
         }
         if values.iter().any(|v| !v.is_finite()) {
-            return Err(ForecastInputError::NonFinite { column });
+            return Err(ColumnError::NonFinite { column });
         }
     }
     Ok(())

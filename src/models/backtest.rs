@@ -20,7 +20,9 @@
 //! assert!(bt.mean_score(mae) < 1e-9); // drift is exact on a line
 //! ```
 
-use crate::models::forecaster::{ForecastInputError, TryForecaster, validate_alpha};
+use crate::models::forecaster::{
+    ForecastInputError, TryForecaster, validate_alpha, validate_columns,
+};
 use crate::splitters::Split;
 use std::collections::BTreeMap;
 
@@ -245,7 +247,7 @@ where
     backtest_with_predictors(y, &[], splits, Some(alpha), |train, _| fit_model(train))
 }
 
-/// Backtest using predictor columns aligned with `y`. Training receives only
+/// Backtest using finite predictor columns aligned with `y`. Training receives only
 /// the training rows. Forecasting receives rows from the training cutoff
 /// through the test end, including the gap. Only pass predictors that would
 /// have been known at each cutoff. Set `alpha` strictly between 0 and 1 to request intervals.
@@ -293,16 +295,7 @@ where
     if let Some(alpha) = alpha {
         validate_alpha(alpha)?;
     }
-    for (column, values) in predictors.iter().enumerate() {
-        if values.len() != y.len() {
-            return Err(ForecastInputError::ColumnLength {
-                column,
-                expected: y.len(),
-                actual: values.len(),
-            }
-            .into());
-        }
-    }
+    validate_columns(predictors, y.len()).map_err(ForecastInputError::from)?;
     let mut folds = Vec::new();
     for (fold, split) in splits.into_iter().enumerate() {
         if split.train.is_empty()

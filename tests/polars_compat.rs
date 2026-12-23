@@ -896,6 +896,16 @@ fn arima_expression_matches_slice_forecast() -> PolarsResult<()> {
     ] {
         assert_eq!(fc.field_by_name(field)?.f64()?.cont_slice()?, values);
     }
+    let duplicate = history
+        .clone()
+        .lazy()
+        .select([col("sales")
+            .arima(opts)
+            .with_predictors([col("holiday"), col("discount").alias("holiday")], &future)
+            .forecast(3)])
+        .collect()
+        .unwrap_err();
+    assert!(duplicate.to_string().contains("distinct"));
     assert!(forecast(&future, 2).is_err());
     assert!(forecast(&df!("promo" => [0,1,0])?, 3).is_err());
     Ok(())

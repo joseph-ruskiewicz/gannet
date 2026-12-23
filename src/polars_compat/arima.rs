@@ -93,6 +93,7 @@ impl ArimaExpr {
     /// In a grouped aggregation each group returns a list of structs.
     pub fn forecast(self, steps: usize) -> Expr {
         let opts = self.opts;
+        let mut names = std::collections::HashSet::new();
         let future = self.inputs[1..]
             .iter()
             .map(|e| {
@@ -100,6 +101,7 @@ impl ArimaExpr {
                     Expr::Column(name) | Expr::Alias(_, name) => name,
                     _ => polars_bail!(ComputeError: "use .alias() to name a computed predictor"),
                 };
+                polars_ensure!(names.insert(name.clone()), ComputeError: "predictor names must be distinct");
                 numeric(self.future.column(name)?)
             })
             .collect::<PolarsResult<Vec<_>>>();

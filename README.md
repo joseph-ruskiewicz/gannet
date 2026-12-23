@@ -332,6 +332,9 @@ orders and reconciled store sales. See the [Datasets chapter](https://gannet-ts.
   regressors, and forecasts recursively with intervals. It implements
   `TryForecaster`, as does every existing `Forecaster`. Use `backtest`
   for lags alone or `backtest_with_predictors` for known future inputs.
+  ARIMA and lag regression take one finite slice per predictor. Supply
+  future slices in training order with one value per step. Backtests
+  validate the full predictor history, including lag and gap rows.
 - `auto_ets` selects smoothing models by AICc. `multi_step` forecasts
   observed lags with direct or multi-output regression.
 - `anomaly_scores` and `detect_anomalies` support Hampel, rolling

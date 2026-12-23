@@ -10,7 +10,8 @@
 
 use crate::error::ArimaError;
 use crate::models::forecaster::{
-    ForecastInputError, ForecastResult, validate_alpha, validate_predictors,
+    ColumnError, ForecastInputError, ForecastResult, validate_alpha, validate_columns,
+    validate_predictors,
 };
 use crate::stats::distributions::interval_z;
 use crate::validation::check_finite;
@@ -315,17 +316,16 @@ pub fn arima_with_predictors(
         });
     }
     let n = y.len();
-    for col in predictors {
-        if col.len() != n {
-            return Err(ArimaError::SeriesTooShort {
-                n: col.len(),
-                min: n,
-                p: opts.p,
-                d: opts.d,
-                q: opts.q,
-            });
-        }
-    }
+    validate_columns(predictors, n).map_err(|err| match err {
+        ColumnError::Length { actual, .. } => ArimaError::SeriesTooShort {
+            n: actual,
+            min: n,
+            p: opts.p,
+            d: opts.d,
+            q: opts.q,
+        },
+        ColumnError::NonFinite { .. } => ArimaError::NonFinite,
+    })?;
     if predictors.is_empty() {
         return arima_no_predictors(y, opts);
     }
@@ -377,9 +377,6 @@ fn arima_joint_predictors(
         });
     }
     check_finite(y).map_err(|_| ArimaError::NonFinite)?;
-    for column in predictors {
-        check_finite(column).map_err(|_| ArimaError::NonFinite)?;
-    }
 
     // ── 1. Two-stage seed for the joint optimiser. ─────────────────
     let cols = 1 + k;
