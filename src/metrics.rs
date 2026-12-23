@@ -448,6 +448,14 @@ pub fn try_coverage(
     upper: &[f64],
 ) -> Result<f64, crate::error::MetricError> {
     check_interval(actual, lower, upper)?;
+    Ok(coverage_hits(actual, lower, upper)
+        .map_or(f64::NAN, |hits| hits as f64 / actual.len() as f64))
+}
+
+#[inline]
+pub(crate) fn coverage_hits(actual: &[f64], lower: &[f64], upper: &[f64]) -> Option<usize> {
+    assert_eq!(actual.len(), lower.len());
+    assert_eq!(actual.len(), upper.len());
     // Two independent counts let the loop vectorize. Comparing magnitudes
     // with MAX rejects NaN and both infinities without adding the inputs.
     let mut hits = 0usize;
@@ -456,11 +464,7 @@ pub fn try_coverage(
         hits += usize::from((l <= a) & (a <= u));
         valid += usize::from((a.abs() <= f64::MAX) & (l.abs() <= f64::MAX) & (u.abs() <= f64::MAX));
     }
-    Ok(if valid == actual.len() {
-        hits as f64 / actual.len() as f64
-    } else {
-        f64::NAN
-    })
+    (valid == actual.len()).then_some(hits)
 }
 
 /// Winkler score of a `(1 − alpha)` prediction interval: its width,
@@ -510,12 +514,14 @@ pub fn try_winkler_score(
         return Ok(f64::NAN);
     }
     let fine = 2.0 / alpha;
-    let sum = crate::linalg::sum_map3(actual, lower, upper, |a, l, u| {
-        // `max` drops a NaN, so add the observation back in at weight
-        // zero to keep one from scoring as a hit.
-        (u - l) + fine * ((l - a).max(0.0) + (a - u).max(0.0)) + 0.0 * a
-    });
+    let sum = crate::linalg::sum_map3(actual, lower, upper, |a, l, u| winkler_loss(a, l, u, fine));
     Ok(sum / actual.len() as f64)
+}
+
+#[inline]
+pub(crate) fn winkler_loss(a: f64, l: f64, u: f64, fine: f64) -> f64 {
+    // max drops a NaN, so propagate a non-finite observation at weight zero.
+    (u - l) + fine * ((l - a).max(0.0) + (a - u).max(0.0)) + 0.0 * a
 }
 
 #[cfg(test)]

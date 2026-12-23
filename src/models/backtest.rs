@@ -123,8 +123,11 @@ impl Backtest {
     /// The mean of [`scores`](Self::scores) across folds. `NaN` if
     /// there are no folds.
     pub fn mean_score(&self, metric: impl Fn(&[f64], &[f64]) -> f64) -> f64 {
-        let scores = self.scores(metric);
-        scores.iter().sum::<f64>() / scores.len() as f64
+        self.folds
+            .iter()
+            .map(|f| metric(&f.actual, &f.forecast))
+            .sum::<f64>()
+            / self.folds.len() as f64
     }
 
     /// Score by position within the test window. For forecast leads that include
@@ -133,16 +136,24 @@ impl Backtest {
     /// period, which shows how accuracy falls off with the horizon.
     /// Folds with a shorter test range don't contribute past their end.
     pub fn scores_by_horizon(&self, metric: impl Fn(&[f64], &[f64]) -> f64) -> Vec<f64> {
+        self.score_positions(|_, actual, forecast| metric(actual, forecast))
+    }
+
+    fn score_positions<T>(&self, mut score: impl FnMut(usize, &[f64], &[f64]) -> T) -> Vec<T> {
         let longest = self.folds.iter().map(|f| f.actual.len()).max().unwrap_or(0);
+        let mut actual = Vec::with_capacity(self.folds.len());
+        let mut forecast = Vec::with_capacity(self.folds.len());
         (0..longest)
             .map(|h| {
-                let (actual, forecast): (Vec<f64>, Vec<f64>) = self
-                    .folds
-                    .iter()
-                    .filter(|f| h < f.actual.len())
-                    .map(|f| (f.actual[h], f.forecast[h]))
-                    .unzip();
-                metric(&actual, &forecast)
+                actual.clear();
+                forecast.clear();
+                for f in &self.folds {
+                    if h < f.actual.len() {
+                        actual.push(f.actual[h]);
+                        forecast.push(f.forecast[h]);
+                    }
+                }
+                score(h, &actual, &forecast)
             })
             .collect()
     }
@@ -150,6 +161,16 @@ impl Backtest {
     /// Pool forecasts at the same distance from the end of training.
     /// Returns observed (one-based lead, score) pairs in ascending lead order.
     pub fn scores_by_lead(&self, metric: impl Fn(&[f64], &[f64]) -> f64) -> Vec<(usize, f64)> {
+        // With a fixed gap each lead corresponds to one test position.
+        let gap = |f: &BacktestFold| f.split.test.start - f.split.train.end;
+        if let Some(first) = self.folds.first() {
+            let offset = gap(first);
+            if self.folds.iter().all(|f| gap(f) == offset) {
+                return self.score_positions(|h, actual, forecast| {
+                    (offset + h + 1, metric(actual, forecast))
+                });
+            }
+        }
         let mut buckets = BTreeMap::<usize, (Vec<f64>, Vec<f64>)>::new();
         for fold in &self.folds {
             let first = fold.split.test.start - fold.split.train.end + 1;
@@ -172,8 +193,17 @@ impl Backtest {
         if self.alpha.is_none() {
             return f64::NAN;
         }
-        let (actual, lower, upper) = self.pooled();
-        crate::metrics::coverage(&actual, &lower, &upper)
+        let mut count = 0;
+        let mut hits = 0;
+        for fold in &self.folds {
+            let Some(n) = crate::metrics::coverage_hits(&fold.actual, &fold.lower, &fold.upper)
+            else {
+                return f64::NAN;
+            };
+            hits += n;
+            count += fold.actual.len();
+        }
+        hits as f64 / count as f64
     }
 
     /// Winkler score of the intervals, pooled across folds. `NaN`
@@ -182,18 +212,26 @@ impl Backtest {
         let Some(alpha) = self.alpha else {
             return f64::NAN;
         };
-        let (actual, lower, upper) = self.pooled();
-        crate::metrics::winkler_score(&actual, &lower, &upper, alpha)
-    }
-
-    fn pooled(&self) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
-        let pool = |pick: fn(&BacktestFold) -> &Vec<f64>| -> Vec<f64> {
-            self.folds
-                .iter()
-                .flat_map(|f| pick(f).iter().copied())
-                .collect()
-        };
-        (pool(|f| &f.actual), pool(|f| &f.lower), pool(|f| &f.upper))
+        if !(0.0 < alpha && alpha < 1.0) {
+            return f64::NAN;
+        }
+        // Preserve the pooled metric's eight-lane summation order even
+        // when folds have different lengths.
+        let fine = 2.0 / alpha;
+        let n = self.folds.iter().map(|f| f.actual.len()).sum::<usize>();
+        let mut losses = Vec::with_capacity(n);
+        for f in &self.folds {
+            assert_eq!(f.actual.len(), f.lower.len());
+            assert_eq!(f.actual.len(), f.upper.len());
+            losses.extend(
+                f.actual
+                    .iter()
+                    .zip(&f.lower)
+                    .zip(&f.upper)
+                    .map(|((&a, &l), &u)| crate::metrics::winkler_loss(a, l, u, fine)),
+            );
+        }
+        crate::linalg::sum_map(&losses, |x| x) / n as f64
     }
 }
 
@@ -296,8 +334,11 @@ where
         validate_alpha(alpha)?;
     }
     validate_columns(predictors, y.len()).map_err(ForecastInputError::from)?;
-    let mut folds = Vec::new();
-    for (fold, split) in splits.into_iter().enumerate() {
+    let splits = splits.into_iter();
+    // A custom iterator can be unbounded or fail on its first split.
+    let mut folds = Vec::with_capacity(splits.size_hint().0.min(4096));
+    let mut columns = Vec::with_capacity(predictors.len());
+    for (fold, split) in splits.enumerate() {
         if split.train.is_empty()
             || split.test.is_empty()
             || split.train.end > split.test.start
@@ -310,15 +351,15 @@ where
             });
         }
         let (train, actual) = split.slices(y);
-        let training: Vec<_> = predictors
-            .iter()
-            .map(|col| &col[split.train.clone()])
-            .collect();
-        let future: Vec<_> = predictors
-            .iter()
-            .map(|col| &col[split.train.end..split.test.end])
-            .collect();
-        let model = fit_model(train, &training).map_err(BacktestError::Fit)?;
+        columns.clear();
+        columns.extend(predictors.iter().map(|col| &col[split.train.clone()]));
+        let model = fit_model(train, &columns).map_err(BacktestError::Fit)?;
+        columns.clear();
+        columns.extend(
+            predictors
+                .iter()
+                .map(|col| &col[split.train.end..split.test.end]),
+        );
         let skip = split.test.start - split.train.end;
         let steps = split.test.end - split.train.end;
         let check_length = |field, actual| {
@@ -336,31 +377,45 @@ where
             ForecastInputError::Workflow(_) => BacktestError::Forecast { fold, source },
             other => other.into(),
         };
-        let (forecast, lower, upper) = match alpha {
+        // Move exact-sized outputs directly into the fold. Copy trimmed
+        // slices so a large gap or model workspace isn't retained per fold.
+        let keep = |values: Vec<f64>| {
+            if skip == 0 && values.capacity() == values.len() {
+                values
+            } else {
+                values[skip..].to_vec()
+            }
+        };
+        let (actual, forecast, lower, upper) = match alpha {
             None => {
                 let forecast = model
-                    .forecast_checked(steps, &future)
+                    .forecast_checked(steps, &columns)
                     .map_err(forecast_error)?;
                 check_length("forecast", forecast.len())?;
-                (forecast[skip..].to_vec(), Vec::new(), Vec::new())
+                (actual.to_vec(), keep(forecast), Vec::new(), Vec::new())
             }
             Some(alpha) => {
                 let f = model
-                    .forecast_with_intervals_checked(steps, &future, alpha)
+                    .forecast_with_intervals_checked(steps, &columns, alpha)
                     .map_err(forecast_error)?;
                 check_length("mean", f.mean.len())?;
                 check_length("variance", f.variance.len())?;
                 check_length("lower", f.lower.len())?;
                 check_length("upper", f.upper.len())?;
-                (
-                    f.mean[skip..].to_vec(),
-                    f.lower[skip..].to_vec(),
-                    f.upper[skip..].to_vec(),
-                )
+                // BacktestFold does not store variance. Reuse its buffer
+                // for the observations when the sizes match.
+                let observed = if f.variance.capacity() == actual.len() {
+                    let mut buffer = f.variance;
+                    buffer.copy_from_slice(actual);
+                    buffer
+                } else {
+                    actual.to_vec()
+                };
+                (observed, keep(f.mean), keep(f.lower), keep(f.upper))
             }
         };
         folds.push(BacktestFold {
-            actual: actual.to_vec(),
+            actual,
             split,
             forecast,
             lower,
@@ -653,6 +708,60 @@ mod tests {
     }
 
     #[test]
+    fn pooled_scores_match_flat_metrics_across_unequal_windows() {
+        let y = wiggly(65);
+        for gap in [0, 3, 17] {
+            let folds = [5, 1, 8, 13].into_iter().enumerate().map(|(i, len)| {
+                let end = 20 + i;
+                Split {
+                    train: i..end,
+                    test: end + gap..end + gap + len,
+                }
+            });
+            let mut bt = backtest_with_intervals(&y, folds, 0.13, naive).unwrap();
+            let mut actual = Vec::new();
+            let mut lower = Vec::new();
+            let mut upper = Vec::new();
+            for fold in &bt.folds {
+                let expected = naive(&y[fold.split.train.clone()])
+                    .unwrap()
+                    .forecast_with_intervals(gap + fold.actual.len(), 0.13);
+                assert_eq!(fold.actual, y[fold.split.test.clone()]);
+                assert_eq!(fold.forecast, expected.mean[gap..]);
+                assert_eq!(fold.lower, expected.lower[gap..]);
+                assert_eq!(fold.upper, expected.upper[gap..]);
+                actual.extend_from_slice(&fold.actual);
+                lower.extend_from_slice(&fold.lower);
+                upper.extend_from_slice(&fold.upper);
+            }
+            assert_eq!(
+                bt.coverage(),
+                crate::metrics::coverage(&actual, &lower, &upper)
+            );
+            assert_eq!(
+                bt.winkler_score(),
+                crate::metrics::winkler_score(&actual, &lower, &upper, 0.13)
+            );
+            let horizon = bt.scores_by_horizon(mae);
+            let leads = bt.scores_by_lead(mae);
+            assert_eq!(horizon.len(), 13);
+            for h in 0..13 {
+                let (a, f): (Vec<_>, Vec<_>) = bt
+                    .folds
+                    .iter()
+                    .filter(|fold| h < fold.actual.len())
+                    .map(|fold| (fold.actual[h], fold.forecast[h]))
+                    .unzip();
+                assert_eq!(horizon[h], mae(&a, &f));
+                assert_eq!(leads[h], (gap + h + 1, horizon[h]));
+            }
+            bt.folds[1].actual[0] = f64::NAN;
+            assert!(bt.coverage().is_nan());
+            assert!(bt.winkler_score().is_nan());
+        }
+    }
+
+    #[test]
     fn intervals_are_kept_and_scored() {
         let y = wiggly(60);
         let folds = ExpandingWindowSplit::new(30, 5).split(y.len());
@@ -701,5 +810,9 @@ mod tests {
         assert!(bt.folds.is_empty());
         assert!(bt.mean_score(mae).is_nan());
         assert!(bt.scores_by_horizon(mae).is_empty());
+        assert!(bt.scores_by_lead(mae).is_empty());
+        let empty = backtest_with_intervals(&line(5), [], 0.05, naive).unwrap();
+        assert!(empty.coverage().is_nan());
+        assert!(empty.winkler_score().is_nan());
     }
 }

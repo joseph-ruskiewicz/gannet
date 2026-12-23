@@ -88,8 +88,23 @@ impl SplitIter {
     }
 }
 
+impl ExactSizeIterator for SplitIter {}
+
 impl Iterator for SplitIter {
     type Item = Split;
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = if self.done {
+            0
+        } else {
+            self.n
+                .checked_sub(self.train_end)
+                .and_then(|n| n.checked_sub(self.gap))
+                .and_then(|n| n.checked_sub(self.horizon))
+                .map_or(0, |spare| 1 + spare / self.step)
+        };
+        (remaining, Some(remaining))
+    }
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.done {
@@ -470,6 +485,36 @@ pub fn try_sliding_window_split(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remaining_folds_include_the_last_full_window() {
+        for mut splits in [
+            SlidingWindowSplit::new(5, 3)
+                .with_gap(2)
+                .with_step(2)
+                .split_iter(14),
+            ExpandingWindowSplit::new(5, 3)
+                .with_gap(2)
+                .with_step(2)
+                .split_iter(15),
+        ] {
+            for left in (1..=3).rev() {
+                assert_eq!(splits.len(), left);
+                splits.next().unwrap();
+            }
+            assert_eq!(splits.len(), 0);
+            assert!(splits.next().is_none());
+            assert_eq!(splits.len(), 0);
+        }
+        let huge = ExpandingWindowSplit::new(1, 1).with_gap(usize::MAX);
+        assert_eq!(huge.split_iter(usize::MAX).len(), 0);
+        let mut last = SlidingWindowSplit::new(1, 1)
+            .with_step(usize::MAX)
+            .split_iter(usize::MAX);
+        assert_eq!(last.len(), 1);
+        last.next().unwrap();
+        assert_eq!(last.len(), 0);
+    }
 
     fn pairs(folds: &[Split]) -> Vec<(Range<usize>, Range<usize>)> {
         folds
