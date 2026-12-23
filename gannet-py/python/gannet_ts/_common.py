@@ -87,6 +87,34 @@ def _flat(x: np.ndarray) -> Array:
     return np.ascontiguousarray(x.ravel(order="F"))
 
 
+def _design(data: ArrayLike | None, rows: int, name: str) -> tuple[Array, int]:
+    if data is None:
+        return np.empty(0, dtype=np.float64), 0
+    x = _matrix(data)
+    if x.shape[0] != rows:
+        raise ValueError(f"{name} needs {rows} rows, got {x.shape[0]}")
+    if not x.shape[1]:
+        raise ValueError(f"{name} needs at least one column")
+    if not np.isfinite(x).all():
+        raise ValueError(f"{name} contains a non-finite value")
+    return _flat(x), x.shape[1]
+
+
+def predictor_names(selection):
+    """Normalize a single name or an ordered collection of distinct names."""
+    names = (selection,) if isinstance(selection, str) else tuple(selection)
+    if not names or not all(isinstance(k, str) for k in names) or len(set(names)) != len(names):
+        raise ValueError("predictors must contain distinct column names")
+    return names
+
+
+def _named_matrix(frame, names):
+    columns = [np.asarray(frame[k]) for k in names]
+    if any(col.ndim != 1 for col in columns):
+        raise ValueError("each named predictor must be a single column")
+    return np.column_stack(columns)
+
+
 def _predictors(
     current: ArrayLike | None, legacy: ArrayLike | None, *, future: bool = False
 ) -> ArrayLike | None:
@@ -101,6 +129,12 @@ def _predictors(
 
 def training_columns(y, selection):
     """Resolve an explicit request for dataset columns, preserving matrix inputs."""
+    if isinstance(selection, dict) or hasattr(selection, "columns"):
+        labels = getattr(selection, "column_names", getattr(selection, "columns", selection))
+        # Integer-indexed frames retain positional matrix semantics.
+        if all(isinstance(k, str) for k in labels):
+            names = predictor_names(labels)
+            return _named_matrix(selection, names), names
     if isinstance(selection, str):
         names = getattr(y, "predictor_names", ()) if selection == "auto" else (selection,)
     elif (
@@ -142,11 +176,11 @@ def future_columns(fit, future):
         if not all(k in available for k in names):
             raise ValueError(f"Future predictors must include {', '.join(names)}.")
         calendar = getattr(fit, "_calendar", None)
-        if calendar and "date" in available:
+        if calendar and "date" in available and "date" not in names:
             supplied = np.asarray(future["date"]).astype("datetime64[us]")
             if not np.array_equal(supplied, calendar.dates(calendar.length, len(supplied))):
                 raise ValueError(
                     "Future predictor dates must follow the training calendar in order."
                 )
-        return np.column_stack([np.asarray(future[k]) for k in names])
+        return _named_matrix(future, names)
     return future

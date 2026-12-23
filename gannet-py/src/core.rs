@@ -733,7 +733,7 @@ impl ModelSpec {
             .map_err(text)
     }
 
-    pub fn arima_with_predictors(
+    pub fn forecast_with_predictors(
         &self,
         y: &[f64],
         predictors: &[&[f64]],

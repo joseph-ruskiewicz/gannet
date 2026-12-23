@@ -48,7 +48,7 @@ from gannet_ts._numeric import (
     irfft,
     rfftfreq,
 )
-from gannet_ts._common import Decomposition, Forecast, _flat, _matrix, _predictors, _series
+from gannet_ts._common import Decomposition, Forecast, _design, _flat, _matrix, _predictors, _series
 from gannet_ts._features import LagMatrix, fourier_terms, lag_matrix, linear_trend, seasonal_dummies
 from gannet_ts._metrics import (
     coverage,
@@ -585,13 +585,10 @@ def lag_regression(
     Forecasting then needs their future values.
     """
     calendar = getattr(y, "_calendar", None)
-    predictors, names = _training_columns(y, predictors)
+    predictors, names = _training_columns(y, _predictors(predictors, exog))
     y = _series(y)
     terms = _lag_terms(lags, rolling_means, trend, seasonal_dummies, fourier, ridge, lasso, fit_intercept)
-    predictors = _predictors(predictors, exog)
-    past = np.empty((0, 0)) if predictors is None else _matrix(predictors)
-    if predictors is not None and past.shape[0] != len(y):
-        raise ValueError(f"predictors has {past.shape[0]} rows but y has {len(y)} values")
+    past, count = _design(predictors, len(y), "predictors")
     model = _internal.lag_regression(
         y,
         terms["lags"],
@@ -601,14 +598,16 @@ def lag_regression(
         (terms["fourier_period"], terms["fourier_k"]),
         (terms["ridge"], terms["lasso"]),
         terms["fit_intercept"],
-        _flat(past),
-        past.shape[1],
+        past,
+        count,
     )
     result = LagRegression(model, len(y))
     result._calendar = calendar
     result._predictor_names = names
-    if names:
-        result.terms = [names[int(k[10:])] if k.startswith("predictor_") else k for k in result.terms]
+    if names and exog is None:
+        terms = [names[int(k[10:])] if k.startswith("predictor_") else k for k in result.terms]
+        if len(set(terms)) == len(terms):
+            result.terms = terms
     if exog is not None:
         # Preserve coefficient keys for callers using the legacy keyword.
         result.terms = [name.replace("predictor_", "exog_") for name in result.terms]

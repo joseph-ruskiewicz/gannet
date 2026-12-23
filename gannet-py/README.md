@@ -79,6 +79,12 @@ gt.croston_forecast(demand, 4, variant="sba")              # an array: Croston h
 All but `croston_forecast` return a `Forecast` with `mean`, `lower`,
 and `upper`. `level` is the interval's coverage in percent.
 
+ARIMA and lag regression accept predictor matrices, dictionaries of
+columns, or DataFrames with distinct string column names. A named fit
+matches future columns by name, even if their order changes. NumPy arrays
+are positional, so keep their columns in training order. All values must
+be finite, including the first rows used to build lags.
+
 For ARIMAX, pass one row of predictors per observation and one per
 future step. Keep the columns in the same order. A one-dimensional
 array works for a single predictor. Gannet estimates the regression
@@ -533,7 +539,8 @@ sorts sales and promotions together before splitting.
 
 Use `predictors` and `future_predictors` in new code. The old lag regression
 keywords `exog` and `exog_future` still work with a deprecation warning.
-The new coefficient names start at `predictor_0`. Fitting with `exog`
+Named lag predictors keep their names unless they collide with model terms.
+Positional or conflicting names start at `predictor_0`. Fitting with `exog`
 keeps the old `exog_0` names. The Breusch-Pagan and White tests also
 accept `predictors` in place of `exog`.
 
@@ -834,7 +841,7 @@ forecasts = (
 # store | month | mean | lower | upper, with `month` holding future dates
 ```
 
-For ARIMA with predictors, supply a Polars DataFrame with one row per
+For ARIMA or lag regression with predictors, supply a Polars DataFrame with one row per
 future step in chronological order. Gannet matches the columns by name.
 Grouped forecasts share a schedule unless you pass `group_by`.
 
@@ -849,7 +856,7 @@ forecast = history.select(
 ```
 
 To give each store its own schedule, use the same key in the aggregation
-and in `arima_forecast`. Supply one row per step per store. Gannet keeps
+and in the forecast expression. Supply one row per step per store. Gannet keeps
 the order of each store's future rows even when stores are interleaved.
 The `by` and `every` options apply to history only.
 
@@ -886,8 +893,16 @@ gp.lag_regression_forecast(
 )
 ```
 
-The lag regression takes the options of `gt.lag_regression_forecast`,
-except outside regressors.
+The generic and model-specific expressions take the same predictor arguments.
+For example, use the store schedules above with lag regression inside
+`history.lazy().group_by("store").agg(...)`.
+
+```python
+gp.forecast(
+    "sales", "lag_regression", lags=[1, 2], steps=2,
+    predictors=["promo"], future_predictors=future, group_by="store",
+).alias("fc")
+```
 
 ### Transforms
 

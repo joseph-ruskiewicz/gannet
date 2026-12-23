@@ -60,6 +60,7 @@ import polars as pl
 from polars.plugins import register_plugin_function
 
 from gannet_ts import DtwKnn, DtwKnnRegressor, _spec
+from gannet_ts._common import predictor_names as _predictor_names
 from gannet_ts.datasets import polars as datasets
 from gannet_ts._spec import Model, ModelLike
 from gannet_ts._workflows import Conformal, Ensemble, GridSearch, ModelSearch, Pipeline
@@ -259,7 +260,6 @@ def _forecast(
     period: int,
     steps: int,
     level: float,
-    lag: _spec.Spec | None = None,
     model: _spec.Spec | None = None,
     predictors: tuple[str, ...] = (),
     future_predictors: list[list[float]] | None = None,
@@ -281,7 +281,6 @@ def _forecast(
             "period": period,
             "steps": steps,
             "level": level,
-            "lag": lag,
             "model": model,
             "future_predictors": future_predictors or [],
             "schedules": len(schedules),
@@ -358,6 +357,7 @@ def lag_regression_forecast(
     steps: int,
     predictors: Iterable[str] | None = None,
     future_predictors: pl.DataFrame | None = None,
+    group_by: str | None = None,
     lags: Iterable[int],
     rolling_means: Iterable[int] = (),
     trend: bool = False,
@@ -373,46 +373,15 @@ def lag_regression_forecast(
     """Regress each series on its own lags and forecast ``steps`` ahead.
 
     The options are those of :func:`gannet_ts.lag_regression_forecast`,
-    with optional outside regressors in historical and future column order. Same output as
+    with future columns matched by name. Use a separate schedule per group
+    with group_by, as in :func:`arima_forecast`. Same output as
     :func:`auto_arima_forecast`.
     """
-    lag = _spec.lag_terms(
-        lags,
-        rolling_means,
-        trend,
-        seasonal_dummies,
-        fourier,
-        ridge,
-        lasso,
-        fit_intercept,
-    )
-    if (predictors is None) != (future_predictors is None):
-        raise ValueError("predictors and future_predictors go together")
-    names = (predictors,) if isinstance(predictors, str) else tuple(predictors or ())
-    future = []
-    if future_predictors is not None:
-        if (
-            not names
-            or len(set(names)) != len(names)
-            or future_predictors.height != steps
-        ):
-            raise ValueError("expected distinct predictors and a future row per step")
-        for name in names:
-            column = future_predictors[name].cast(pl.Float64)
-            if column.null_count() or not column.is_finite().all():
-                raise ValueError("future predictors must be finite")
-            future.append(column.to_list())
-    return _forecast(
-        "lag_regression_forecast",
-        value,
-        by,
-        every,
-        0,
-        steps,
-        level,
-        lag,
-        predictors=names,
-        future_predictors=future,
+    return forecast(
+        value, "lag_regression", steps=steps, by=by, every=every, level=level,
+        predictors=predictors, future_predictors=future_predictors, group_by=group_by,
+        lags=lags, rolling_means=rolling_means, trend=trend, seasonal_dummies=seasonal_dummies,
+        fourier=fourier, ridge=ridge, lasso=lasso, fit_intercept=fit_intercept,
     )
 
 
@@ -596,6 +565,48 @@ def lag_regression(
 # ---- forecasts from any model ----------------------------------------------
 
 
+def _predictor_schedule(predictors, future_predictors, group_by, steps):
+    if (predictors is None) != (future_predictors is None):
+        raise ValueError("predictors and future_predictors go together")
+    if group_by is not None and future_predictors is None:
+        raise ValueError("group_by requires future_predictors")
+    schedules: tuple[pl.Expr, ...] = ()
+    names: tuple[str, ...] = ()
+    future: list[list[float]] = []
+    if predictors is not None and future_predictors is not None:
+        names = _predictor_names(predictors)
+        if group_by is None and future_predictors.height != steps:
+            raise ValueError("future_predictors must have one row per forecast step")
+        for name in names:
+            if name not in future_predictors:
+                raise ValueError(f"future_predictors is missing {name!r}")
+            values = future_predictors[name].cast(pl.Float64)
+            if values.null_count() or not values.is_finite().all():
+                raise ValueError(f"future_predictors column {name!r} must be finite")
+            if group_by is None:
+                future.append(values.to_list())
+        if group_by is not None:
+            if group_by not in future_predictors or group_by in names:
+                raise ValueError("group_by must name a separate column in future_predictors")
+            if future_predictors[group_by].null_count():
+                raise ValueError("future_predictors group keys cannot be null")
+            grouped = future_predictors.group_by(group_by).agg(pl.col(*names).cast(pl.Float64))
+            if not grouped.height or (grouped[names[0]].list.len() != steps).any():
+                raise ValueError("future_predictors must have exactly steps rows per group")
+            # Resolve one list per key inside each Polars aggregation. A mixed
+            # history yields more than one list and fails the horizon check.
+            keys = pl.lit(grouped[group_by]).implode()
+            schedules = tuple(
+                pl.col(group_by).unique().replace_strict(
+                    keys, pl.lit(grouped[name]).implode(),
+                    default=pl.lit(None, dtype=pl.List(pl.Float64)),
+                    return_dtype=pl.List(pl.Float64),
+                ).explode()
+                for name in names
+            )
+    return names, future, schedules
+
+
 def forecast(
     value: IntoExpr,
     model: ModelLike,
@@ -605,6 +616,9 @@ def forecast(
     by: IntoExpr | None = None,
     every: str | None = None,
     level: float = 95.0,
+    predictors: Iterable[str] | None = None,
+    future_predictors: pl.DataFrame | None = None,
+    group_by: str | None = None,
     **params: Any,
 ) -> pl.Expr:
     """Fit ``model`` to each series and forecast ``steps`` ahead.
@@ -614,11 +628,19 @@ def forecast(
 
         gp.forecast("sales", "theta", steps=12, period=12, by="month", every="1mo")
 
-    Same output as :func:`auto_arima_forecast`. Croston has no
+    For ARIMA and lag regression, pass historical column names and a
+    future frame with one row per step in forecast order. Use group_by
+    for separate schedules per group. Same output as :func:`auto_arima_forecast`. Croston has no
     prediction interval, so its struct has no ``lower`` and ``upper``.
     """
     spec = _spec.forecast_spec(model, params, steps)
-    return _forecast("forecast", value, by, every, 0, steps, level, model=spec)
+    if predictors is not None and spec.get("model") not in ("arima", "lag_regression"):
+        raise ValueError("predictors require an arima or lag_regression model")
+    names, future, schedules = _predictor_schedule(predictors, future_predictors, group_by, steps)
+    return _forecast(
+        "forecast", value, by, every, 0, steps, level, model=spec,
+        predictors=names, future_predictors=future, schedules=schedules,
+    )
 
 
 def _leaderboard(
@@ -767,9 +789,7 @@ def backtest(
         )
         bt.group_by("store", "fold").agg(gp.smape("actual", "forecast"))
     """
-    names = (predictors,) if isinstance(predictors, str) else tuple(predictors or ())
-    if predictors is not None and (not names or len(set(names)) != len(names)):
-        raise ValueError("expected distinct predictor column names")
+    names = () if predictors is None else _predictor_names(predictors)
     return register_plugin_function(
         plugin_path=_LIB,
         function_name="backtest",
@@ -812,53 +832,11 @@ def arima_forecast(
     shared by history and future to use a separate schedule per group.
     Otherwise all groups share the same schedule.
     """
-    if (predictors is None) != (future_predictors is None):
-        raise ValueError("predictors and future_predictors go together")
-    if group_by is not None and future_predictors is None:
-        raise ValueError("group_by requires future_predictors")
-    schedules: tuple[pl.Expr, ...] = ()
-    names: tuple[str, ...] = ()
-    future: list[list[float]] = []
-    if predictors is not None and future_predictors is not None:
-        names = (predictors,) if isinstance(predictors, str) else tuple(predictors)
-        if not names or len(set(names)) != len(names):
-            raise ValueError("predictors must contain distinct column names")
-        if group_by is None and future_predictors.height != steps:
-            raise ValueError("future_predictors must have one row per forecast step")
-        for name in names:
-            if name not in future_predictors:
-                raise ValueError(f"future_predictors is missing {name!r}")
-            values = future_predictors[name].cast(pl.Float64)
-            if values.null_count() or not values.is_finite().all():
-                raise ValueError(f"future_predictors column {name!r} must be finite")
-            if group_by is None:
-                future.append(values.to_list())
-        if group_by is not None:
-            if group_by not in future_predictors or group_by in names:
-                raise ValueError("group_by must name a separate column in future_predictors")
-            if future_predictors[group_by].null_count():
-                raise ValueError("future_predictors group keys cannot be null")
-            grouped = future_predictors.group_by(group_by).agg(pl.col(*names).cast(pl.Float64))
-            if not grouped.height or (grouped[names[0]].list.len() != steps).any():
-                raise ValueError("future_predictors must have exactly steps rows per group")
-            # Resolve one list per key inside each Polars aggregation. A mixed
-            # history yields more than one list and fails the horizon check.
-            keys = pl.lit(grouped[group_by]).implode()
-            schedules = tuple(
-                pl.col(group_by).unique().replace_strict(
-                    keys, pl.lit(grouped[name]).implode(),
-                    default=pl.lit(None, dtype=pl.List(pl.Float64)),
-                    return_dtype=pl.List(pl.Float64),
-                ).explode()
-                for name in names
-            )
-    spec = _spec.model_spec("arima", dict(
+    return forecast(
+        value, "arima", steps=steps, by=by, every=every, level=level,
+        predictors=predictors, future_predictors=future_predictors, group_by=group_by,
         order=order, seasonal_order=seasonal_order,
         include_constant=include_constant, method=method,
-    ))
-    return _forecast(
-        "forecast", value, by, every, 0, steps, level, model=spec,
-        predictors=names, future_predictors=future, schedules=schedules,
     )
 
 

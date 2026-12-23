@@ -13,7 +13,7 @@ from ._calendar import resolve_period, model_params
 from numpy.typing import ArrayLike
 
 from gannet_ts import _internal, _metrics, _spec
-from gannet_ts._common import Array, Forecast, _flat, _matrix, _series
+from gannet_ts._common import Array, Forecast, _design, _series
 from gannet_ts._spec import Model, ModelLike
 from gannet_ts._stats import LjungBoxResult
 
@@ -33,19 +33,6 @@ def _forecast(y: ArrayLike, spec: _spec.Spec, steps: int, level: float) -> Forec
     if _python_spec(spec):
         return _fit_spec(_series(y), spec).forecast(steps, level=level)._dated(y)
     return Forecast(*_internal.forecast(_series(y), json.dumps(spec), steps, level))._dated(y)
-
-
-def _design(data: ArrayLike | None, rows: int, name: str) -> tuple[Array, int]:
-    if data is None:
-        return np.empty(0, dtype=np.float64), 0
-    x = _matrix(data)
-    if x.shape[0] != rows:
-        raise ValueError(f"{name} needs {rows} rows, got {x.shape[0]}")
-    if not x.shape[1]:
-        raise ValueError(f"{name} needs at least one column")
-    if not np.isfinite(x).all():
-        raise ValueError(f"{name} contains a non-finite value")
-    return _flat(x), x.shape[1]
 
 
 def forecast(

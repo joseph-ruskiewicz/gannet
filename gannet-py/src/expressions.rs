@@ -305,9 +305,6 @@ struct ForecastKwargs {
     period: u32,
     steps: usize,
     level: f64,
-    /// The lag regression's terms. Only that expression sends it.
-    #[serde(default)]
-    lag: Option<core::LagSpec>,
     /// The model, for the general `forecast` expression.
     #[serde(default)]
     model: Option<core::ModelSpec>,
@@ -411,7 +408,7 @@ fn forecast(inputs: &[Series], kwargs: ForecastKwargs) -> PolarsResult<Series> {
         } else {
             grouped.iter().map(|c| &**c).collect()
         };
-        model.arima_with_predictors(
+        model.forecast_with_predictors(
             &prepared.y,
             &predictors,
             &future,
@@ -441,35 +438,6 @@ fn seasonal_naive_forecast(inputs: &[Series], kwargs: ForecastKwargs) -> PolarsR
     let forecast =
         core::seasonal_naive_forecast(&prepared.y, kwargs.period, kwargs.steps, kwargs.level)
             .map_err(compute_error)?;
-    forecast_series(&prepared, &kwargs, forecast)
-}
-
-#[polars_expr(output_type_func_with_kwargs=forecast_fields)]
-fn lag_regression_forecast(inputs: &[Series], kwargs: ForecastKwargs) -> PolarsResult<Series> {
-    let width = kwargs.future_predictors.len();
-    polars_ensure!(inputs.len()==1+width+usize::from(kwargs.every.is_some()),ShapeMismatch:"expected one history column per future predictor");
-    let plan = Plan::new(
-        inputs.get(1 + width),
-        kwargs.every.as_deref(),
-        inputs[0].len(),
-    )?;
-    let prepared = Prepared {
-        y: Values::strict(&plan.sorted(&inputs[0])?)?,
-        plan,
-    };
-    let data = inputs[1..1 + width]
-        .iter()
-        .map(|c| Values::strict(&prepared.plan.sorted(c)?))
-        .collect::<PolarsResult<Vec<_>>>()?;
-    let predictors: Vec<&[f64]> = data.iter().map(|v| &**v).collect();
-    let future: Vec<_> = kwargs.future_predictors.iter().map(Vec::as_slice).collect();
-    let spec = kwargs
-        .lag
-        .as_ref()
-        .ok_or_else(|| compute_error("missing the lag regression's terms".into()))?;
-    let forecast = core::lag_regression(&prepared.y, &predictors, spec)
-        .and_then(|fit| core::lag_forecast(&fit, &future, kwargs.steps, kwargs.level))
-        .map_err(compute_error)?;
     forecast_series(&prepared, &kwargs, forecast)
 }
 

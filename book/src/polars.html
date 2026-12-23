@@ -152,7 +152,10 @@ let out = history.lazy().group_by([col("store")]).agg([forecast]).collect()?;</c
 <h3 id="adding-predictors"><a class="header" href="#adding-predictors">Adding predictors</a></h3>
 <p>Here <code>history</code> contains weekly sales and
 two predictors. Each row of <code>future</code> gives the holiday and promotion flags
-for one upcoming week, in order.</p>
+for one upcoming week, in order. Give each predictor a distinct name.
+Gannet matches future columns by name and requires finite values throughout
+the history and forecast horizon. Rust slices and NumPy arrays use training
+column order instead.</p>
 <div data-example="adding-predictors">
 <pre><code class="language-rust">use gannet::{polars_compat::GannetExpr, ArimaOpts};
 use polars::prelude::{col, IntoLazy};
@@ -175,7 +178,9 @@ to fit one model per store with a shared future schedule.</p>
 <p>Add <code>store</code> to the future frame and match it to the grouping key in
 history. Both columns must have the same type. Each store needs exactly
 12 rows for a 12-week forecast. Stores can be interleaved. Within each
-store, put the rows in forecast order.</p>
+store, put the rows in forecast order. In Python Polars, both
+<code>gp.arima_forecast</code> and <code>gp.lag_regression_forecast</code>
+accept <code>group_by="store"</code> and the same future frame.</p>
 <div data-example="a-different-schedule-for-each-store">
 <pre><code class="language-rust">let fc = col("sales")
     .arima(ArimaOpts::new(1, 1, 1))
