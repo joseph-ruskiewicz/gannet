@@ -1,0 +1,15 @@
+[package]
+name = "backtest-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["timing"]
+timing = ["dep:criterion"]
+allocations = ["dep:allocation-counter"]
+
+[dependencies]
+gannet = { path = "../..", default-features = false, features = ["models"] }
+criterion = { version = "=0.7.0", default-features = false, optional = true }
+allocation-counter = { version = "=0.8.1", optional = true }
