@@ -75,7 +75,10 @@ impl LagRegressionOpts {
     }
     /// Regress on every lag from 1 to `p`: an AR(p) model.
     pub fn ar(p: usize) -> Self {
-        Self::new(&(1..=p).collect::<Vec<usize>>())
+        Self {
+            lags: (1..=p).collect(),
+            ..Self::new(&[])
+        }
     }
     /// Set the lags.
     ///
@@ -394,8 +397,8 @@ impl LagRegressionFit {
         let (roll_b, rest) = rest.split_at(self.rolling_means.len());
         let (time_b, predictor_b) = rest.split_at(self.n_time_terms);
         let time_columns = self.time_terms.columns(steps, self.n_obs);
-        let mut history = self.tail.clone();
-        history.reserve(steps);
+        let mut history = Vec::with_capacity(self.tail.len() + steps);
+        history.extend_from_slice(&self.tail);
         for h in 0..steps {
             let len = history.len();
             let mut value = self.regression.intercept;
@@ -620,14 +623,16 @@ pub fn lag_regression_with_predictors(
         });
     }
     let target = &y[start..];
-    let lag_columns = opts.lags.iter().map(|&k| y[start - k..n - k].to_vec());
     let rolling_columns = windows.iter().map(|&w| {
         (start..n)
             .map(|t| y[t - w..t].iter().sum::<f64>() / w as f64)
             .collect::<Vec<f64>>()
     });
-    let built: Vec<Vec<f64>> = lag_columns.chain(rolling_columns).collect();
-    let mut columns: Vec<&[f64]> = built.iter().map(|c| c.as_slice()).collect();
+    let rolling: Vec<_> = rolling_columns.collect();
+    let mut columns =
+        Vec::with_capacity(opts.lags.len() + windows.len() + time_columns.len() + predictors.len());
+    columns.extend(opts.lags.iter().map(|&k| &y[start - k..n - k]));
+    columns.extend(rolling.iter().map(Vec::as_slice));
     columns.extend(time_columns.iter().map(|c| &c[start..]));
     columns.extend(predictors.iter().map(|c| &c[start..]));
     let regression_opts = RegressionOpts::new().with_fit_intercept(opts.fit_intercept);

@@ -314,12 +314,14 @@ pub fn ridge(
         .zip(&x_means)
         .enumerate()
         .map(|(j, (column, m))| {
-            let mut col: Vec<f64> = column.iter().map(|v| v - m).collect();
+            let mut col = Vec::with_capacity(n + k);
+            col.extend(column.iter().map(|v| v - m));
             col.extend((0..k).map(|i| if i == j { root } else { 0.0 }));
             col
         })
         .collect();
-    let mut target: Vec<f64> = y.iter().map(|v| v - y_mean).collect();
+    let mut target = Vec::with_capacity(n + k);
+    target.extend(y.iter().map(|v| v - y_mean));
     target.extend(std::iter::repeat_n(0.0, k));
     let solution = least_squares(design, target).ok_or(RegressionError::Singular)?;
 

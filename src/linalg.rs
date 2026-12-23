@@ -275,18 +275,21 @@ pub(crate) fn least_squares(
             return None;
         }
         let alpha = if columns[j][j] > 0.0 { -tail } else { tail };
-        let mut v: Vec<f64> = columns[j][j..].to_vec();
+        // R already holds the entries we need from this column. Use
+        // its remaining rows for the Householder vector in place.
+        let (used, remaining) = columns.split_at_mut(j + 1);
+        let v = &mut used[j][j..];
         v[0] -= alpha;
-        let vtv = dot(&v, &v);
+        let vtv = dot(v, v);
         r[j * k + j] = alpha;
         if vtv > 0.0 {
             let reflect = |col: &mut [f64]| {
-                let scale = 2.0 * dot(&v, col) / vtv;
-                for (c, a) in col.iter_mut().zip(&v) {
+                let scale = 2.0 * dot(v, col) / vtv;
+                for (c, a) in col.iter_mut().zip(v.iter()) {
                     *c -= scale * a;
                 }
             };
-            for later in columns.iter_mut().skip(j + 1) {
+            for later in remaining {
                 reflect(&mut later[j..]);
             }
             reflect(&mut target[j..]);
