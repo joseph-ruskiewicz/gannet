@@ -56,7 +56,9 @@
 //! | `models` | yes | Forecasting and clustering in `gannet::models`, also re-exported at the crate root |
 //! | `catch22` | yes | `transforms::features::catch22` and the `realfft` dependency |
 //! | `spectral` | yes | Periodogram, Welch PSD and FFT helpers in [`stats`] via `realfft` and native kernels |
-//! | `datasets` | no | Classic series and a labeled generator in `gannet::datasets` |
+//! | `datasets` | no | Bundled series, labeled data and seeded generators in `gannet::datasets` |
+//! | `serde` | no | Serialization of supported fitted transforms and models for trusted, version-matched snapshots. Does not enable `models`. |
+//! | `neural` | no | DLinear and N-BEATS on CPU in `models::neural` via Burn. Enables `models`. |
 //! | `arrow` | no | `arrow_compat` for Arrow 59 arrays and record batches. Enables `models`. |
 //! | `polars` | no | `polars_compat` for Polars 0.54 series and frames. Enables `models`. |
 //! | `polars-lazy` | no | `polars_compat::GannetExpr` for transforms, smoothing, gap filling, forecast metrics, decomposition and ARIMA forecasts. Enables `polars`. |

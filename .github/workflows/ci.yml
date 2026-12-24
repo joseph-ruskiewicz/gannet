@@ -37,8 +37,8 @@ jobs:
       matrix:
         include:
           - rust: "1.88.0"
-            build: library and Arrow
-            args: --features arrow,datasets
+            build: non-Polars features
+            args: --features arrow,datasets,neural,serde
           - rust: "1.91.0"
             build: all features
             args: --all-features
@@ -101,16 +101,19 @@ jobs:
       - name: Clippy, bindings
         working-directory: gannet-py
         run: cargo clippy --all-targets --all-features -- -D warnings
-      - name: Check documentation and examples with isolated features
+      - name: Check docs and lint isolated features and example combinations
         env:
           RUSTDOCFLAGS: -D warnings
         run: |
-          for features in "" models catch22 spectral datasets arrow polars polars-lazy; do
+          for features in "" models catch22 spectral datasets arrow polars polars-lazy neural serde \
+                          models,datasets models,spectral models,serde neural,datasets; do
             cargo doc --no-deps --no-default-features --features "$features"
-            cargo check --examples --no-default-features --features "$features"
+            cargo clippy --lib --examples --no-default-features --features "$features" -- -D warnings
           done
-          cargo check --examples --no-default-features --features models,datasets
-          cargo check --examples --no-default-features --features models,spectral
+      - name: Check snapshots with and without forecasting
+        run: |
+          cargo test --no-default-features --features serde --test snapshots
+          cargo test --no-default-features --features models,serde --test snapshots
       - name: Check default and full documentation
         env:
           RUSTDOCFLAGS: -D warnings

@@ -48,6 +48,7 @@ Everything ships in one crate, and Cargo features choose the parts:
 | Feature | Default | Module | What it adds |
 | --- | --- | --- | --- |
 | `models` | yes | `gannet::models` | ARIMA, Holt-Winters, Theta, STL forecasting, baselines, linear regression, clustering |
+| `serde` | no | Fitted transforms and models | Serialize supported fits for trusted snapshots from the same version. Enable `models,serde` for forecasting with defaults disabled. |
 | `neural` | no | `gannet::models::neural` | Train DLinear and N-BEATS on CPU with Burn. Enables `models`. [PyTorch comparison](benchmarks/neural/README.md) |
 | `catch22` | yes | `gannet::transforms::features::catch22` | The catch22 / catch24 feature set. Pulls in `realfft`. |
 | `spectral` | yes | `gannet::stats` | Periodogram, Welch PSD, and FFT helpers. Pulls in `realfft`. |
@@ -178,6 +179,7 @@ cargo run --no-default-features --features polars-lazy --example polars_time
 | None | `stationarity`, `loess_smoothing`, `distances` | Differencing decisions, smoother settings and distances between signals |
 | None | `standard_scaler`, `min_max_scaler` | Fit a scaler and invert the transformation |
 | `models` | `arima_workflow`, `arimax` | Model diagnostics and external predictors |
+| `neural,datasets` | [`bench_neural`](examples/bench_neural.rs), [`ablate_nbeats`](examples/ablate_nbeats.rs) | Compare CPU forecasts and N-BEATS settings |
 | `models,datasets` | `clustering` | Group Cylinder–Bell–Funnel signals and inspect the medoids |
 | `catch22` | `catch22_features` | Compare fingerprints of four simulated signals |
 | `spectral` | [`spectral_cycle`](examples/spectral_cycle.rs) | Recover a 24-hour cycle and check the inverse FFT |
