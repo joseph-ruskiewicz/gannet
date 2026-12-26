@@ -5,22 +5,22 @@
 <code>src/main.rs</code> in a Cargo project. Enable the bundled datasets in
 <code>Cargo.toml</code>. For Rust with Polars, include both dependencies below.</p>
 <pre><code class="language-toml">[dependencies]
-gannet = { version = "0.1", features = ["datasets", "polars-lazy"] }
+gannet = { version = "0.1.6", features = ["datasets", "polars-lazy"] }
 polars = { version = "0.54", default-features = false, features = ["lazy"] }
 </code></pre>
 <p>For Rust alone, remove the <code>polars</code> dependency and keep only
 <code>features = ["datasets"]</code> on Gannet. Run the example with <code>cargo run</code>.</p>
 <p>For Python 3.10 or later, install one of these packages in your virtual
 environment and run the copied code in a script or notebook.</p>
-<pre><code class="language-sh">python -m pip install gannet-ts
-python -m pip install 'gannet-ts[polars]'  # Includes Polars
+<pre><code class="language-sh">python -m pip install 'gannet-ts>=0.1.6'
+python -m pip install 'gannet-ts[polars]>=0.1.6'  # Includes Polars
 </code></pre>
 <p>The <a href="./arrow.html">Arrow examples</a> also use <code>pyarrow</code> in Python or the
 <code>arrow</code> feature and Arrow 59 in Rust.</p>
 <h2 id="minimal-rust-dependency"><a class="header" href="#minimal-rust-dependency">Minimal Rust dependency</a></h2>
 <p>For projects that supply their own data, add Gannet to <code>Cargo.toml</code></p>
 <pre><code class="language-toml">[dependencies]
-gannet = "0.1"
+gannet = "0.1.6"
 </code></pre>
 <p>Everything ships in one crate, and Cargo features choose the parts.
 The transforms in <code>gannet::transforms</code> (scalers, power transforms,
@@ -31,8 +31,7 @@ functions in <code>gannet::stats</code>, the forecast metrics in
 <code>gannet::splitters</code>, and the tests in <code>gannet::diagnostics</code>
 (Ljung-Box, KPSS, <code>ndiffs</code>) are always available.</p>
 <h2 id="features"><a class="header" href="#features">Features</a></h2>
-<p>This table describes the development checkout. The <code>serde</code> and
-<code>neural</code> features are new since the 0.1.5 release.</p>
+<p>Gannet <a href="./changelog.html#v0-1-6">0.1.6</a> adds two optional features. Enable <code>serde</code> to save supported fitted models or <code>neural</code> for CPU forecasting with DLinear and N-BEATS.</p>
 <div class="table-wrapper"><table><thead><tr><th>Feature</th><th>Default</th><th>Pulls in</th><th>Enables</th></tr></thead><tbody>
 <tr><td><code>models</code></td><td>yes</td><td>nothing</td><td><code>gannet::models</code>: ARIMA, Holt-Winters, Theta, STL forecasting, baselines, and regression.</td></tr>
 <tr><td><code>catch22</code></td><td>yes</td><td><code>realfft</code></td><td><code>gannet::transforms::features::catch22</code>: the <a href="./catch22.html">catch22 / catch24</a> feature set.</td></tr>
@@ -51,7 +50,7 @@ gannet = { version = "0.1", default-features = false, features = ["catch22"] }
 </code></pre>
 <p>Enable one or both adapters:</p>
 <pre><code class="language-toml">[dependencies]
-gannet = { version = "0.1", features = ["arrow", "polars"] }
+gannet = { version = "0.1.6", features = ["arrow", "polars"] }
 </code></pre>
 <p>When <strong>both</strong> are enabled, <code>polars_compat::loess_batch</code> routes through
 the shared SIMD kernel instead of the scalar rayon fallback.</p>
@@ -82,7 +81,7 @@ cargo test --no-default-features --features neural --lib neural
 enable both <code>models</code> and <code>datasets</code> with
 <code>cargo run --no-default-features --features models,datasets --example holt_winters</code>.</p>
 <h2 id="toolchain"><a class="header" href="#toolchain">Toolchain</a></h2>
-<p>The development version uses Rust 2024. The minimum supported Rust
+<p>Gannet 0.1.6 uses Rust 2024. The minimum supported Rust
 version (MSRV) depends on the features you build.</p>
 <div class="table-wrapper"><table><thead><tr><th>Build</th><th>Minimum Rust</th></tr></thead><tbody>
 <tr><td>Core, default features, <code>arrow</code>, <code>datasets</code> and <code>serde</code></td><td>1.88</td></tr>

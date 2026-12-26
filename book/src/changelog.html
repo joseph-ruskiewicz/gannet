@@ -1,5 +1,9 @@
 <h1 id="changelog"><a class="header" href="#changelog">Changelog</a></h1>
 <h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
+<h2 id="v0-1-6"><a class="header" href="#v0-1-6">0.1.6 (2026-12-26)</a></h2>
+<p>Install <a href="https://pypi.org/project/gannet-ts/0.1.6/">gannet-ts on PyPI</a> or <a href="https://crates.io/crates/gannet/0.1.6">gannet on crates.io</a>. See the <a href="./installation.html#toolchain">compiler requirements</a> for each feature.</p>
+<p>Rust adds CPU forecasts with DLinear and N-BEATS through the optional <code>neural</code> feature. Enable <code>serde</code> to save and restore supported fitted models and transforms. Only load trusted snapshots created with the same version.</p>
+<p>Backtests now support recursive lag regression and models that return forecast errors. Python and Polars check predictor columns before fitting ARIMA and lag regression models. Grouped forecasts can share a schedule of future predictors.</p>
 <p>The Python <a href="./theta.html#theta-and-dynamic-theta">Theta</a> and <a href="./baselines.html#scoring-a-model-against-a-baseline">baseline comparison</a> examples now select the same nonseasonal model as the other tabs. The Python Polars <a href="./spectral.html?example=Frequency+bins">frequency bins</a> example returns the full frequency array.</p>
 <p>Try <a href="./classification.html">time-series classification</a> with DTW-1NN, Catch22 and MiniROCKET. Compare predictions on <a href="./classification.html#ucr">GunPoint, ECG200 and ArrowHead</a> and download the data.</p>
 <p>Compare <a href="./benchmarks.html#classification">Gannet and aeon on 30 UCR datasets</a> for DTW-1NN, Catch22 and MiniROCKET classification accuracy and speed.</p>
