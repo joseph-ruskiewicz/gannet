@@ -37,7 +37,10 @@ jobs:
       matrix:
         include:
           - rust: "1.88.0"
-            build: non-Polars features
+            build: default features, Arrow, datasets and serde
+            args: --features arrow,datasets,serde
+          - rust: "1.89.0"
+            build: neural and other non-Polars features
             args: --features arrow,datasets,neural,serde
           - rust: "1.91.0"
             build: all features

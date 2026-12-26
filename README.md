@@ -32,7 +32,8 @@ for accuracy, timings and reference implementations.
 
 ## Quick start
 
-Building this checkout requires Rust 1.88 or newer. The `polars` and
+The default build requires Rust 1.88. Use Rust 1.89 or newer for
+`neural` because its x86 dependencies use AVX-512 types. The `polars` and
 `polars-lazy` features require Rust 1.91 or newer. Building the Python
 bindings from source requires Rust 1.95. Prebuilt wheels don't require Rust.
 

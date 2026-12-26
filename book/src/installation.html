@@ -85,7 +85,8 @@ enable both <code>models</code> and <code>datasets</code> with
 <p>The development version uses Rust 2024. The minimum supported Rust
 version (MSRV) depends on the features you build.</p>
 <div class="table-wrapper"><table><thead><tr><th>Build</th><th>Minimum Rust</th></tr></thead><tbody>
-<tr><td>Core and all features except <code>polars</code> and <code>polars-lazy</code></td><td>1.88</td></tr>
+<tr><td>Core, default features, <code>arrow</code>, <code>datasets</code> and <code>serde</code></td><td>1.88</td></tr>
+<tr><td><code>neural</code> (its x86 dependencies use AVX-512 types)</td><td>1.89</td></tr>
 <tr><td><code>polars</code> or <code>polars-lazy</code></td><td>1.91</td></tr>
 <tr><td>Python bindings from source</td><td>1.95</td></tr>
 </tbody></table>
